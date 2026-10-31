@@ -1,6 +1,6 @@
 # Shikigen 桌面前端
 
-基于 Tauri 2、React、TypeScript、Vite 和 Tailwind CSS 4。设计规范见 [design.md](design.md)，文档入口见 [总导航](../docs/README.md)。
+基于 Tauri 2、React、TypeScript、Vite 和 StyleX。设计规范见 [design.md](design.md)，文档入口见 [总导航](../docs/README.md)。
 
 完整启动进入新会话欢迎页，历史会话在侧栏点击后才读取。欢迎页草稿独立保存在本地，首次发送时创建后端会话并提交原文；“新建”返回欢迎页，不提前创建空会话。历史会话草稿与发送待确认线索继续保留。从托盘恢复窗口或本次应用内重新连接后端时，保留当前选择。
 

@@ -1,81 +1,37 @@
-@import "tailwindcss";
 @import "./tools.css";
-@source "../node_modules/@rjsf/shadcn";
-
-/* shadcn semantic tokens are separate from legacy --accent/--secondary/--muted. */
-@theme inline {
-  --color-background: var(--ui-background);
-  --color-foreground: var(--ui-foreground);
-  --color-card: var(--ui-background);
-  --color-card-foreground: var(--ui-foreground);
-  --color-popover: var(--ui-background);
-  --color-popover-foreground: var(--ui-foreground);
-  --color-primary: var(--ui-primary);
-  --color-primary-foreground: var(--ui-primary-foreground);
-  --color-secondary: var(--ui-secondary);
-  --color-secondary-foreground: var(--ui-secondary-foreground);
-  --color-muted: var(--ui-muted);
-  --color-muted-foreground: var(--ui-muted-foreground);
-  --color-accent: var(--ui-accent);
-  --color-accent-foreground: var(--ui-accent-foreground);
-  --color-destructive: var(--ui-destructive);
-  --color-destructive-foreground: var(--ui-destructive-foreground);
-  --color-border: var(--ui-border);
-  --color-input: var(--ui-border);
-  --color-ring: var(--ui-ring);
-  --radius-sm: 4px;
-  --radius-md: var(--radius);
-  --radius-lg: 8px;
-  --radius-xl: 12px;
-}
 
 :root {
   font-family: "Geist", "PingFang SC", "Microsoft YaHei", sans-serif;
-  color: #0f172a;
-  background: #fff;
+  color: var(--text-primary);
+  background: var(--canvas);
   font-synthesis: none;
-  --canvas: #fff;
-  --sidebar: #f8fafc;
-  --hover: #f1f5f9;
-  --border: #e2e8f0;
-  --secondary: #475569;
-  --muted: #64748b;
-  --accent: #4f46e5;
-  --accent-soft: #eef2ff;
-  --radius: 6px;
-  --ui-background: var(--canvas);
-  --ui-foreground: #0f172a;
-  --ui-primary: var(--accent);
-  --ui-primary-foreground: #fff;
-  --ui-secondary: var(--sidebar);
-  --ui-secondary-foreground: var(--secondary);
-  --ui-muted: var(--sidebar);
-  --ui-muted-foreground: var(--muted);
-  --ui-accent: var(--hover);
-  --ui-accent-foreground: #0f172a;
-  --ui-destructive: #b91c1c;
-  --ui-destructive-foreground: #fff;
-  --ui-border: var(--border);
-  --ui-ring: var(--accent);
+  line-height: 1.5;
+  -webkit-text-size-adjust: 100%;
 }
+
+/* Browser defaults previously supplied by Tailwind's preflight. */
+*, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; border: 0 solid; }
+h1, h2, h3, h4, h5, h6 { font-size: inherit; font-weight: inherit; }
+a { color: inherit; text-decoration: inherit; }
+hr { height: 0; color: inherit; border-top-width: 1px; }
+button, input, textarea, select { font: inherit; letter-spacing: inherit; color: inherit; background: transparent; }
+button, input[type='button'], input[type='submit'] { appearance: button; }
+textarea { resize: vertical; }
+ol, ul, menu { list-style: none; }
+table { border-collapse: collapse; border-color: inherit; text-indent: 0; }
+img, svg, video, canvas { display: block; vertical-align: middle; }
+img, video { max-width: 100%; height: auto; }
+summary { display: list-item; }
+[hidden]:not([hidden='until-found']) { display: none !important; }
+[data-slot='button'] svg { pointer-events: none; flex-shrink: 0; width: var(--button-icon-size, 16px); height: var(--button-icon-size, 16px); }
 
 .workspace.extension-workspace { grid-template-columns: var(--nav-width) minmax(0, 1fr); }
 .is-collapsed .workspace.extension-workspace { grid-template-columns: 64px minmax(0, 1fr); }
-.chat-workspace[hidden] { display: none; }
 .tools-workspace { display: flex; flex-direction: column; min-width: 0; min-height: 0; overflow: hidden; }
 .tools-page { padding: 24px; overflow: auto; min-width: 0; min-height: 0; }
 @media (max-width: 767px) { .workspace.extension-workspace, .is-collapsed .workspace.extension-workspace { grid-template-columns: minmax(0, 1fr); } }
-* {
-  box-sizing: border-box;
-}
 body {
-  margin: 0;
   font-size: 14px;
-}
-button,
-input,
-textarea {
-  font: inherit;
 }
 button {
   cursor: pointer;
@@ -105,12 +61,6 @@ button:not(:disabled):where(:not([data-slot="button"])):hover {
 }
 button svg {
   flex-shrink: 0;
-}
-p,
-h1,
-h2,
-h3 {
-  margin: 0;
 }
 h1,
 h2 {

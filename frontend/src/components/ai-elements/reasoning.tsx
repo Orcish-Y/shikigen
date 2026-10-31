@@ -5,7 +5,11 @@ import { useControllableState } from '@radix-ui/react-use-controllable-state';
 import { Brain, CaretDown } from '@phosphor-icons/react';
 import { createContext, memo, useCallback, useContext, useMemo, type ComponentProps, type ReactNode } from 'react';
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
-import { cn } from '@/lib/utils';
+import * as stylex from '@stylexjs/stylex';
+
+const reasoningStyles = stylex.create({
+  expandedCaret: { transform: 'rotate(180deg)' },
+});
 
 interface ReasoningContextValue {
   isStreaming: boolean;
@@ -42,7 +46,7 @@ export const Reasoning = memo(({
   const contextValue = useMemo(() => ({duration, isOpen, isStreaming, setIsOpen}),
     [duration, isOpen, isStreaming, setIsOpen]);
   return <ReasoningContext.Provider value={contextValue}>
-    <Collapsible className={cn(className)} onOpenChange={onExpansionChange} open={isOpen} {...props}>
+    <Collapsible className={className} onOpenChange={onExpansionChange} open={isOpen} {...props}>
       {children}
     </Collapsible>
   </ReasoningContext.Provider>;
@@ -59,11 +63,11 @@ export const ReasoningTrigger = memo(({
   className, children, getThinkingMessage: renderThinkingMessage = getThinkingMessage, ...props
 }: ReasoningTriggerProps) => {
   const {isStreaming, isOpen, duration} = useReasoning();
-  return <CollapsibleTrigger className={cn(className)} {...props}>
+  return <CollapsibleTrigger className={className} {...props}>
     {children ?? <>
       <Brain size={16} aria-hidden="true" />
       {renderThinkingMessage(isStreaming, duration)}
-      <CaretDown size={16} aria-hidden="true" className={cn(isOpen && 'rotate-180')} />
+      <CaretDown size={16} aria-hidden="true" {...stylex.props(isOpen && reasoningStyles.expandedCaret)} />
     </>}
   </CollapsibleTrigger>;
 });
@@ -76,7 +80,7 @@ export const ReasoningContent = memo(({className, children, ...props}: Reasoning
   const {isOpen} = useReasoning();
   // Preserve child identities (raw details, copy feedback, resource dialogs) while
   // folded. Explicit hidden is needed because Radix forceMount itself keeps open.
-  return <CollapsibleContent className={cn(className)} {...props} forceMount hidden={!isOpen}>
+  return <CollapsibleContent className={className} {...props} forceMount hidden={!isOpen}>
     {children}
   </CollapsibleContent>;
 });
