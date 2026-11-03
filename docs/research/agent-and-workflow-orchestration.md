@@ -1,5 +1,7 @@
 # 智能体（Agent）与工作流编排（Workflow）：主流架构与前端设计调研
 
+> 2026-10-31 核验补充：本稿保留初步探索记录。DeepSeek Harness 的“评估 Pipeline”与 OpenClaw 的“DAG 专家调度”定性缺少一手证据支持；deer-flow、Hermes 和 Dify 的当前能力也需按版本区分。相关描述与首版功能判断请以[智能体主要能力与管理功能调查](agent-capabilities-and-management.md)及[代码现状](../wayfinder/agent-management/baseline.md)为准。本文功能图与布局示例不是已确认规格，后续确认见[智能体管理与会话接入决策地图](../wayfinder/agent-management/map.md)。
+
 > 调研日期：2026-10-25\
 > 适用范围：Shikigen 前端工作台新增「智能体」与「工作流编排」模块架构设计与交互规划\
 > 调查样本：DeepSeek Harness (`deepseek-ai/deepseek-harness`)、OpenClaw、Hermes (`NousResearch/hermes-agent`)、deer-flow / LangGraph、Dify (`langgenius/dify`)、Coze (扣子)、AutoGen Studio (`microsoft/autogen`)、Langflow (`langflow-ai/langflow`)

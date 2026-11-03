@@ -1,0 +1,365 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Shikigen - 智能体编辑页 (测试抽屉打开态与待审批)</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link
+    href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap"
+    rel="stylesheet">
+  <style>
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Geist", sans-serif;
+      color: #0F172A;
+      background-color: #FFFFFF;
+      margin: 0;
+      padding: 0;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    .font-mono {
+      font-family: "JetBrains Mono", monospace;
+    }
+  </style>
+</head>
+
+<body class="flex flex-col h-screen overflow-hidden bg-white select-none">
+
+  <!-- 1. 顶部 40px 全宽应用栏 -->
+  <header class="h-10 border-b border-[#E2E8F0] bg-white px-3 flex items-center justify-between z-40 shrink-0">
+    <div class="flex items-center space-x-3">
+      <div class="flex items-center space-x-2">
+        <svg class="w-5 h-5 text-[#4F46E5]" viewBox="0 0 786 864" fill="currentColor">
+          <path
+            d="M 228.00 677.00 C 222.73 684.68 219.20 692.74 216.63 701.66 C 208.49 729.90 218.53 760.40 241.00 779.00 C 254.82 790.44 275.36 797.09 293.08 798.14 C 309.47 799.10 326.45 800.98 342.86 799.70 C 345.81 799.47 356.04 799.71 357.51 796.31 C 358.58 793.83 356.14 790.07 355.04 787.98 C 351.38 780.99 347.32 774.20 343.34 767.39 C 324.95 735.85 297.51 709.99 266.99 690.17 C 259.39 685.24 251.81 680.63 243.67 676.65 C 237.63 673.69 232.74 670.09 228.00 677.00 Z M 402 435 C 401.41 435.51 390.6 447.15 390 448 C 389.4 448.85 389.42 451.13 390 452 C 390.58 452.87 401.43 465.47 402 466 C 402.57 466.53 404.43 466.53 405 466 C 405.57 465.47 416.55 452.64 417 452 C 417.45 451.36 417.45 449.64 417 449 C 416.55 448.36 405.57 435.53 405 435 C 404.43 434.47 402.59 434.49 402 435 Z"
+            fill="#4F46E5" />
+        </svg>
+        <span class="font-semibold text-[13px] tracking-tight text-[#0F172A]">shikigen</span>
+        <span class="text-[11px] px-1.5 py-0.5 rounded bg-[#F1F5F9] text-[#64748B] font-mono">v0.9.4</span>
+      </div>
+      <div class="h-3 w-[1px] bg-[#E2E8F0]"></div>
+      <div
+        class="flex items-center space-x-1.5 px-2 py-0.5 rounded-full bg-[#F0FDF4] border border-[#DCFCE7] text-[11px] text-[#16A34A]">
+        <span class="w-1.5 h-1.5 rounded-full bg-[#16A34A]"></span>
+        <span>连接已就绪 (本地 Runtime)</span>
+      </div>
+    </div>
+    <div class="flex items-center space-x-3">
+      <button
+        class="flex items-center space-x-1.5 px-2 py-1 rounded hover:bg-[#F1F5F9] text-[12px] text-[#64748B] border border-[#E2E8F0]">
+        <svg class="w-3.5 h-3.5 text-[#64748B]" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
+            d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" />
+        </svg>
+        <span>命令面板</span>
+        <kbd class="px-1 text-[10px] font-mono bg-[#F8FAFC] border border-[#E2E8F0] rounded text-[#64748B]">⌘K</kbd>
+      </button>
+      <div
+        class="w-6 h-6 rounded-full bg-[#EEF2FF] border border-[#C7D2FE] flex items-center justify-center text-[11px] font-medium text-[#4F46E5]">
+        Dev
+      </div>
+    </div>
+  </header>
+
+  <!-- 2. 主区域 (左侧 64px 导航 + 中间两栏背景保持原宽 + 右侧 560px 覆盖式测试抽屉，无暗色遮罩) -->
+  <div class="flex flex-1 overflow-hidden relative">
+
+    <!-- 64px 收起主导航 -->
+    <aside class="w-16 border-r border-[#E2E8F0] bg-[#F8FAFC] flex flex-col justify-between items-center py-3 shrink-0">
+      <div class="flex flex-col items-center space-y-3 w-full">
+        <button class="p-2 rounded-md hover:bg-[#E2E8F0] text-[#64748B]">
+          <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 5l7 7-7 7M5 5l7 7-7 7" />
+          </svg>
+        </button>
+        <div class="w-8 h-[1px] bg-[#E2E8F0]"></div>
+        <a href="#" class="p-2.5 rounded-md text-[#64748B] hover:bg-[#F1F5F9]">
+          <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
+              d="M8 12h.01M12 12h.01M16 12h.01M21 12c0 4.418-4.03 8-9 8a9.863 9.863 0 01-4.255-.949L3 20l1.395-3.72C3.512 15.042 3 13.574 3 12c0-4.418 4.03-8 9-8s9 3.582 9 8z" />
+          </svg>
+        </a>
+        <a href="#" class="p-2.5 rounded-md bg-[#EEF2FF] text-[#4F46E5] border border-[#C7D2FE]">
+          <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
+              d="M19 11H5m14 0a2 2 0 012 2v6a2 2 0 01-2 2H5a2 2 0 01-2-2v-6a2 2 0 012-2m14 0V9a2 2 0 00-2-2M5 11V9a2 2 0 012-2m0 0V5a2 2 0 012-2h6a2 2 0 012 2v2M7 7h10" />
+          </svg>
+        </a>
+      </div>
+      <a href="#" class="p-2.5 rounded-md text-[#64748B]">
+        <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" />
+        </svg>
+      </a>
+    </aside>
+
+    <!-- 底层编辑画板 (保持原 1:1 两栏宽度，不压缩成三栏，未被遮挡部分可阅读和编辑，无全屏暗色遮罩) -->
+    <div class="flex-1 flex flex-col bg-white overflow-hidden pointer-events-auto">
+      <!-- 56px 操作栏 -->
+      <section class="h-14 border-b border-[#E2E8F0] px-6 flex items-center justify-between shrink-0 bg-white">
+        <div class="flex items-center space-x-3">
+          <a href="#" class="text-[13px] text-[#64748B] flex items-center space-x-1">
+            <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 19l-7-7 7-7" />
+            </svg>
+            <span>返回智能体</span>
+          </a>
+          <span class="text-[#E2E8F0]">/</span>
+          <span class="text-[15px] font-semibold text-[#0F172A]">代码审阅助手</span>
+        </div>
+        <div class="flex items-center space-x-3">
+          <span class="text-[12px] text-[#D97706] bg-[#FFFBEB] border border-[#FDE68A] px-2.5 py-1 rounded-[6px]">
+            有未保存的草稿修改
+          </span>
+          <button class="px-4 py-1.5 rounded-[6px] bg-[#4F46E5] text-white text-[13px] font-medium">保存配置</button>
+        </div>
+      </section>
+
+      <!-- 112px 资料区 -->
+      <section class="h-28 border-b border-[#E2E8F0] bg-[#F8FAFC] px-6 flex items-center justify-between shrink-0">
+        <div class="flex items-center space-x-4">
+          <div
+            class="w-10 h-10 rounded-[6px] bg-white border border-[#E2E8F0] flex items-center justify-center text-[20px]">
+            🔍</div>
+          <div>
+            <div class="text-[13px] font-medium text-[#0F172A]">代码审阅助手</div>
+            <div class="text-[12px] text-[#64748B] mt-0.5">针对 Rust 与 TypeScript 项目进行 Diff 深度静态分析</div>
+          </div>
+        </div>
+        <div class="text-[12px] text-[#64748B]">修改后保存生效</div>
+      </section>
+
+      <!-- 双栏编辑区 (维持原宽) -->
+      <div class="flex-1 flex px-6 py-4 gap-6 overflow-hidden">
+        <!-- 左栏：系统指令 (可继续阅读编辑) -->
+        <div class="flex-1 border border-[#E2E8F0] rounded-[8px] p-4 bg-white flex flex-col">
+          <div class="text-[14px] font-semibold text-[#0F172A] mb-2">系统指令（可选）</div>
+          <div class="flex-1 font-mono text-[12px] text-[#0F172A] leading-relaxed overflow-y-auto">
+            你是专注于 Rust 与 TypeScript 架构代码质量把控的资深代码审阅助手。<br><br>
+            在审查 Git Diff 时，必须严格执行以下规则：<br>
+            1. 优先审查生命周期、所有权借用 (Borrow Checker) 与并发锁安全性；<br>
+            2. 任何涉及文件写操作或高危命令的执行，必须由用户通过工具人工审批完成；<br>
+            3. 输出建议时，只提供准确行号对应的最小差分补丁。
+          </div>
+        </div>
+
+        <!-- 右栏：智能体配置 (部分被 560px 抽屉轻度重叠，用户收起测试时随时复原) -->
+        <div class="flex-1 border border-[#E2E8F0] rounded-[8px] p-4 bg-white opacity-40">
+          <div class="text-[14px] font-semibold text-[#0F172A] mb-3">智能体配置</div>
+          <div class="text-[12px] text-[#64748B]">1. 模型：claude-3-7-sonnet-20250219</div>
+          <div class="text-[12px] text-[#64748B] mt-2">2. 工具：已选 3 个工具 (包含 1 个失效项)</div>
+        </div>
+      </div>
+    </div>
+
+    <!-- 3. 画面 C：右侧测试抽屉 (约 560px 宽覆盖抽屉，从应用栏下方延伸到底部，不加整页暗色遮罩，点外部不自动关闭) -->
+    <aside
+      class="absolute right-0 top-0 bottom-0 w-[560px] bg-white border-l border-[#E2E8F0] shadow-2xl flex flex-col z-30 transition-all">
+
+      <!-- 抽屉头部 (标题、说明提示、右侧扩大与收起操作) -->
+      <div class="px-5 py-3 border-b border-[#E2E8F0] bg-[#F8FAFC] flex items-center justify-between shrink-0">
+        <div>
+          <div class="flex items-center space-x-2">
+            <h2 class="text-[15px] font-semibold text-[#0F172A]">智能体测试</h2>
+            <span
+              class="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-medium bg-[#EEF2FF] text-[#4F46E5] border border-[#C7D2FE]">
+              使用当前草稿
+            </span>
+          </div>
+          <p class="text-[11px] text-[#64748B] mt-0.5">仅在本次编辑期间保留 · 不写入日常会话历史</p>
+        </div>
+
+        <!-- 右侧：清空重测、扩大与收起按钮 (收起图标不表达成“结束测试”) -->
+        <div class="flex items-center space-x-1.5">
+          <button title="清空并重新测试"
+            class="p-1.5 rounded hover:bg-[#E2E8F0] text-[#64748B] hover:text-[#0F172A] text-[12px] flex items-center space-x-1">
+            <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
+                d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
+            </svg>
+            <span class="text-[11px]">清空</span>
+          </button>
+
+          <!-- 扩大视图 -->
+          <button title="扩大为全工作区大视图" class="p-1.5 rounded hover:bg-[#E2E8F0] text-[#64748B] hover:text-[#0F172A]">
+            <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
+                d="M4 8V4m0 0h4M4 4l5 5m11-1V4m0 0h-4m4 0l-5 5M4 16v4m0 0h4m-4 0l5-5m11 5l-5-5m5 5v-4m0 4h-4" />
+            </svg>
+          </button>
+
+          <!-- 收起抽屉 (仅收起面板，不停止运行，不清空历史) -->
+          <button title="收起抽屉 (Esc / 不停止测试)"
+            class="p-1.5 rounded hover:bg-[#E2E8F0] text-[#64748B] hover:text-[#0F172A]">
+            <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5l7 7-7 7" />
+            </svg>
+          </button>
+        </div>
+      </div>
+
+      <!-- 草稿联动通知条 (根据 PRD：配置修改后提示) -->
+      <div
+        class="px-4 py-2 bg-[#F0FDF4] border-b border-[#DCFCE7] flex items-center justify-between text-[11px] text-[#166534] shrink-0">
+        <div class="flex items-center space-x-1.5">
+          <svg class="w-3.5 h-3.5 text-[#16A34A]" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
+              d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
+          </svg>
+          <span>配置已修改，下一轮使用新草稿；已有测试上下文保留。</span>
+        </div>
+        <span class="font-mono text-[10px] text-[#15803D]">已用 1,280 Tokens</span>
+      </div>
+
+      <!-- 中间可滚动的多轮对话区域 (真实信息密度，用户浅灰消息，智能体白底正文，工具调用与待审批卡片) -->
+      <div class="flex-1 overflow-y-auto p-4 space-y-4">
+
+        <!-- 用户消息 (浅灰容器 #F8FAFC，左对齐，圆角 8px) -->
+        <div class="flex items-start space-x-3">
+          <div
+            class="w-7 h-7 rounded-full bg-[#E2E8F0] flex items-center justify-center text-[12px] font-semibold text-[#0F172A] shrink-0">
+            ME
+          </div>
+          <div class="flex-1">
+            <div class="flex items-center space-x-2 mb-1">
+              <span class="text-[12px] font-semibold text-[#0F172A]">开发者</span>
+              <span class="text-[11px] text-[#64748B]">14:20:10</span>
+            </div>
+            <div
+              class="p-3 bg-[#F8FAFC] border border-[#E2E8F0] rounded-[8px] text-[13px] text-[#0F172A] leading-relaxed">
+              请检查 src/core/stream.rs 中的缓冲通道关闭逻辑，是否存在由于未释放锁导致的挂起隐患？如果发现问题，请先给出补丁建议并准备写入测试。
+            </div>
+          </div>
+        </div>
+
+        <!-- 智能体消息 (白底直接排版，带折叠工具调用) -->
+        <div class="flex items-start space-x-3">
+          <div
+            class="w-7 h-7 rounded-full bg-[#EEF2FF] border border-[#C7D2FE] flex items-center justify-center text-[13px] shrink-0">
+            🔍
+          </div>
+          <div class="flex-1 space-y-3">
+            <div class="flex items-center space-x-2">
+              <span class="text-[12px] font-semibold text-[#0F172A]">代码审阅助手</span>
+              <span
+                class="text-[10px] px-1.5 py-0.2 rounded bg-[#F1F5F9] text-[#64748B] font-mono">claude-3-7-sonnet</span>
+            </div>
+
+            <!-- 折叠工具调用卡片 (已执行的 read_file) -->
+            <div class="border border-[#E2E8F0] rounded-[6px] overflow-hidden bg-[#F8FAFC] text-[12px]">
+              <div class="px-3 py-2 flex items-center justify-between cursor-pointer hover:bg-[#F1F5F9]">
+                <div class="flex items-center space-x-2">
+                  <span class="w-2 h-2 rounded-full bg-[#16A34A]"></span>
+                  <span class="font-mono text-[#0F172A] font-semibold">Tool: read_file</span>
+                  <span class="text-[#64748B] font-mono">path: "src/core/stream.rs"</span>
+                </div>
+                <div class="flex items-center space-x-2 text-[11px] text-[#64748B]">
+                  <span class="font-mono">耗时 120ms</span>
+                  <span>已完成</span>
+                </div>
+              </div>
+            </div>
+
+            <!-- 正文输出 (按 PRD 规范不套多层气泡) -->
+            <div class="text-[13px] text-[#0F172A] leading-relaxed">
+              分析完成。在 <code class="font-mono bg-[#F1F5F9] px-1 py-0.5 rounded text-[12px]">stream.rs:48</code> 的 <code
+                class="font-mono bg-[#F1F5F9] px-1 py-0.5 rounded text-[12px]">poll_flush</code> 处理中，锁持有者跨越了异步 await
+              点，高并发时可能导致锁泄漏。我已准备将单元测试用例写入 <code
+                class="font-mono bg-[#F1F5F9] px-1 py-0.5 rounded text-[12px]">tests/stream_hang_test.rs</code> 进行回归验证。
+            </div>
+
+            <!-- 待审批卡片 (Interrupted 阻断态：高危 write_file 操作需人工审批) -->
+            <div class="border-2 border-[#FDE68A] bg-[#FFFBEB] rounded-[8px] p-3.5 shadow-xs space-y-3">
+              <div class="flex items-center justify-between pb-2 border-b border-[#FDE68A]">
+                <div class="flex items-center space-x-2">
+                  <span class="w-2 h-2 rounded-full bg-[#D97706] animate-ping"></span>
+                  <span class="text-[13px] font-semibold text-[#92400E]">人工协同审批请求 (HITL Action Required)</span>
+                </div>
+                <span
+                  class="text-[11px] font-mono px-1.5 py-0.5 rounded bg-[#FEF3C7] text-[#B45309] font-medium">write_file</span>
+              </div>
+
+              <!-- 动作描述与参数 JSON 格式化呈现 -->
+              <div class="space-y-1.5 text-[12px]">
+                <p class="text-[#78350F]">智能体正在尝试向当前工作目录创建或修改测试文件：</p>
+                <div
+                  class="p-2.5 bg-white border border-[#FDE68A] rounded-[6px] font-mono text-[11px] text-[#0F172A] overflow-x-auto leading-relaxed">
+                  <span class="text-[#64748B]">// 参数 Payload</span><br>
+                  {<br>
+                  &nbsp;&nbsp;"path": "tests/stream_hang_test.rs",<br>
+                  &nbsp;&nbsp;"content_size": "842 bytes",<br>
+                  &nbsp;&nbsp;"action": "create_new_file"<br>
+                  }
+                </div>
+              </div>
+
+              <!-- 审批决策按钮组 (批准 / 拒绝，不自动排队发送) -->
+              <div class="pt-1 flex items-center justify-between">
+                <span class="text-[11px] text-[#92400E]">审批决定后将恢复本次 Run 的继续执行</span>
+                <div class="flex items-center space-x-2">
+                  <button
+                    class="px-3 py-1.5 rounded-[6px] border border-[#CBD5E1] bg-white text-[#0F172A] text-[12px] font-medium hover:bg-[#F1F5F9] transition-colors">
+                    拒绝 (Reject)
+                  </button>
+                  <button
+                    class="px-3.5 py-1.5 rounded-[6px] bg-[#4F46E5] text-white text-[12px] font-medium hover:bg-[#4338CA] transition-colors shadow-sm flex items-center space-x-1.5">
+                    <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                      <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7" />
+                    </svg>
+                    <span>批准执行 (Approve)</span>
+                  </button>
+                </div>
+              </div>
+            </div>
+
+          </div>
+        </div>
+
+      </div>
+
+      <!-- 底部输入区 (占据布局高度，不遮最后消息或审批；待审批状态下显示专用提示与停止操作) -->
+      <div class="p-4 border-t border-[#E2E8F0] bg-white shrink-0 space-y-2">
+
+        <!-- 待审批提示栏 (PRD 规范：待审批时提示先处理审批，支持停止) -->
+        <div
+          class="flex items-center justify-between px-3 py-1.5 rounded-[6px] bg-[#FFFBEB] border border-[#FDE68A] text-[11px] text-[#B45309]">
+          <div class="flex items-center space-x-1.5">
+            <svg class="w-3.5 h-3.5 text-[#D97706]" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
+                d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z" />
+            </svg>
+            <span>当前处于工具审批阻断态，请在上文审批卡片做出决定</span>
+          </div>
+          <button class="text-[#DC2626] font-medium hover:underline">终止本次测试 (Cancel)</button>
+        </div>
+
+        <!-- 文本输入框 (待审批/运行中时可编辑输入但不重复排队发送) -->
+        <div
+          class="border border-[#E2E8F0] rounded-[8px] bg-white p-2.5 focus-within:border-[#4F46E5] focus-within:ring-1 focus-within:ring-[#4F46E5] transition-all">
+          <textarea rows="2" placeholder="输入测试指令（待审批完成后可继续提交）..."
+            class="w-full text-[13px] text-[#0F172A] placeholder-[#94A3B8] resize-none focus:outline-none"></textarea>
+
+          <div class="flex items-center justify-between pt-2 border-t border-[#F1F5F9]">
+            <span class="text-[11px] text-[#64748B]">Enter 发送 · Shift+Enter 换行</span>
+            <div class="flex items-center space-x-2">
+              <button disabled
+                class="px-3 py-1 bg-[#E2E8F0] text-[#94A3B8] rounded-[6px] text-[12px] font-medium cursor-not-allowed">
+                发送中 (等待审批)
+              </button>
+            </div>
+          </div>
+        </div>
+
+      </div>
+
+    </aside>
+
+  </div>
+
+</body>
+
+</html>

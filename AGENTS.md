@@ -113,4 +113,4 @@
 
 ### Domain docs
 
-单上下文：根目录 `CONTEXT.md` 与共享的 `docs/adr/`。详见 `docs/agents/domain.md`。
+单上下文：根目录 `GLOSSARY.md` 与共享的 `docs/adr/`。详见 `docs/agents/domain.md`。

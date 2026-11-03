@@ -17,6 +17,10 @@
 
 ## 新增调查
 
+- [智能体测试上下文与配置修改调查](agent-test-context-and-config-changes.md)（2026-10-31）：核验 Dify、Coze Studio、Copilot Studio 等构建测试的多轮上下文、配置生效和重置规则，区分预览、运行时会话及证据限制；本项目规则见已完成的[配置决策](../wayfinder/agent-management/tickets/003-agent-configuration.md)。
+
+- [智能体主要能力与管理功能调查](agent-capabilities-and-management.md)（2026-10-31）：核验 deer-flow、DeepSeek Harness、OpenClaw、Hermes 与 Dify 的主要能力，纠正旧稿的架构定性，区分配置档案、会话和运行；首版功能确认见[智能体决策地图](../wayfinder/agent-management/map.md)。
+
 - [Python 源码编辑与前端静态分析](python-editor-static-analysis.md)（2026-10-15）：比较 CodeMirror／Lezer、Monaco／Pyright、Pyodide 和 Tree-sitter，附隔离样例与存储测量。CodeMirror 6 + Lezer 已采用，后端保留权威复核；现行能力见[工具库指南](../wayfinder/tools-workflow/README.md)。
 
 - [智能体与工作流编排架构调查](agent-and-workflow-orchestration.md)（2026-10-25）：对照 DeepSeek Harness、OpenClaw、Hermes、deer-flow/LangGraph、Dify、Coze 与 AutoGen Studio，分析 Agent 与 Workflow 在前端的独立性、功能清单与异同点，并附 Shikigen 落地建议。

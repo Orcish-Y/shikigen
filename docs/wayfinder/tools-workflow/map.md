@@ -23,7 +23,7 @@ assignee: codex
 - 用户确认 MCP 为“连接服务后自动发现并勾选工具”，包含本地 stdio 与远程 Streamable HTTP。服务连接和单个可调用工具是两个层次。
 - 参数来源与结果保留见已关闭的执行决策；按类型的表格/高级编辑及 Python 只读预览边界见已关闭的页面决策，不要求复杂输出映射。
 - HTTP 首版需要 OpenAPI 导入；导入从文档生成可调用工具，运行时按单个 HTTP 接口执行。导入、执行及页面保存边界已分别定稿。
-- 领域用语沿用 [CONTEXT.md](../../../CONTEXT.md)，新定义按[领域文档约定](../../agents/domain.md)维护；决策使用 grilling 与 domain-modeling，外部事实使用 research。
+- 领域用语沿用 [GLOSSARY.md](../../../GLOSSARY.md)，新定义按[领域文档约定](../../agents/domain.md)维护；决策使用 grilling 与 domain-modeling，外部事实使用 research。
 - 当前基础见[现状调查](baseline.md)：Python harness、LangChain BaseTool、ToolRegistry 和 MCP loader 可复用；尚无工具管理页面、工具定义存储或 CRUD API。
 - 页面沿用[设计规范](../../../frontend/design.md)中的全局应用栏、主导航、冷灰侧栏与靛蓝操作色；聊天工具调用记录不充当工具定义。后续 ticket 涉及工具页时，开发与验收先读取[工具页面原型与参照规则](../../../frontend/design.md#工具页面原型)。
 - 规格发布后用户明确采用 shadcn/ui、rjsf、AI Elements；工具表单按 schema 用 rjsf 动态渲染，具体分工与既有参数编辑边界已补入[页面决议](tickets/004-management-ui-lifecycle.resolution.md)。

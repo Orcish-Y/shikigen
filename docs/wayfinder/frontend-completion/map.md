@@ -22,7 +22,7 @@ assignee: null
 - 本轮按用户明确请求整理现状审计与 design.md，作为建图输入；允许在建图时完成这两项文档工作，不据此关闭任何子票据或执行应用实现。
 - 新组件必须延续白色画布、冷灰双侧栏、靛蓝强调色、Geist/JetBrains Mono、Phosphor regular、细边框与紧凑控件。用户于 2026-10-03 补充两份 HTML 原稿及项目截图，明确要求尽量贴近原稿；目标与当前实现差异在 design.md 中维护。
 - 已直接查看用户提供的[项目展开截图](../../../design/pic/展开.png)与[项目收起截图](../../../design/pic/收起.png)，取得桌面两态的静态证据，见[视觉取证记录与清单](tickets/007-native-style-baseline.evidence.md)。用户已确认先定稿视觉基准，其余实机检查纳入实施后验收；规划关闭不表示这些检查已经通过。
-- 使用 wayfinder；决策讨论使用 grilling 与 domain-modeling，沿用 Thread、Run、RunExecution、观察连接、Interrupt 的现有含义，已确认用语见[领域词汇](../../../CONTEXT.md)。用户负责代码，未授权修改 Git、暂存或提交。
+- 使用 wayfinder；决策讨论使用 grilling 与 domain-modeling，沿用 Thread、Run、RunExecution、观察连接、Interrupt 的现有含义，已确认用语见[领域词汇](../../../GLOSSARY.md)。用户负责代码，未授权修改 Git、暂存或提交。
 - 本目录 tracker 见 [本地追踪规则](tracker.md)。每次只认领并处理一个决策票据；建图会话不同时解决票据。开放子票据通过元数据查询，地图正文只索引已关闭的决策。
 - 2026-10-04 用户已完整确认最后的交互、实施与验收安排；七项子决策均已关闭，地图规划完成。应用代码及实机验收分别按实施计划推进，不由 closed 状态推断完成。
 - 2026-10-04 按用户的 to-spec 请求，综合本地图及定稿契约发布[首版实施规格](../../archive/2026-10-07/development/frontend-completion/PRD.md)，本地 tracker 状态为 ready-for-agent，包含用户故事、实施决策、测试边界和验收矩阵。

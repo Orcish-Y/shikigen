@@ -8,7 +8,7 @@
 
 ## 接手顺序
 
-1. 阅读 [领域词汇](../CONTEXT.md)、[项目架构与接口](project.md)；理解 Thread、Run、执行 invocation、运行事实和流式预览的区别。
+1. 阅读 [领域词汇](../GLOSSARY.md)、[项目架构与接口](project.md)；理解 Thread、Run、执行 invocation、运行事实和流式预览的区别。
 2. 桌面开发先读 [Windows 开发说明](windows-development.md)、[前端启动说明](../frontend/README.md)、[桌面生命周期](windows-backend-lifecycle.md)。
 3. 前端行为以 [已定稿契约](wayfinder/frontend-completion/tickets/006-interaction-acceptance.contract.md)、[23 张实施票据](wayfinder/frontend-completion/implementation/index.md)及代码为准；视觉以 [frontend/design.md](../frontend/design.md) 为准。
 4. 修改消息持久化前读 [统一消息写入与结算报告](archive/2026-10-07/development/message-write-refactor/report.md)，修改桌面启动前读下表中的两份端口报告。

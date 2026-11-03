@@ -40,3 +40,4 @@ skills-lock.json
 # Local development notes, logs and isolated build caches
 /.scratch/
 /frontend/.scratch/
+.playwright-mcp

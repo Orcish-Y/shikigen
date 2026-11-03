@@ -79,4 +79,4 @@
 - [会话列表路由](../../../../app/routes/thread.py)
 - [会话持久查询](../../../../packages/harness/shikigen/persistence/thread_store.py)
 - [运行服务](../../../../packages/harness/shikigen/runtime/runs.py)
-- [领域词汇](../../../../CONTEXT.md)
+- [领域词汇](../../../../GLOSSARY.md)

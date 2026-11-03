@@ -232,7 +232,7 @@ revision 在当前宿主生命周期中递增。前端先订阅、再查询，�
 ## 14. 依据
 
 - [会话与运行查询契约](001-run-discovery.contract.md)
-- [领域词汇](../../../../CONTEXT.md)
+- [领域词汇](../../../../GLOSSARY.md)
 - [会话状态管理](../../../../frontend/src/useConversations.ts)
 - [HTTP/SSE 客户端](../../../../frontend/src/backend-client.ts)
 - [应用与草稿入口](../../../../frontend/src/App.tsx)

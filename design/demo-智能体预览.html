@@ -1,0 +1,671 @@
+<!DOCTYPE html>
+
+<html class="h-full bg-slate-100 font-sans antialiased text-slate-800" lang="zh-CN">
+
+<head>
+  <meta charset="utf-8" />
+  <meta content="width=device-width, initial-scale=1.0" name="viewport" />
+  <title>shikigen - 工具与技能管理 (Tools &amp; Skills Registry)</title>
+  <!-- Tailwind CSS CDN -->
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script data-purpose="tailwind-config" id="tailwind-config">
+    tailwind.config = {
+      theme: {
+        extend: {
+          colors: {
+            brand: {
+              50: '#eef2ff',
+              100: '#e0e7ff',
+              200: '#c7d2fe',
+              500: '#6366f1',
+              600: '#4f46e5',
+              700: '#4338ca',
+            }
+          },
+          fontFamily: {
+            mono: ['JetBrains Mono', 'ui-monospace', 'SFMono-Regular', 'Menlo', 'Monaco', 'Consolas', 'monospace'],
+            sans: ['-apple-system', 'BlinkMacSystemFont', 'Segoe UI', 'Roboto', 'Helvetica Neue', 'Arial', 'sans-serif']
+          }
+        }
+      }
+    }
+  </script>
+  <style data-purpose="custom-scrollbars">
+    /* Subtle scrollbar styling */
+    ::-webkit-scrollbar {
+      width: 5px;
+      height: 5px;
+    }
+
+    ::-webkit-scrollbar-track {
+      background: transparent;
+    }
+
+    ::-webkit-scrollbar-thumb {
+      background: #cbd5e1;
+      border-radius: 9999px;
+    }
+
+    ::-webkit-scrollbar-thumb:hover {
+      background: #94a3b8;
+    }
+  </style>
+  <meta content="web_dashboard" name="shell-type" />
+  <link
+    href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=swap"
+    rel="stylesheet" />
+  <link
+    href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=swap"
+    rel="stylesheet" />
+</head>
+
+<body class="h-full flex flex-col overflow-hidden select-none bg-slate-100">
+  <!-- BEGIN: DesktopTopBar -->
+  <header
+    class="h-10 bg-white border-b border-slate-200/90 flex items-center justify-between px-3.5 shrink-0 z-30 select-none">
+    <!-- Window Traffic Lights & Logo -->
+    <div class="flex items-center space-x-3">
+      <!-- macOS Window Controls -->
+      <div class="flex items-center space-x-1.5 mr-1.5" data-purpose="window-controls">
+        <span class="w-3 h-3 rounded-full bg-[#ff5f56] border border-[#e0443e] inline-block shadow-sm"></span>
+        <span class="w-3 h-3 rounded-full bg-[#ffbd2e] border border-[#dea123] inline-block shadow-sm"></span>
+        <span class="w-3 h-3 rounded-full bg-[#27c93f] border border-[#1aab29] inline-block shadow-sm"></span>
+      </div>
+      <!-- Logo + Version -->
+      <div class="flex items-center space-x-2 pl-1">
+        <img alt="shikigen logo" class="w-4 h-4 object-contain"
+          src="https://lh3.googleusercontent.com/aida/AEtjO1UQxw_95j0OiR3R0Eh4nJqbPEgV0_53SWKZfOqJmZ-YrfoIG2jCUz6wX1OmN5avqgdVYeKxji49UhSIGCnjfw5EKEwx-QBENmrEzaaDBip0HDHtYeLEcw-V_ouy1DOHpA5wMnF77WmCcM_LoLkWVoo1CjK9QVW2IP0yDGbpENXBD4g3T-BI7MM6BDxrPIvvrnxpgZs94T6m8JybOCY5icHwOwHDYXokGYKhUjjwebUZetBIcX1rQfEN1LE" />
+        <span class="font-bold text-sm tracking-tight text-slate-800">shikigen</span>
+        <span
+          class="text-[11px] font-mono text-slate-400 bg-slate-100 border border-slate-200/80 px-1.5 py-0.2 rounded font-medium">v0.9.4</span>
+      </div>
+    </div>
+    <!-- Center Runtime Status Pill -->
+    <div class="flex items-center">
+      <div
+        class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs bg-emerald-50 border border-emerald-200/80 text-emerald-700 font-medium space-x-1.5 shadow-xs">
+        <span class="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse"></span>
+        <span>本地运行时连接 (Online)</span>
+        <span class="font-mono text-emerald-600 text-[11px] font-semibold pl-0.5">24ms</span>
+      </div>
+    </div>
+    <!-- Right Quick Search & User Profile -->
+    <div class="flex items-center space-x-2.5">
+      <button
+        class="flex items-center space-x-1.5 text-xs text-slate-500 bg-slate-100/90 hover:bg-slate-200/70 border border-slate-200 px-2.5 py-1 rounded-md transition-colors shadow-2xs"
+        type="button">
+        <svg class="w-3.5 h-3.5 text-slate-400" fill="none" stroke="currentColor" viewbox="0 0 24 24">
+          <path d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" stroke-linecap="round" stroke-linejoin="round"
+            stroke-width="2"></path>
+        </svg>
+        <span class="text-slate-600 font-normal">Search</span>
+        <kbd
+          class="font-mono text-[10px] bg-white text-slate-500 px-1 py-0.2 rounded border border-slate-300 shadow-xs">⌘K</kbd>
+      </button>
+      <div
+        class="w-7 h-7 rounded-full bg-indigo-50 border border-indigo-200 flex items-center justify-center text-indigo-700 font-semibold text-xs cursor-pointer shadow-xs">
+        <svg class="w-4 h-4 text-slate-600" fill="none" stroke="currentColor" viewbox="0 0 24 24">
+          <path d="M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z" stroke-linecap="round"
+            stroke-linejoin="round" stroke-width="2"></path>
+        </svg>
+      </div>
+    </div>
+  </header>
+  <!-- END: DesktopTopBar -->
+  <!-- Container for App Work Area -->
+  <div class="flex-1 flex overflow-hidden">
+    <!-- BEGIN: LeftPrimaryNavRail -->
+    <aside
+      class="w-16 bg-slate-50/90 border-r border-slate-200 flex flex-col items-center py-3.5 shrink-0 justify-between select-none"
+      data-purpose="primary-sidebar-rail">
+      <!-- Upper Navigation Icons -->
+      <nav aria-label="Main Navigation" class="flex flex-col items-center space-y-3 w-full">
+        <!-- Chat / Session Icon -->
+        <button
+          class="w-10 h-10 rounded-xl flex items-center justify-center text-slate-500 hover:text-slate-800 hover:bg-slate-200/60 transition-all"
+          title="会话工作台">
+          <svg class="w-5 h-5" fill="none" stroke="currentColor" viewbox="0 0 24 24">
+            <path
+              d="M8 12h.01M12 12h.01M16 12h.01M21 12c0 4.418-4.03 8-9 8a9.863 9.863 0 01-4.255-.949L3 20l1.395-3.72C3.512 15.042 3 13.574 3 12c0-4.418 4.03-8 9-8s9 3.582 9 8z"
+              stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8"></path>
+          </svg>
+        </button>
+        <!-- Tools & Workflow (ACTIVE) -->
+        <button
+          class="w-10 h-10 rounded-xl flex items-center justify-center bg-indigo-600 text-white shadow-sm shadow-indigo-200 ring-2 ring-indigo-600/20 transition-all"
+          title="工具与技能注册表">
+          <svg class="w-5 h-5" fill="none" stroke="currentColor" viewbox="0 0 24 24">
+            <path
+              d="M11 4a2 2 0 114 0v1a1 1 0 001 1h3a1 1 0 011 1v3a1 1 0 01-1 1h-1a2 2 0 100 4h1a1 1 0 011 1v3a1 1 0 01-1 1h-3a1 1 0 01-1-1v-1a2 2 0 10-4 0v1a1 1 0 01-1 1H7a1 1 0 01-1-1v-3a1 1 0 00-1-1H4a2 2 0 110-4h1a1 1 0 001-1V7a1 1 0 011-1h3a1 1 0 001-1V4z"
+              stroke-linecap="round" stroke-linejoin="round" stroke-width="2"></path>
+          </svg>
+        </button>
+        <!-- Knowledge Base -->
+        <button
+          class="w-10 h-10 rounded-xl flex items-center justify-center text-slate-500 hover:text-slate-800 hover:bg-slate-200/60 transition-all"
+          title="知识库与向量召回">
+          <svg class="w-5 h-5" fill="none" stroke="currentColor" viewbox="0 0 24 24">
+            <path d="M4 7v10c0 2 1.5 3 3.5 3h9c2 0 3.5-1 3.5-3V7c0-2-1.5-3-3.5-3h-9C5.5 4 4 5 4 7zm0 4h16M4 14h16"
+              stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8"></path>
+          </svg>
+        </button>
+        <!-- Prompt / Eval Studio -->
+        <button
+          class="w-10 h-10 rounded-xl flex items-center justify-center text-slate-500 hover:text-slate-800 hover:bg-slate-200/60 transition-all"
+          title="提示词与评测">
+          <svg class="w-5 h-5" fill="none" stroke="currentColor" viewbox="0 0 24 24">
+            <path
+              d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z"
+              stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8"></path>
+          </svg>
+        </button>
+        <!-- Logs & Trace -->
+        <button
+          class="w-10 h-10 rounded-xl flex items-center justify-center text-slate-500 hover:text-slate-800 hover:bg-slate-200/60 transition-all"
+          title="执行审计与 Trace">
+          <svg class="w-5 h-5" fill="none" stroke="currentColor" viewbox="0 0 24 24">
+            <path
+              d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"
+              stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8"></path>
+          </svg>
+        </button>
+      </nav>
+      <!-- Bottom System Icons -->
+      <div class="flex flex-col items-center space-y-3.5 w-full">
+        <button
+          class="w-10 h-10 rounded-xl flex items-center justify-center text-slate-400 hover:text-slate-700 hover:bg-slate-200/60 transition-all"
+          title="系统设置">
+          <svg class="w-5 h-5" fill="none" stroke="currentColor" viewbox="0 0 24 24">
+            <path
+              d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z"
+              stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8"></path>
+            <path d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" stroke-linecap="round" stroke-linejoin="round"
+              stroke-width="1.8"></path>
+          </svg>
+        </button>
+        <div class="w-8 border-t border-slate-200"></div>
+        <!-- Local IPC Status Pill -->
+        <div
+          class="w-3.5 h-3.5 rounded-full border-2 border-white bg-emerald-500 shadow-xs cursor-pointer ring-1 ring-emerald-200"
+          title="Rust Tauri 本地守护就绪"></div>
+      </div>
+    </aside>
+    <!-- END: LeftPrimaryNavRail -->
+    <!-- BEGIN: SecondaryToolsListSidebar -->
+    <aside class="w-64 bg-slate-50/70 border-r border-slate-200 flex flex-col shrink-0 overflow-hidden"
+      data-purpose="secondary-sidebar"><!-- Header -->
+      <div class="p-3 border-b border-slate-200/80">
+        <div class="flex items-center justify-between mb-2.5">
+          <h2 class="text-xs font-bold text-slate-800 uppercase tracking-wider">智能体</h2>
+          <button
+            class="inline-flex items-center px-2 py-1 text-xs font-semibold rounded bg-indigo-600 text-white hover:bg-indigo-700 transition shadow-2xs"
+            type="button">
+            <svg class="w-3 h-3 mr-1" fill="none" stroke="currentColor" viewbox="0 0 24 24">
+              <path d="M12 4v16m8-8H4" stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5"></path>
+            </svg>
+            新建智能体
+          </button>
+        </div>
+        <!-- Filter Search Bar -->
+        <div class="relative">
+          <input
+            class="w-full text-xs bg-white text-slate-700 placeholder-slate-400 pl-7 pr-2.5 py-1.5 rounded-md border border-slate-200 focus:outline-none focus:ring-1 focus:ring-indigo-500 focus:border-indigo-500 transition shadow-2xs"
+            placeholder="过滤智能体 (⌘F)..." type="text" />
+          <svg class="w-3.5 h-3.5 text-slate-400 absolute left-2 top-2" fill="none" stroke="currentColor"
+            viewbox="0 0 24 24">
+            <path d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" stroke-linecap="round" stroke-linejoin="round"
+              stroke-width="2"></path>
+          </svg>
+        </div>
+        <!-- Category Tags Pill -->
+        <div class="flex items-center space-x-1 mt-2.5 overflow-x-auto no-scrollbar text-[11px] pb-0.5">
+          <span class="px-2 py-0.5 rounded font-medium bg-slate-200/90 text-slate-800 cursor-pointer">全部 (3)</span>
+          <span class="px-1.5 py-0.5 rounded font-medium text-slate-500 hover:bg-slate-200/50 cursor-pointer">已启用
+            (2)</span>
+          <span class="px-1.5 py-0.5 rounded font-medium text-slate-500 hover:bg-slate-200/50 cursor-pointer">已停用
+            (1)</span>
+        </div>
+      </div>
+      <!-- Agent Items List -->
+      <div class="flex-1 overflow-y-auto p-2 space-y-1.5" data-purpose="agent-items">
+        <!-- Agent 1: 代码审阅助手 (Selected / Active) -->
+        <div
+          class="p-2.5 rounded-lg bg-white border border-indigo-200 shadow-xs cursor-pointer ring-1 ring-indigo-500/10 relative overflow-hidden">
+          <div class="absolute left-0 top-0 bottom-0 w-1 bg-indigo-600"></div>
+          <div class="flex items-center justify-between mb-1 pl-1">
+            <div class="flex items-center space-x-1.5">
+              <span class="material-symbols-outlined text-sm text-indigo-600">code_blocks</span>
+              <span class="text-xs font-semibold text-slate-800">代码审阅助手</span>
+              <span class="w-1.5 h-1.5 rounded-full bg-emerald-500"></span>
+            </div>
+            <span
+              class="text-[10px] font-mono text-amber-700 bg-amber-50 border border-amber-200/80 px-1 rounded font-medium">含
+              1 个失效工具</span>
+          </div>
+          <p class="text-[11px] text-slate-500 line-clamp-1 leading-snug pl-1">针对 Rust 与 TypeScript 项目进行 Diff 深度静态分析...
+          </p>
+          <div class="flex items-center justify-between mt-1.5 text-[10px] text-slate-400 pl-1">
+            <span>自定义 · 已启用</span>
+            <span class="text-emerald-600 font-medium font-mono">v1.2.0</span>
+          </div>
+        </div>
+        <!-- Agent 2: 内置助手 -->
+        <div
+          class="p-2.5 rounded-lg hover:bg-white/80 border border-transparent hover:border-slate-200 transition cursor-pointer">
+          <div class="flex items-center justify-between mb-1">
+            <div class="flex items-center space-x-1.5">
+              <span class="material-symbols-outlined text-sm text-slate-600">smart_toy</span>
+              <span class="text-xs font-semibold text-slate-700">内置助手</span>
+              <span class="w-1.5 h-1.5 rounded-full bg-emerald-500"></span>
+            </div>
+            <span
+              class="text-[10px] font-mono text-indigo-600 bg-indigo-50 border border-indigo-100 px-1 rounded font-medium">默认</span>
+          </div>
+          <p class="text-[11px] text-slate-500 line-clamp-1 leading-snug">默认通用对话智能体，继承全局模型及标准工具链</p>
+          <div class="flex items-center justify-between mt-1.5 text-[10px] text-slate-400">
+            <span>内置 · 已启用</span>
+            <span class="text-slate-400 font-mono">system</span>
+          </div>
+        </div>
+        <!-- Agent 3: 文档助手 -->
+        <div
+          class="p-2.5 rounded-lg hover:bg-white/80 border border-transparent hover:border-slate-200 transition cursor-pointer opacity-80">
+          <div class="flex items-center justify-between mb-1">
+            <div class="flex items-center space-x-1.5">
+              <span class="material-symbols-outlined text-sm text-slate-400">description</span>
+              <span class="text-xs font-semibold text-slate-600">文档助手</span>
+              <span class="w-1.5 h-1.5 rounded-full bg-slate-300"></span>
+            </div>
+            <span class="text-[10px] text-slate-400 bg-slate-100 px-1 rounded border border-slate-200">已停用</span>
+          </div>
+          <p class="text-[11px] text-slate-500 line-clamp-1 leading-snug">自动根据代码注释与 OpenAPI Schema 生成结构化技术文档...</p>
+          <div class="flex items-center justify-between mt-1.5 text-[10px] text-slate-400">
+            <span>自定义 · 已停用</span>
+            <span class="text-slate-400 font-mono">v0.4.1</span>
+          </div>
+        </div>
+      </div>
+      <!-- Bottom Mini Status Box -->
+      <div class="p-2.5 border-t border-slate-200/80 bg-white/50 text-[11px] text-slate-500">
+        <div class="flex items-center space-x-1.5">
+          <span class="w-2 h-2 rounded-full bg-emerald-500"></span>
+          <span class="font-medium text-slate-700">智能体执行引擎就绪</span>
+        </div>
+        <p class="text-[10px] text-slate-400 mt-0.5">共 3 个智能体 (已挂载 2 个 · 1 个就绪)</p>
+      </div>
+    </aside>
+    <!-- END: SecondaryToolsListSidebar -->
+    <!-- BEGIN: MainContentArea -->
+    <main class="flex-1 flex flex-col bg-slate-50/40 overflow-y-auto" data-purpose="tool-detail-view">
+      <div class="flex flex-col w-full h-full overflow-hidden bg-surface">
+        <!-- Top Read-only Context Bar (56px) -->
+        <header class="h-14 px-6 flex items-center justify-between bg-surface shadow-xs shrink-0 select-none z-10">
+          <!-- Breadcrumb & Mode Indicator -->
+          <div class="flex items-center space-x-2.5 min-w-0">
+            <nav class="flex items-center space-x-1.5 text-text-secondary font-body-sm text-body-sm">
+              <span class="hover:text-text-primary transition-colors cursor-pointer">智能体管理</span>
+              <span class="text-text-muted">/</span>
+              <span class="text-text-primary font-title-sm text-title-sm">代码审阅助手</span>
+            </nav>
+            <span
+              class="inline-flex items-center px-2 py-0.5 rounded-full bg-surface-muted text-text-secondary font-label-mono text-label-mono shadow-2xs">
+              <span class="material-symbols-outlined text-[13px] mr-1 text-text-muted">visibility</span>
+              只读预览模式
+            </span>
+          </div>
+          <!-- Actions Group -->
+          <div class="flex items-center space-x-2">
+            <!-- Sync Status Tag -->
+            <div
+              class="hidden sm:inline-flex items-center px-2.5 py-1 rounded-md bg-emerald-subtle text-emerald-status font-body-sm text-body-sm">
+              <span class="w-1.5 h-1.5 rounded-full bg-emerald-status mr-1.5 animate-pulse"></span>
+              已启用 (草稿一致)
+            </div>
+            <!-- Set Default Button -->
+            <button
+              class="inline-flex items-center px-3 py-1.5 rounded-md bg-surface-subtle hover:bg-surface-muted text-text-secondary hover:text-text-primary font-body-sm text-body-sm shadow-2xs transition-colors"
+              type="button">
+              <span class="material-symbols-outlined text-[16px] mr-1.5 text-text-muted">star_border</span>
+              设为默认
+            </button>
+            <!-- Primary Edit Action -->
+            <button
+              class="inline-flex items-center px-3.5 py-1.5 rounded-md bg-primary-container hover:bg-secondary text-on-primary font-title-sm text-title-sm shadow-sm transition-all active:scale-[0.98]"
+              id="edit-agent-btn" type="button">
+              <span class="material-symbols-outlined text-[16px] mr-1.5">edit</span>
+              编辑智能体
+            </button>
+            <!-- More Actions Menu Trigger -->
+            <button
+              class="w-8 h-8 rounded-md flex items-center justify-center text-text-secondary hover:text-text-primary hover:bg-surface-muted transition-colors"
+              type="button">
+              <span class="material-symbols-outlined text-[18px]">more_horiz</span>
+            </button>
+          </div>
+        </header>
+        <!-- Scrollable Canvas -->
+        <div class="flex-1 overflow-y-auto px-6 py-5 bg-slate-50/70">
+          <!-- 1. 顶部 Agent 身份概览卡片 (Profile Card) -->
+          <section class="bg-white rounded-xl border border-slate-200/80 p-5 shadow-xs mb-6 relative overflow-hidden">
+            <div class="flex flex-col md:flex-row md:items-center justify-between gap-5">
+              <div class="flex items-start space-x-4 min-w-0">
+                <!-- Avatar -->
+                <div
+                  class="w-12 h-12 rounded-xl bg-indigo-50 border border-indigo-100 flex items-center justify-center text-indigo-600 shadow-2xs shrink-0">
+                  <span class="material-symbols-outlined text-[26px]">troubleshoot</span>
+                </div>
+                <div class="space-y-1.5 min-w-0">
+                  <div class="flex items-center flex-wrap gap-2">
+                    <h1 class="text-[18px] font-bold text-slate-800 tracking-tight">代码审阅助手</h1>
+                    <span
+                      class="px-2 py-0.5 rounded font-mono text-[11px] bg-slate-100 border border-slate-200 text-slate-600 font-medium">agent_code_reviewer</span>
+                    <span
+                      class="inline-flex items-center px-2 py-0.5 rounded-full text-xs bg-emerald-50 border border-emerald-200/80 text-emerald-700 font-medium space-x-1 shadow-2xs">
+                      <span class="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse"></span>
+                      <span>已启用</span>
+                    </span>
+                    <span
+                      class="inline-flex items-center px-2 py-0.5 rounded-full text-xs bg-amber-50 border border-amber-200 text-amber-700 font-medium">
+                      <span class="material-symbols-outlined text-[13px] mr-1 text-amber-600">warning</span>
+                      1 个工具失效需处理
+                    </span>
+                  </div>
+                  <p class="text-xs text-slate-600 max-w-3xl leading-relaxed">
+                    针对 Rust 与 TypeScript 项目进行 Diff 深度静态分析、生命周期与内存安全性校验、以及代码架构重构补丁生成。严格遵循 ISO/IEC 5055 度量规范。
+                  </p>
+                  <div class="flex items-center space-x-3 pt-1 text-[11px] text-slate-500">
+                    <span class="flex items-center"><span
+                        class="material-symbols-outlined text-[14px] mr-1 text-indigo-600">terminal</span>系统指令驱动</span>
+                    <span class="text-slate-300">·</span>
+                    <span class="flex items-center"><span
+                        class="material-symbols-outlined text-[14px] mr-1 text-amber-600">verified_user</span>严格 HITL
+                      审批</span>
+                    <span class="text-slate-300">·</span>
+                    <span class="flex items-center"><span
+                        class="material-symbols-outlined text-[14px] mr-1 text-indigo-600">hub</span>子智能体委派支持</span>
+                  </div>
+                </div>
+              </div>
+              <!-- Quick Stats Grid -->
+              <div class="flex items-center gap-3 shrink-0 pt-2 md:pt-0">
+                <div class="bg-slate-50 border border-slate-200/80 rounded-lg px-3 py-2 text-center min-w-[80px]">
+                  <span class="text-[11px] text-slate-500 block">总调用次数</span>
+                  <span class="text-sm font-bold font-mono text-slate-800 mt-0.5 block">1,429</span>
+                </div>
+                <div class="bg-slate-50 border border-slate-200/80 rounded-lg px-3 py-2 text-center min-w-[80px]">
+                  <span class="text-[11px] text-slate-500 block">HITL 阻断拦截</span>
+                  <span class="text-sm font-bold font-mono text-amber-700 mt-0.5 block">8 次</span>
+                </div>
+                <div class="bg-slate-50 border border-slate-200/80 rounded-lg px-3 py-2 text-center min-w-[80px]">
+                  <span class="text-[11px] text-slate-500 block">最后同步</span>
+                  <span class="text-sm font-medium font-mono text-slate-700 mt-0.5 block">10m 前</span>
+                </div>
+              </div>
+            </div>
+          </section>
+          <!-- 2. 核心双列分栏网格 (2-Column Grid) -->
+          <div class="grid grid-cols-12 gap-6 items-start">
+            <!-- 左栏: 系统提示词 (col-span-7) -->
+            <div class="col-span-12 lg:col-span-7">
+              <section class="bg-white rounded-xl border border-slate-200 shadow-xs overflow-hidden flex flex-col">
+                <!-- Header -->
+                <div class="px-4 py-3 bg-slate-50/90 border-b border-slate-200 flex items-center justify-between">
+                  <div class="flex items-center space-x-2">
+                    <span class="material-symbols-outlined text-slate-600 text-[18px]">terminal</span>
+                    <h2 class="text-xs font-bold text-slate-800 tracking-tight">系统提示词 (SYSTEM PROMPT)</h2>
+                    <span
+                      class="px-1.5 py-0.2 rounded font-mono text-[10px] bg-indigo-50 border border-indigo-100 text-indigo-600 font-medium">Prompt
+                      (Jinja2)</span>
+                  </div>
+                  <div class="flex items-center space-x-2.5">
+                    <span class="font-mono text-[11px] text-slate-500">342 字 · 约 198 Tokens</span>
+                    <button
+                      class="inline-flex items-center px-2 py-1 rounded bg-white hover:bg-slate-100 border border-slate-200 text-slate-600 hover:text-slate-800 text-[11px] font-medium transition shadow-2xs"
+                      id="copy-prompt-btn" type="button">
+                      <span class="material-symbols-outlined text-[13px] mr-1">content_copy</span>
+                      复制全文
+                    </button>
+                  </div>
+                </div>
+                <!-- Code Content with Line Numbers -->
+                <div
+                  class="p-4 bg-slate-50/70 border-b border-slate-200 font-mono text-xs overflow-x-auto text-slate-800">
+                  <table class="w-full border-collapse">
+                    <tbody>
+                      <tr class="leading-relaxed">
+                        <td class="select-none text-slate-400 text-right pr-3 font-mono text-[11px] w-7 align-top">01
+                        </td>
+                        <td class="whitespace-pre-wrap font-mono text-xs"><span
+                            class="text-indigo-600 font-semibold">你是</span>专注于 Rust 与 TypeScript 架构代码质量把控的资深代码审阅助手。</td>
+                      </tr>
+                      <tr class="leading-relaxed">
+                        <td class="select-none text-slate-400 text-right pr-3 font-mono text-[11px] align-top">02</td>
+                        <td></td>
+                      </tr>
+                      <tr class="leading-relaxed">
+                        <td class="select-none text-slate-400 text-right pr-3 font-mono text-[11px] align-top">03</td>
+                        <td class="whitespace-pre-wrap font-mono text-xs">在审查 <span
+                            class="bg-slate-200/80 px-1 py-0.5 rounded text-indigo-700 font-medium">Git Diff</span>
+                          或待合并变更时，必须严格执行以下规则：</td>
+                      </tr>
+                      <tr class="leading-relaxed">
+                        <td class="select-none text-slate-400 text-right pr-3 font-mono text-[11px] align-top">04</td>
+                        <td class="whitespace-pre-wrap font-mono text-xs"><span
+                            class="font-bold text-slate-800">1.</span> 优先审查生命周期、所有权借用 (Borrow Checker) 与并发安全性；</td>
+                      </tr>
+                      <tr class="leading-relaxed">
+                        <td class="select-none text-slate-400 text-right pr-3 font-mono text-[11px] align-top">05</td>
+                        <td class="whitespace-pre-wrap font-mono text-xs"><span
+                            class="font-bold text-slate-800">2.</span> 任何涉及文件写操作或高危命令的执行，必须由用户通过工具人工审批完成；</td>
+                      </tr>
+                      <tr class="leading-relaxed">
+                        <td class="select-none text-slate-400 text-right pr-3 font-mono text-[11px] align-top">06</td>
+                        <td class="whitespace-pre-wrap font-mono text-xs"><span
+                            class="font-bold text-slate-800">3.</span> 输出建议时，只提供准确行号对应的最小差分补丁，杜绝冗余泛化建议。</td>
+                      </tr>
+                      <tr class="leading-relaxed">
+                        <td class="select-none text-slate-400 text-right pr-3 font-mono text-[11px] align-top">07</td>
+                        <td></td>
+                      </tr>
+                      <tr class="leading-relaxed">
+                        <td class="select-none text-slate-400 text-right pr-3 font-mono text-[11px] align-top">08</td>
+                        <td class="whitespace-pre-wrap font-mono text-xs text-slate-500"><span class="text-slate-400">//
+                            审查标准遵循 ISO/IEC 5055 静态度量规范</span></td>
+                      </tr>
+                      <tr class="leading-relaxed">
+                        <td class="select-none text-slate-400 text-right pr-3 font-mono text-[11px] align-top">09</td>
+                        <td class="whitespace-pre-wrap font-mono text-xs"><span
+                            class="font-bold text-slate-800">4.</span> 避免引入未经验证的第三方 crate，强制检查 <code
+                            class="bg-slate-200/70 px-1 rounded text-rose-600">unsafe</code> 关键字块。</td>
+                      </tr>
+                      <tr class="leading-relaxed">
+                        <td class="select-none text-slate-400 text-right pr-3 font-mono text-[11px] align-top">10</td>
+                        <td class="whitespace-pre-wrap font-mono text-xs"><span
+                            class="font-bold text-slate-800">5.</span> 报告中必须明确区分 <span
+                            class="text-rose-600 font-bold">[CRITICAL]</span> 阻断级错误与 <span
+                            class="text-indigo-600 font-bold">[NICE-TO-HAVE]</span> 重构风格优化。</td>
+                      </tr>
+                    </tbody>
+                  </table>
+                </div>
+                <!-- Footer -->
+                <div class="px-4 py-2.5 bg-white flex items-center justify-between text-xs text-slate-500">
+                  <div class="flex items-center space-x-2">
+                    <span class="w-2 h-2 rounded-full bg-emerald-500"></span>
+                    <span>上下文窗口负载：<strong class="font-mono text-slate-800">198 / 200k (0.1%)</strong></span>
+                  </div>
+                  <div class="flex items-center space-x-1.5 text-slate-400 text-[11px]">
+                    <span class="material-symbols-outlined text-[14px]">lock</span>
+                    <span>只读模式：编辑需解锁面板</span>
+                  </div>
+                </div>
+              </section>
+            </div>
+            <!-- 右栏: 模块配置卡片群 (col-span-5) -->
+            <div class="col-span-12 lg:col-span-5 space-y-4">
+              <!-- 卡片 1: 推理模型与采样策略 -->
+              <section class="bg-white rounded-xl border border-slate-200 p-4 shadow-xs">
+                <div class="flex items-center justify-between mb-3">
+                  <div class="flex items-center space-x-2">
+                    <span class="material-symbols-outlined text-indigo-600 text-[18px]">psychology</span>
+                    <h3 class="text-xs font-bold text-slate-800 tracking-tight">1. 推理模型与采样策略</h3>
+                  </div>
+                  <span
+                    class="px-1.5 py-0.5 rounded font-mono text-[10px] bg-slate-100 text-slate-500 border border-slate-200">配置锁定</span>
+                </div>
+                <div class="space-y-2 text-xs">
+                  <div class="flex items-center justify-between p-2 rounded-lg bg-slate-50 border border-slate-100">
+                    <span class="text-slate-500">服务提供商</span>
+                    <span class="font-medium text-slate-800 flex items-center">
+                      Anthropic Direct
+                      <span class="w-1.5 h-1.5 rounded-full bg-emerald-500 ml-1.5"></span>
+                    </span>
+                  </div>
+                  <div class="flex items-center justify-between p-2 rounded-lg bg-slate-50 border border-slate-100">
+                    <span class="text-slate-500">指定模型 ID</span>
+                    <span
+                      class="font-mono font-medium text-indigo-700 bg-indigo-50 border border-indigo-100 px-1.5 py-0.5 rounded text-[11px]">claude-3-7-sonnet</span>
+                  </div>
+                  <div class="flex items-center justify-between p-2 rounded-lg bg-slate-50 border border-slate-100">
+                    <span class="text-slate-500">采样温度 (Temperature)</span>
+                    <span class="font-mono font-medium text-slate-700">0.20 (精准严格)</span>
+                  </div>
+                </div>
+              </section>
+              <!-- 卡片 2: 已挂载能力清单 -->
+              <section class="bg-white rounded-xl border border-slate-200 p-4 shadow-xs">
+                <div class="flex items-center justify-between mb-3">
+                  <div class="flex items-center space-x-2">
+                    <span class="material-symbols-outlined text-slate-700 text-[18px]">construction</span>
+                    <h3 class="text-xs font-bold text-slate-800 tracking-tight">2. 已挂载能力清单</h3>
+                    <span
+                      class="px-1.5 py-0.2 rounded font-mono text-[10px] bg-indigo-50 text-indigo-600 font-semibold">3
+                      已挂载</span>
+                  </div>
+                  <a class="text-[11px] text-indigo-600 hover:underline flex items-center font-medium" href="#">
+                    工具库
+                    <span class="material-symbols-outlined text-[13px] ml-0.5">chevron_right</span>
+                  </a>
+                </div>
+                <div class="space-y-2">
+                  <!-- Tool 1: bash -->
+                  <div
+                    class="p-2.5 rounded-lg bg-slate-50 border border-slate-200/70 flex items-center justify-between">
+                    <div class="flex items-center space-x-2.5 min-w-0">
+                      <div
+                        class="w-7 h-7 rounded bg-white border border-slate-200 flex items-center justify-center text-slate-600 shrink-0 shadow-2xs">
+                        <span class="material-symbols-outlined text-[15px]">terminal</span>
+                      </div>
+                      <div class="min-w-0">
+                        <div class="flex items-center space-x-1.5">
+                          <span class="font-mono font-bold text-slate-800 text-xs">bash</span>
+                          <span
+                            class="text-[10px] text-slate-400 bg-white border border-slate-200 px-1 rounded">内置</span>
+                        </div>
+                        <p class="text-[11px] text-slate-500 truncate">终端命令行隔离执行</p>
+                      </div>
+                    </div>
+                    <span
+                      class="px-1.5 py-0.5 rounded font-mono text-[10px] bg-amber-50 border border-amber-200 text-amber-700 font-medium shrink-0 ml-2">HITL
+                      强制审批</span>
+                  </div>
+                  <!-- Tool 2: read_file -->
+                  <div
+                    class="p-2.5 rounded-lg bg-slate-50 border border-slate-200/70 flex items-center justify-between">
+                    <div class="flex items-center space-x-2.5 min-w-0">
+                      <div
+                        class="w-7 h-7 rounded bg-white border border-slate-200 flex items-center justify-center text-slate-600 shrink-0 shadow-2xs">
+                        <span class="material-symbols-outlined text-[15px]">description</span>
+                      </div>
+                      <div class="min-w-0">
+                        <div class="flex items-center space-x-1.5">
+                          <span class="font-mono font-bold text-slate-800 text-xs">read_file</span>
+                          <span
+                            class="text-[10px] text-slate-400 bg-white border border-slate-200 px-1 rounded">内置</span>
+                        </div>
+                        <p class="text-[11px] text-slate-500 truncate">安全只读文件获取</p>
+                      </div>
+                    </div>
+                    <span
+                      class="px-1.5 py-0.5 rounded font-mono text-[10px] bg-emerald-50 border border-emerald-200 text-emerald-700 font-medium shrink-0 ml-2">自动放行</span>
+                  </div>
+                  <!-- Tool 3: git_diff_v2 (Alert State) -->
+                  <div class="p-2.5 rounded-lg bg-red-50/70 border border-red-200/80 flex flex-col space-y-1.5">
+                    <div class="flex items-center justify-between">
+                      <div class="flex items-center space-x-2">
+                        <span class="material-symbols-outlined text-rose-500 text-[16px]">warning</span>
+                        <span class="font-mono font-bold text-rose-700 text-xs">git_diff_v2</span>
+                        <span
+                          class="text-[10px] text-rose-600 bg-white border border-red-200 px-1 rounded font-medium">失效</span>
+                      </div>
+                      <a class="text-[11px] text-indigo-600 hover:underline flex items-center font-medium" href="#">
+                        前往修复
+                        <span class="material-symbols-outlined text-[13px] ml-0.5">arrow_forward</span>
+                      </a>
+                    </div>
+                    <p class="text-[11px] text-rose-700/90 leading-relaxed">
+                      失效·工具库已停用：缺少 Git 签名验证，测试抽屉与即时执行已被策略锁定。
+                    </p>
+                  </div>
+                </div>
+              </section>
+              <!-- 卡片 3: 固定子智能体委派 -->
+              <section class="bg-white rounded-xl border border-slate-200 p-4 shadow-xs">
+                <div class="flex items-center justify-between mb-2">
+                  <div class="flex items-center space-x-2">
+                    <span class="material-symbols-outlined text-slate-700 text-[18px]">hub</span>
+                    <h3 class="text-xs font-bold text-slate-800 tracking-tight">3. 固定子智能体委派</h3>
+                  </div>
+                  <span
+                    class="px-1.5 py-0.5 rounded font-mono text-[10px] bg-emerald-50 border border-emerald-200 text-emerald-700 font-medium">已开启</span>
+                </div>
+                <p class="text-xs text-slate-600 leading-relaxed bg-slate-50 p-2.5 rounded-lg border border-slate-100">
+                  支持系统预置 <span class="font-mono font-semibold text-slate-800">general</span> 与 <span
+                    class="font-mono font-semibold text-slate-800">bash</span> 派生任务。在遇到大体积 Diff 解析时可自动分流委派给沙箱子进程运行。
+                </p>
+              </section>
+              <!-- 卡片 4: 全局运行与安全护栏 -->
+              <section class="bg-white rounded-xl border border-slate-200 p-4 shadow-xs">
+                <div class="flex items-center space-x-2 mb-3">
+                  <span class="material-symbols-outlined text-slate-700 text-[18px]">security</span>
+                  <h3 class="text-xs font-bold text-slate-800 tracking-tight">4. 全局运行与安全护栏 (Guardrails &amp; HITL)</h3>
+                </div>
+                <div class="grid grid-cols-2 gap-2 text-xs">
+                  <div class="bg-slate-50 p-2 rounded-lg border border-slate-100 col-span-2">
+                    <span class="text-[10px] text-slate-400 block">工作目录绑定</span>
+                    <span class="font-mono text-slate-800 font-medium mt-0.5 truncate block"
+                      title="/Users/dev/workspace/shikigen-core">
+                      /Users/dev/workspace/shikigen-core
+                    </span>
+                  </div>
+                  <div class="bg-slate-50 p-2 rounded-lg border border-slate-100">
+                    <span class="text-[10px] text-slate-400 block">超时限制</span>
+                    <span class="font-mono text-slate-800 font-medium mt-0.5 block">180s 释放连接</span>
+                  </div>
+                  <div class="bg-slate-50 p-2 rounded-lg border border-slate-100">
+                    <span class="text-[10px] text-slate-400 block">Goal 循环上限</span>
+                    <span class="font-mono text-slate-800 font-medium mt-0.5 block">最多 5 次</span>
+                  </div>
+                </div>
+              </section>
+            </div>
+          </div>
+        </div>
+      </div>
+      <script>
+        // Simple toast / notification micro-interaction for copy action
+        document.getElementById('copy-prompt-btn')?.addEventListener('click', function () {
+          const btn = this;
+          const originalText = btn.innerHTML;
+          btn.innerHTML = '<span class="material-symbols-outlined text-[14px] mr-1 text-emerald-status">check</span> 已复制';
+          setTimeout(() => {
+            btn.innerHTML = originalText;
+          }, 1800);
+        });
+      </script>
+    </main>
+    <!-- END: MainContentArea -->
+  </div>
+</body>
+
+</html>

@@ -195,7 +195,7 @@ POST body 沿用现有 `{responses: {InterruptID: {decisions: [...]}}}`。respon
 
 ## 11. 依据
 
-- [领域词汇](../../../../CONTEXT.md)
+- [领域词汇](../../../../GLOSSARY.md)
 - [前端 PRD](../../../frontend/frontend-prd.md)
 - [当前设计规范](../../../../frontend/design.md)
 - [应用入口](../../../../frontend/src/App.tsx)

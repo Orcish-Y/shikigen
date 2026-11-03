@@ -1,0 +1,477 @@
+<!DOCTYPE html>
+<!--
+  静态设计稿：基于 demo-智能体预览.html，按项目工具页布局调整。
+  原稿保持不变；后续预览调整只修改本文件。详见 智能体UI调整记录.md。
+  示例配置与交互仅保存在本页内存，不连接后端，不代表功能已经实现。
+-->
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <link rel="icon" href="../frontend/public/logo.svg" type="image/svg+xml" />
+  <title>shikigen · 智能体预览 · 调整版</title>
+  <style>
+    /* 对齐 frontend/src/theme.stylex.ts。静态稿不引入生产依赖或 CDN。 */
+    :root {
+      --canvas: #fff;
+      --sidebar: #f8fafc;
+      --hover: #f1f5f9;
+      --border: #e2e8f0;
+      --text-primary: #0f172a;
+      --secondary: #475569;
+      --muted: #64748b;
+      --accent: #4f46e5;
+      --accent-soft: #eef2ff;
+      --danger: #b91c1c;
+      --radius: 6px;
+      --font-mono: 'JetBrains Mono', Consolas, ui-monospace, monospace;
+      font-family: 'Geist', 'PingFang SC', 'Microsoft YaHei', sans-serif;
+      color: var(--text-primary);
+      font-size: 14px;
+      line-height: 1.5;
+      font-synthesis: none;
+    }
+    *, *::before, *::after { box-sizing: border-box; }
+    body, h1, h2, h3, p, ul, ol, dl, dd { margin: 0; }
+    body { height: 100vh; height: 100dvh; display: flex; flex-direction: column; overflow: hidden; background: var(--canvas); }
+    button, input { font: inherit; color: inherit; }
+    button { border: 0; border-radius: var(--radius); cursor: pointer; background: transparent; transition: background 150ms, color 150ms; }
+    button:hover { background: var(--hover); }
+    button:disabled { cursor: not-allowed; opacity: .5; }
+    button:focus-visible, input:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+    [hidden] { display: none !important; }
+    svg { display: block; flex-shrink: 0; }
+    .icon { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+    code { font-family: var(--font-mono); overflow-wrap: anywhere; }
+    ::-webkit-scrollbar { width: 5px; height: 5px; }
+    ::-webkit-scrollbar-thumb { background: #cbd5e1; border-radius: 999px; }
+    ::-webkit-scrollbar-track { background: transparent; }
+    .app-bar { height: 40px; flex-shrink: 0; display: flex; align-items: center; justify-content: space-between; gap: 16px; padding-left: 16px; border-bottom: 1px solid var(--border); position: relative; user-select: none; }
+    .brand { display: flex; align-items: center; gap: 8px; }
+    .brand img { width: 23px; height: 25px; object-fit: contain; }
+    .brand strong { font-size: 15px; letter-spacing: -.4px; }
+    .preview-label { font-size: 10px; color: var(--muted); background: var(--sidebar); border: 1px solid var(--border); border-radius: 4px; padding: 1px 5px; }
+    .app-connection { position: absolute; left: 50%; transform: translateX(-50%); display: flex; align-items: center; gap: 6px; padding: 2px 8px; border: 1px solid var(--border); border-radius: 6px; background: var(--sidebar); color: var(--muted); font-size: 11px; white-space: nowrap; }
+    .status-dot { width: 6px; height: 6px; flex-shrink: 0; border-radius: 50%; background: #94a3b8; }
+    .status-dot.enabled { background: #10b981; }
+    .window-controls { align-self: stretch; display: flex; margin-left: auto; color: var(--secondary); }
+    .window-controls span { width: 46px; display: grid; place-items: center; }
+    .window-controls .icon { width: 15px; height: 15px; }
+    .workspace { flex: 1; min-height: 0; display: grid; grid-template-columns: 64px 280px minmax(0, 1fr); overflow: hidden; }
+    /* 主导航沿用当前工具页的收起样式，选中项使用浅靛蓝底。 */
+    .navigation { display: flex; flex-direction: column; min-height: 0; padding: 0 8px; background: var(--sidebar); border-right: 1px solid var(--border); }
+    .navigation-heading { min-height: 48px; display: flex; align-items: center; justify-content: center; flex-shrink: 0; }
+    .icon-button { width: 30px; height: 30px; display: inline-flex; align-items: center; justify-content: center; color: var(--muted); flex-shrink: 0; }
+    .navigation nav { display: flex; flex-direction: column; flex: 1; min-height: 0; overflow: auto; gap: 4px; }
+    .nav-button { width: 100%; min-height: 38px; display: flex; align-items: center; justify-content: center; padding: 8px; border: 1px solid transparent; color: var(--secondary); }
+    .nav-button .icon { width: 19px; height: 19px; }
+    .nav-button.active { color: var(--accent); background: var(--accent-soft); border-color: #e0e7ff; }
+    .navigation-footer { border-top: 1px solid var(--border); padding: 12px 0 8px; flex-shrink: 0; }
+    .connection-card { min-height: 38px; display: flex; align-items: center; justify-content: center; margin-bottom: 8px; }
+    .profile { display: flex; justify-content: center; margin-top: 8px; padding: 12px 0 4px; border-top: 1px solid var(--border); }
+    .avatar { width: 28px; height: 28px; border: 1px solid var(--border); border-radius: 6px; display: grid; place-items: center; background: var(--hover); color: var(--secondary); }
+    /* 当前 ExtensionsWorkspace 为 280px；旧独立 ToolLibrary 的 256px 不再作为基准。 */
+    .agent-library { min-width: 0; min-height: 0; display: flex; flex-direction: column; background: var(--sidebar); border-right: 1px solid var(--border); }
+    .library-heading { padding: 12px; border-bottom: 1px solid var(--border); }
+    .library-title { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 10px; }
+    .library-title h2 { font-size: 14px; font-weight: 600; }
+    .button { display: inline-flex; align-items: center; justify-content: center; gap: 5px; height: 28px; padding: 4px 10px; border: 1px solid var(--border); border-radius: 6px; background: var(--canvas); color: var(--secondary); font-size: 12px; white-space: nowrap; }
+    .button.primary { color: #fff; background: var(--accent); border-color: var(--accent); font-weight: 500; }
+    .button.primary:hover { background: #4338ca; }
+    .button .icon { width: 14px; height: 14px; }
+    .library-title .button { height: 26px; padding: 4px 8px; border-radius: 4px; font-weight: 600; }
+    .library-search { position: relative; }
+    .library-search > .icon { position: absolute; left: 8px; top: 9px; width: 14px; height: 14px; color: var(--muted); pointer-events: none; }
+    .library-search input { width: 100%; height: 32px; padding: 4px 10px 4px 28px; border: 1px solid var(--border); border-radius: 6px; background: var(--canvas); font-size: 12px; }
+    .library-search input::placeholder { color: #94a3b8; }
+    .library-tabs { display: flex; gap: 2px; margin-top: 10px; padding-bottom: 2px; overflow-x: auto; }
+    .library-tabs button { padding: 3px 6px; color: var(--muted); font-size: 11px; border-radius: 4px; white-space: nowrap; }
+    .library-tabs [aria-selected='true'] { background: var(--border); color: var(--text-primary); font-weight: 500; }
+    .library-disabled-filter { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 10px; color: var(--muted); font-size: 11px; cursor: pointer; }
+    .library-disabled-filter input { appearance: none; width: 28px; height: 16px; flex-shrink: 0; margin: 0; border: 1px solid #cbd5e1; border-radius: 999px; background: #cbd5e1; cursor: pointer; transition: background 150ms; }
+    .library-disabled-filter input::before { content: ''; display: block; width: 12px; height: 12px; margin: 1px; border-radius: 50%; background: white; box-shadow: 0 1px 2px #0f172a20; transition: transform 150ms; }
+    .library-disabled-filter input:checked { background: var(--accent); border-color: var(--accent); }
+    .library-disabled-filter input:checked::before { transform: translateX(12px); }
+    .library-items { flex: 1; min-height: 0; overflow: auto; padding: 8px; }
+    .agent-list { list-style: none; padding: 0; display: grid; gap: 4px; }
+    .agent-row { width: 100%; min-width: 0; display: grid; gap: 4px; padding: 10px; text-align: left; border: 1px solid transparent; border-radius: 8px; background: transparent; }
+    .agent-row:hover { background: #ffffffcc; border-color: var(--border); }
+    .agent-row[aria-current='true'] { background: var(--canvas); border-color: #c7d2fe; box-shadow: 0 0 0 1px #4f46e510; }
+    .agent-name { display: flex; align-items: center; gap: 6px; min-width: 0; font-size: 12px; }
+    .agent-name strong { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .agent-row[aria-current='true'] .agent-name strong { color: var(--accent); }
+    .agent-kind { margin-left: auto; flex-shrink: 0; padding: 1px 4px; border: 1px solid #e0e7ff; border-radius: 4px; background: var(--accent-soft); color: var(--accent); font-size: 10px; }
+    .agent-description { color: var(--muted); font-size: 11px; line-height: 1.5; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .agent-row-footer { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-top: 2px; color: var(--muted); font-size: 10px; }
+    .agent-enabled { color: #047857; }
+    .agent-default { display: inline-flex; align-items: center; gap: 3px; color: var(--accent); }
+    .agent-default .icon { width: 11px; height: 11px; }
+    .agent-warning { color: #b45309; }
+    .library-footer { padding: 10px 12px; border-top: 1px solid var(--border); }
+    .library-footer > div { display: flex; align-items: center; justify-content: space-between; font-size: 11px; font-weight: 500; color: var(--secondary); }
+    .list-message { padding: 12px 4px; color: var(--muted); font-size: 12px; line-height: 1.8; }
+    /* 内容栏与工具页一致：48px 工具栏、24px 留白、1280px 最大内容宽。 */
+    .agent-preview { display: flex; flex-direction: column; min-width: 0; min-height: 0; overflow: auto; background: var(--sidebar); container-type: inline-size; }
+    .preview-toolbar { position: sticky; top: 0; z-index: 2; display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 48px; padding: 0 24px; border-bottom: 1px solid var(--border); background: var(--canvas); flex-shrink: 0; }
+    .breadcrumb { display: flex; align-items: center; gap: 8px; min-width: 0; color: var(--muted); font-size: 12px; }
+    .breadcrumb .separator { color: #cbd5e1; }
+    .breadcrumb strong { color: var(--text-primary); font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .toolbar-actions { display: flex; align-items: center; gap: 10px; flex-shrink: 0; }
+    .toolbar-actions .icon-button { width: 28px; height: 28px; }
+    .mobile-back { display: none; }
+    .preview-body { width: 100%; max-width: 1280px; margin: 0 auto; padding: 24px; }
+    .summary-card { display: flex; align-items: flex-start; gap: 16px; padding: 20px; margin-bottom: 24px; background: var(--canvas); border: 1px solid var(--border); border-radius: 12px; box-shadow: 0 1px 2px #0f172a03; }
+    .summary-icon { width: 48px; height: 48px; display: grid; place-items: center; flex-shrink: 0; border-radius: 12px; color: #a5b4fc; background: #0f172a; }
+    .summary-icon .icon { width: 25px; height: 25px; }
+    .summary-information { flex: 1; min-width: 0; }
+    .summary-title { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+    .summary-title h1 { font-size: 18px; font-weight: 600; overflow-wrap: anywhere; }
+    .meta-tag { display: inline-flex; align-items: center; gap: 4px; padding: 2px 6px; border: 1px solid var(--border); border-radius: 4px; background: var(--sidebar); color: var(--secondary); font-size: 11px; }
+    .meta-tag.enabled { color: #047857; background: #ecfdf5; border-color: #a7f3d0; }
+    .meta-tag.default { color: var(--accent); background: var(--accent-soft); border-color: #c7d2fe; }
+    .meta-tag.warning { color: #92400e; background: #fffbeb; border-color: #fde68a; }
+    .meta-tag .icon { width: 12px; height: 12px; }
+    .summary-description { margin-top: 8px; color: var(--secondary); font-size: 13px; line-height: 1.7; overflow-wrap: anywhere; }
+    .summary-tags { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 12px; }
+    .summary-id { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-top: 12px; font-size: 10px; color: var(--muted); }
+    .preview-grid { display: grid; grid-template-columns: minmax(0, 7fr) minmax(0, 5fr); align-items: start; gap: 24px; }
+    .configuration-column { display: grid; gap: 24px; min-width: 0; }
+    .panel { min-width: 0; background: var(--canvas); border: 1px solid var(--border); border-radius: 12px; overflow: hidden; box-shadow: 0 1px 2px #0f172a03; }
+    .panel-heading { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding: 12px 16px; background: #f8fafc99; border-bottom: 1px solid var(--border); }
+    .panel-heading > .icon { color: var(--muted); }
+    .panel-heading h2 { font-size: 12px; font-weight: 600; }
+    .panel-heading > .panel-caption { margin-left: auto; color: var(--muted); font-size: 10px; }
+    .panel-heading .button { margin-left: auto; height: 24px; padding: 2px 7px; font-size: 11px; }
+    .panel-body { padding: 16px; }
+    .prompt-markdown { padding: 16px; color: #334155; font-size: 13px; line-height: 1.85; overflow-wrap: anywhere; }
+    .prompt-markdown > * + * { margin-top: 12px; }
+    .prompt-markdown h3 { margin-top: 20px; color: var(--text-primary); font-size: 14px; font-weight: 600; line-height: 1.6; }
+    .prompt-markdown > :first-child { margin-top: 0; }
+    .prompt-markdown ol, .prompt-markdown ul { padding-left: 22px; }
+    .prompt-markdown li + li { margin-top: 6px; }
+    .prompt-markdown strong { color: var(--text-primary); font-weight: 600; }
+    .prompt-markdown code { padding: 1px 4px; border-radius: 4px; background: var(--hover); font-size: 12px; }
+    .prompt-footer { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 16px; border-top: 1px solid var(--border); color: var(--muted); font-size: 10px; }
+    .prompt-footer span:last-child { display: flex; align-items: center; gap: 4px; }
+    .prompt-footer .icon { width: 12px; height: 12px; }
+    .configuration-facts { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 12px 16px; font-size: 12px; }
+    .configuration-facts dt { color: var(--muted); }
+    .configuration-facts dd { text-align: right; min-width: 0; overflow-wrap: anywhere; }
+    .configuration-facts dd code { font-size: 11px; color: var(--accent); }
+    .panel-note { margin-top: 12px; color: var(--muted); font-size: 11px; line-height: 1.7; }
+    .tool-list { list-style: none; padding: 0; }
+    .tool-entry { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 12px 16px; border-bottom: 1px solid #f1f5f9; }
+    .tool-entry:last-child { border-bottom: 0; }
+    .tool-entry > .icon { align-self: flex-start; margin-top: 2px; color: var(--muted); }
+    .tool-identity { flex: 1; min-width: 0; }
+    .tool-identity strong { font: 600 12px var(--font-mono); }
+    .tool-identity p { margin-top: 3px; color: var(--muted); font-size: 11px; overflow-wrap: anywhere; }
+    .tool-entry .meta-tag { font-size: 10px; }
+    .tool-entry.invalid { background: #fffbeb80; }
+    .tool-entry.invalid > .icon, .tool-entry.invalid strong { color: #b45309; }
+    .tool-error { width: 100%; color: #92400e; font-size: 11px; line-height: 1.7; padding-left: 24px; }
+    .delegation-status { display: flex; align-items: center; justify-content: space-between; gap: 12px; font-size: 12px; }
+    .delegation-status > span:first-child { color: var(--secondary); }
+    .preview-empty { padding: 64px 24px; text-align: center; color: var(--muted); }
+    .preview-empty h1 { color: var(--text-primary); font-size: 16px; margin-bottom: 8px; }
+    .preview-empty p { font-size: 12px; }
+    .prototype-notice { position: fixed; bottom: 24px; left: 50%; transform: translateX(-50%); z-index: 10; max-width: min(520px, calc(100vw - 32px)); padding: 10px 14px; border: 1px solid var(--border); border-radius: 8px; background: #0f172a; color: #fff; box-shadow: 0 8px 24px #0f172a20; font-size: 12px; }
+    @media (max-width: 1100px) {
+      .preview-grid { grid-template-columns: minmax(0, 1fr); }
+      .preview-body { padding: 16px; }
+      .toolbar-actions { gap: 6px; }
+      .toolbar-actions .default-button { display: none; }
+    }
+    @media (max-width: 767px) {
+      .workspace { grid-template-columns: minmax(0, 1fr); }
+      .navigation { display: none; }
+      .agent-library { display: none; }
+      .workspace.is-list-visible .agent-library { display: flex; border-right: 0; }
+      .workspace.is-list-visible .agent-preview { display: none; }
+      .mobile-back { display: inline-flex; }
+      .app-connection, .window-controls, .breadcrumb .section-name, .breadcrumb .separator { display: none; }
+      .preview-toolbar { padding: 0 16px; }
+      .preview-body { padding: 16px; }
+      .summary-card { gap: 12px; padding: 16px; margin-bottom: 16px; }
+      .summary-title h1 { font-size: 16px; }
+      .summary-icon { width: 40px; height: 40px; border-radius: 10px; }
+      .summary-description { font-size: 12px; }
+      .preview-grid, .configuration-column { gap: 16px; }
+      .toolbar-actions { gap: 4px; }
+      .toolbar-actions .button { padding: 4px 8px; }
+      .library-heading { padding: 16px; }
+      .agent-row { padding: 12px; }
+    }
+    @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+  </style>
+</head>
+<body>
+  <svg aria-hidden="true" width="0" height="0" style="position:absolute;overflow:hidden">
+    <defs>
+      <symbol id="i-sidebar" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16"/></symbol>
+      <symbol id="i-chat" viewBox="0 0 24 24"><path d="M21 11.5a9 9 0 0 1-13 8L3 21l1.5-5A9 9 0 1 1 21 11.5Z"/><path d="M8 11h.01M12 11h.01M16 11h.01"/></symbol>
+      <symbol id="i-agent" viewBox="0 0 24 24"><rect x="4" y="7" width="16" height="13" rx="3"/><path d="M12 3v4M9 3h6M1 12v4M23 12v4M9 16h6M8 11h.01M16 11h.01"/></symbol>
+      <symbol id="i-tool" viewBox="0 0 24 24"><path d="M14 5V3H9v5a3 3 0 1 0-5 3H2v5h5a3 3 0 1 0 3 5v1h6v-5a3 3 0 1 0 5-3h1V8h-5a3 3 0 0 0-3-3Z"/></symbol>
+      <symbol id="i-database" viewBox="0 0 24 24"><ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v14c0 4 16 4 16 0V5M4 12c0 4 16 4 16 0"/></symbol>
+      <symbol id="i-branch" viewBox="0 0 24 24"><circle cx="6" cy="5" r="2"/><circle cx="6" cy="19" r="2"/><circle cx="18" cy="5" r="2"/><path d="M6 7v10M18 7c0 6-12 3-12 8"/></symbol>
+      <symbol id="i-pulse" viewBox="0 0 24 24"><path d="M2 12h5l3-8 4 16 3-8h5"/></symbol>
+      <symbol id="i-terminal" viewBox="0 0 24 24"><path d="m4 6 6 6-6 6M13 18h7"/></symbol>
+      <symbol id="i-settings" viewBox="0 0 24 24"><path d="m10 3-.5 3-2 .9L5 5.5 2.5 10 5 12l-2.5 2L5 18.5l2.5-1.4 2 .9.5 3h4l.5-3 2-.9 2.5 1.4 2.5-4.5L19 12l2.5-2L19 5.5l-2.5 1.4-2-.9L14 3Z"/><circle cx="12" cy="12" r="3"/></symbol>
+      <symbol id="i-user" viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></symbol>
+      <symbol id="i-search" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 5 5"/></symbol>
+      <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 4v16M4 12h16"/></symbol>
+      <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M20 8a8 8 0 1 0 0 8M20 3v5h-5"/></symbol>
+      <symbol id="i-star" viewBox="0 0 24 24"><path d="m12 3 2.8 5.7L21 9.6l-4.5 4.4 1.1 6.2-5.6-3-5.6 3 1.1-6.2L3 9.6l6.2-.9Z"/></symbol>
+      <symbol id="i-edit" viewBox="0 0 24 24"><path d="m15 4 5 5M4 20l5-1L21 7a2 2 0 0 0-5-5L4 14Z"/></symbol>
+      <symbol id="i-more" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/></symbol>
+      <symbol id="i-copy" viewBox="0 0 24 24"><rect x="8" y="8" width="13" height="13" rx="2"/><path d="M16 8V3H3v13h5"/></symbol>
+      <symbol id="i-model" viewBox="0 0 24 24"><path d="m12 2 9 5v10l-9 5-9-5V7Zm0 10 9-5M12 12 3 7M12 12v10M7.5 4.5l9 5v5"/></symbol>
+      <symbol id="i-file" viewBox="0 0 24 24"><path d="M14 2H5v20h14V7Zm0 0v5h5M8 12h8M8 16h8"/></symbol>
+      <symbol id="i-code" viewBox="0 0 24 24"><path d="m7 7-5 5 5 5M17 7l5 5-5 5M14 4l-4 16"/></symbol>
+      <symbol id="i-lock" viewBox="0 0 24 24"><rect x="5" y="10" width="14" height="11" rx="2"/><path d="M8 10V6a4 4 0 0 1 8 0v4M12 14v3"/></symbol>
+      <symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 2 3 6v6c0 5 9 10 9 10s9-5 9-10V6ZM8 12l3 3 5-6"/></symbol>
+      <symbol id="i-back" viewBox="0 0 24 24"><path d="m10 5-7 7 7 7M3 12h18"/></symbol>
+      <symbol id="i-minus" viewBox="0 0 24 24"><path d="M5 12h14"/></symbol>
+      <symbol id="i-square" viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="14"/></symbol>
+      <symbol id="i-close" viewBox="0 0 24 24"><path d="m5 5 14 14M19 5 5 19"/></symbol>
+    </defs>
+  </svg>
+  <header class="app-bar">
+    <div class="brand"><img src="../frontend/public/logo.svg" alt="" /><strong>shikigen</strong><span class="preview-label">界面预览</span></div>
+    <span class="app-connection"><span class="status-dot"></span>静态设计稿 · 未连接运行时</span>
+    <div class="window-controls" aria-hidden="true"><span><svg class="icon"><use href="#i-minus"/></svg></span><span><svg class="icon"><use href="#i-square"/></svg></span><span><svg class="icon"><use href="#i-close"/></svg></span></div>
+  </header>
+  <div class="workspace" id="workspace">
+    <aside class="navigation" aria-label="主导航">
+      <div class="navigation-heading"><button class="icon-button" title="展开主导航（样式示意）" aria-label="展开主导航" data-prototype-action><svg class="icon"><use href="#i-sidebar"/></svg></button></div>
+      <nav aria-label="核心工作台">
+        <button class="nav-button" title="对话" aria-label="对话" data-prototype-action><svg class="icon"><use href="#i-chat"/></svg></button>
+        <button class="nav-button active" title="智能体" aria-label="智能体" aria-current="page"><svg class="icon"><use href="#i-agent"/></svg></button>
+        <button class="nav-button" title="扩展" aria-label="扩展" data-prototype-action><svg class="icon"><use href="#i-tool"/></svg></button>
+        <button class="nav-button" title="知识库与向量空间 · 暂未支持" aria-label="知识库与向量空间 · 暂未支持" disabled><svg class="icon"><use href="#i-database"/></svg></button>
+        <button class="nav-button" title="提示词与评估 · 暂未支持" aria-label="提示词与评估 · 暂未支持" disabled><svg class="icon"><use href="#i-branch"/></svg></button>
+        <button class="nav-button" title="运行日志与追踪 · 暂未支持" aria-label="运行日志与追踪 · 暂未支持" disabled><svg class="icon"><use href="#i-pulse"/></svg></button>
+      </nav>
+      <div class="navigation-footer">
+        <div class="connection-card" title="静态设计稿，未连接后端"><span class="status-dot"></span></div>
+        <button class="nav-button" title="快捷命令面板" aria-label="快捷命令面板" data-prototype-action><svg class="icon"><use href="#i-terminal"/></svg></button>
+        <button class="nav-button" title="系统设置 · 暂未支持" aria-label="系统设置 · 暂未支持" disabled><svg class="icon"><use href="#i-settings"/></svg></button>
+        <div class="profile" title="个人工作空间"><span class="avatar"><svg class="icon"><use href="#i-user"/></svg></span></div>
+      </div>
+    </aside>
+    <aside class="agent-library" aria-label="智能体列表">
+      <header class="library-heading">
+        <div class="library-title"><h2>智能体</h2><button class="button primary" data-prototype-action><svg class="icon"><use href="#i-plus"/></svg>新建智能体</button></div>
+        <div class="library-search"><svg class="icon" aria-hidden="true"><use href="#i-search"/></svg><input id="agent-search" type="search" aria-label="搜索智能体" placeholder="过滤智能体…" /></div>
+        <div class="library-tabs" role="tablist" aria-label="智能体分类">
+          <button id="agent-category-all" role="tab" aria-selected="true" aria-controls="agent-library-content">全部 (<span id="agent-category-count">3</span>)</button>
+        </div>
+        <label class="library-disabled-filter"><span>隐藏禁用智能体</span><input id="hide-disabled-agents" type="checkbox" role="switch" /></label>
+      </header>
+      <div class="library-items" id="agent-library-content" role="tabpanel" aria-labelledby="agent-category-all" tabindex="0"><ul class="agent-list" id="agent-list"></ul><p class="list-message" id="no-matches" hidden>没有匹配的智能体。</p></div>
+      <footer class="library-footer"><div><span>2 / 3 项已启用</span><button class="icon-button" id="reset-preview" title="重置预览，选中默认智能体" aria-label="重置预览，选中默认智能体"><svg class="icon"><use href="#i-refresh"/></svg></button></div></footer>
+    </aside>
+    <main class="agent-preview" aria-label="智能体预览">
+      <div class="preview-toolbar">
+        <div class="breadcrumb"><button class="icon-button mobile-back" id="show-list" aria-label="返回智能体列表"><svg class="icon"><use href="#i-back"/></svg></button><span class="section-name">智能体</span><span class="separator">/</span><strong id="breadcrumb-name">内置助手</strong></div>
+        <div class="toolbar-actions"><button class="button default-button" id="default-button" disabled><svg class="icon"><use href="#i-star"/></svg><span>默认智能体</span></button><button class="button primary" id="edit-agent"><svg class="icon"><use href="#i-edit"/></svg>编辑智能体</button><button class="icon-button" aria-label="更多智能体操作" title="更多智能体操作（样式示意）" data-prototype-action><svg class="icon"><use href="#i-more"/></svg></button></div>
+      </div>
+      <div class="preview-body" id="preview-body"></div>
+    </main>
+  </div>
+  <div class="prototype-notice" id="prototype-notice" role="status" hidden></div>
+  <noscript><p class="prototype-notice">此设计稿使用本地 JavaScript 展示示例列表和配置，请在浏览器中允许 JavaScript。</p></noscript>
+  <!-- 静态示例的 Markdown 渲染结果；复制使用下方原始 Markdown。实际接入复用项目的 Markdown 渲染能力。 -->
+  <template id="builtin-prompt-preview">
+    <p>你是 shikigen 的内置助手，帮助用户理解问题、制定方案并完成任务。</p>
+    <h3>工作方式</h3>
+    <ol>
+      <li>先理解用户目标，结合当前对话上下文回答。</li>
+      <li>根据任务需要使用已配置的工具，<strong>不编造执行结果</strong>。</li>
+      <li>需要人工审批时，等待用户决定后再继续。</li>
+      <li>清楚说明执行结果、尚未完成的事项和遇到的问题。</li>
+    </ol>
+    <h3>交流要求</h3>
+    <p>使用清晰、简洁的中文，保留必要的技术细节。</p>
+  </template>
+  <template id="reviewer-prompt-preview">
+    <p>你是专注于 Rust 与 TypeScript 架构代码质量的资深代码审阅助手。</p>
+    <h3>审阅规则</h3>
+    <p>审阅 <code>Git Diff</code> 或待合并变更时，请遵循以下规则：</p>
+    <ol>
+      <li>优先检查生命周期、所有权借用与并发安全性。</li>
+      <li>文件写入与命令执行遵循全局工具审批策略。</li>
+      <li>使用准确行号说明问题，提供必要的最小修改建议。</li>
+      <li>避免引入未经验证的第三方依赖，仔细检查 <code>unsafe</code> 代码。</li>
+      <li>区分影响正确性的问题和可选的风格建议。</li>
+    </ol>
+    <h3>报告格式</h3>
+    <p>先列出发现的问题，再说明风险与验证方式。<br>没有发现问题时如实说明，<strong>不编造缺陷</strong>。</p>
+  </template>
+  <script>
+    // 仅用于查看三个预览状态，不保存配置、不执行工具、不接入真实 Agent。
+    const agents = [
+      {
+        id: 'agent_builtin', name: '内置助手', kind: '内置', icon: 'agent', isEnabled: true, isDefault: true,
+        description: '通用对话智能体，继承全局模型，使用已选工具协助完成日常任务。',
+        prompt: '你是 shikigen 的内置助手，帮助用户理解问题、制定方案并完成任务。\n\n## 工作方式\n\n1. 先理解用户目标，结合当前对话上下文回答。\n2. 根据任务需要使用已配置的工具，**不编造执行结果**。\n3. 需要人工审批时，等待用户决定后再继续。\n4. 清楚说明执行结果、尚未完成的事项和遇到的问题。\n\n## 交流要求\n\n使用清晰、简洁的中文，保留必要的技术细节。',
+        promptPreviewId: 'builtin-prompt-preview',
+        modelSource: '继承全局配置', provider: '全局提供商', model: '全局模型', hasDelegation: true,
+        tools: [
+          {name: 'bash', description: '执行终端命令', icon: 'terminal', kind: '内置', isInvalid: false},
+          {name: 'read_file', description: '读取本地文件内容', icon: 'file', kind: '内置', isInvalid: false},
+          {name: 'write_file', description: '创建或修改本地文件', icon: 'file', kind: '内置', isInvalid: false}
+        ]
+      },
+      {
+        id: 'agent_code_reviewer', name: '代码审阅助手', kind: '自定义', icon: 'code', isEnabled: true, isDefault: false,
+        description: '针对 Rust 与 TypeScript 项目审阅代码变更，重点检查并发安全、代码质量和架构设计。',
+        prompt: '你是专注于 Rust 与 TypeScript 架构代码质量的资深代码审阅助手。\n\n## 审阅规则\n\n审阅 `Git Diff` 或待合并变更时，请遵循以下规则：\n\n1. 优先检查生命周期、所有权借用与并发安全性。\n2. 文件写入与命令执行遵循全局工具审批策略。\n3. 使用准确行号说明问题，提供必要的最小修改建议。\n4. 避免引入未经验证的第三方依赖，仔细检查 `unsafe` 代码。\n5. 区分影响正确性的问题和可选的风格建议。\n\n## 报告格式\n\n先列出发现的问题，再说明风险与验证方式。  \n没有发现问题时如实说明，**不编造缺陷**。',
+        promptPreviewId: 'reviewer-prompt-preview',
+        modelSource: '指定模型名称', provider: '全局提供商', model: 'claude-3-7-sonnet', hasDelegation: true,
+        tools: [
+          {name: 'bash', description: '执行终端命令', icon: 'terminal', kind: '内置', isInvalid: false},
+          {name: 'read_file', description: '读取本地文件内容', icon: 'file', kind: '内置', isInvalid: false},
+          {name: 'git_diff_v2', description: '读取 Git 变更', icon: 'code', kind: '工具库', isInvalid: true}
+        ]
+      },
+      {
+        id: 'agent_document_writer', name: '文档助手', kind: '自定义', icon: 'file', isEnabled: false, isDefault: false,
+        description: '根据代码注释与接口定义整理结构化技术文档。',
+        prompt: '', modelSource: '继承全局配置', provider: '全局提供商', model: '全局模型', hasDelegation: false,
+        tools: [{name: 'read_file', description: '读取本地文件内容', icon: 'file', kind: '内置', isInvalid: false}]
+      }
+    ];
+    const requestedAgentId = new URLSearchParams(location.search).get('agent');
+    let selectedAgentId = agents.some(agent => agent.id === requestedAgentId) ? requestedAgentId : agents.find(agent => agent.isDefault).id;
+    let noticeTimer;
+    const workspace = document.getElementById('workspace');
+    const escapeHtml = value => String(value).replace(/[&<>"']/g, character => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[character]));
+    const renderIcon = name => `<svg class="icon" aria-hidden="true"><use href="#i-${name}"/></svg>`;
+    const getInvalidToolCount = agent => agent.tools.filter(tool => tool.isInvalid).length;
+
+    function showNotice(message) {
+      const notice = document.getElementById('prototype-notice');
+      notice.textContent = message;
+      notice.hidden = false;
+      clearTimeout(noticeTimer);
+      noticeTimer = setTimeout(() => {notice.hidden = true;}, 4200);
+    }
+
+    function renderAgentList() {
+      const query = document.getElementById('agent-search').value.trim().toLocaleLowerCase();
+      const isHidingDisabledAgents = document.getElementById('hide-disabled-agents').checked;
+      const categoryAgents = agents.filter(agent => !isHidingDisabledAgents || agent.isEnabled);
+      document.getElementById('agent-category-count').textContent = categoryAgents.length;
+      const visibleAgents = categoryAgents.filter(agent => `${agent.name} ${agent.description}`.toLocaleLowerCase().includes(query))
+        .sort((firstAgent, secondAgent) => Number(secondAgent.isDefault) - Number(firstAgent.isDefault));
+      document.getElementById('agent-list').innerHTML = visibleAgents.map(agent => {
+        const invalidToolCount = getInvalidToolCount(agent);
+        return `<li><button class="agent-row" data-agent-id="${agent.id}" aria-current="${agent.id === selectedAgentId}" aria-label="${escapeHtml(agent.name)}${agent.isDefault ? '，默认智能体' : ''}，${agent.isEnabled ? '已启用' : '已停用'}">
+          <span class="agent-name"><strong>${escapeHtml(agent.name)}</strong><span class="status-dot ${agent.isEnabled ? 'enabled' : ''}" aria-hidden="true"></span><span class="agent-kind">${agent.kind}</span></span>
+          <span class="agent-description" title="${escapeHtml(agent.description)}">${escapeHtml(agent.description)}</span>
+          <span class="agent-row-footer"><span class="${agent.isDefault ? 'agent-default' : invalidToolCount ? 'agent-warning' : ''}">${agent.isDefault ? renderIcon('star') + '默认智能体' : invalidToolCount ? `${invalidToolCount} 个失效工具` : '已保存配置'}</span><span class="${agent.isEnabled ? 'agent-enabled' : ''}">${agent.isEnabled ? '已启用' : '已停用'}</span></span>
+        </button></li>`;
+      }).join('');
+      document.getElementById('no-matches').hidden = visibleAgents.length > 0;
+      return visibleAgents;
+    }
+
+    function renderAgentPreview() {
+      const agent = agents.find(candidate => candidate.id === selectedAgentId);
+      const toolbarActions = document.querySelector('.toolbar-actions');
+      toolbarActions.hidden = !agent;
+      document.getElementById('breadcrumb-name').textContent = agent?.name || '选择智能体';
+      if (!agent) {
+        document.getElementById('preview-body').innerHTML = '<div class="preview-empty"><h1>选择智能体，查看已保存配置</h1><p>从左侧列表选择智能体，或调整搜索和筛选条件。</p></div>';
+        return;
+      }
+      const defaultButton = document.getElementById('default-button');
+      defaultButton.disabled = agent.isDefault || !agent.isEnabled;
+      defaultButton.querySelector('span').textContent = agent.isDefault ? '默认智能体' : '设为默认';
+      defaultButton.title = !agent.isEnabled ? '已停用的智能体不能设为默认' : agent.isDefault ? '新会话默认使用此智能体' : '设为默认（样式示意）';
+      const invalidToolCount = getInvalidToolCount(agent);
+      const promptMarkup = agent.prompt ? `<div class="prompt-markdown">${document.getElementById(agent.promptPreviewId).innerHTML}</div>` : '<div class="panel-body"><p class="panel-note" style="margin-top:0">未设置系统指令</p><p class="panel-note">运行时不添加主系统指令。</p></div>';
+      document.getElementById('preview-body').innerHTML = `
+        <section class="summary-card" aria-label="智能体概览">
+          <div class="summary-icon">${renderIcon(agent.icon)}</div>
+          <div class="summary-information">
+            <div class="summary-title"><h1>${escapeHtml(agent.name)}</h1><span class="meta-tag ${agent.isEnabled ? 'enabled' : ''}"><span class="status-dot ${agent.isEnabled ? 'enabled' : ''}"></span>${agent.isEnabled ? '已启用' : '已停用'}</span>${agent.isDefault ? `<span class="meta-tag default">${renderIcon('star')}默认智能体</span>` : ''}</div>
+            <p class="summary-description">${escapeHtml(agent.description)}</p>
+            <div class="summary-tags"><span class="meta-tag">${agent.kind}智能体</span><span class="meta-tag">${agent.tools.length} 个工具</span>${invalidToolCount ? `<span class="meta-tag warning">${invalidToolCount} 个工具失效</span>` : ''}<span class="meta-tag">${agent.modelSource}</span></div>
+            <div class="summary-id"><span>稳定 ID</span><code>${agent.id}</code></div>
+          </div>
+        </section>
+        <div class="preview-grid">
+          <section class="panel" aria-label="系统指令">
+            <header class="panel-heading">${renderIcon('file')}<h2>系统指令</h2><button class="button" id="copy-prompt" ${agent.prompt ? '' : 'disabled'}>${renderIcon('copy')}复制全文</button></header>
+            ${promptMarkup}
+            <footer class="prompt-footer"><span>Markdown · ${agent.prompt.length} 字符</span><span>${renderIcon('lock')}在编辑页修改</span></footer>
+          </section>
+          <div class="configuration-column">
+            <section class="panel" aria-label="模型配置">
+              <header class="panel-heading">${renderIcon('model')}<h2>模型配置</h2></header>
+              <div class="panel-body"><dl class="configuration-facts"><dt>模型来源</dt><dd>${agent.modelSource}</dd><dt>服务提供商</dt><dd>${agent.provider}</dd><dt>生效模型</dt><dd><code>${agent.model}</code></dd></dl><p class="panel-note">服务提供商、连接地址与凭证统一使用全局配置。</p></div>
+            </section>
+            <section class="panel" aria-label="已选工具">
+              <header class="panel-heading">${renderIcon('tool')}<h2>已选工具</h2><span class="panel-caption">${agent.tools.length} 个${invalidToolCount ? ` · ${invalidToolCount} 个失效` : ''}</span></header>
+              <ul class="tool-list">${agent.tools.map(tool => `<li class="tool-entry ${tool.isInvalid ? 'invalid' : ''}">${renderIcon(tool.icon)}<div class="tool-identity"><strong>${tool.name}</strong><p>${tool.description}</p></div><span class="meta-tag ${tool.isInvalid ? 'warning' : ''}">${tool.isInvalid ? '已失效' : tool.kind}</span>${tool.isInvalid ? '<p class="tool-error">工具库中的此工具已停用。请在编辑页修复引用后再测试。</p>' : ''}</li>`).join('')}</ul>
+            </section>
+            <section class="panel" aria-label="固定子智能体委派">
+              <header class="panel-heading">${renderIcon('branch')}<h2>固定子智能体委派</h2></header>
+              <div class="panel-body"><div class="delegation-status"><span><code>general</code> / <code>bash</code></span><span class="meta-tag ${agent.hasDelegation ? 'enabled' : ''}">${agent.hasDelegation ? '已开启' : '未开启'}</span></div><p class="panel-note">子智能体使用相同模型，工具范围受父智能体已选工具限制，审批遵循全局策略。</p></div>
+            </section>
+            <section class="panel" aria-label="全局运行配置">
+              <header class="panel-heading">${renderIcon('shield')}<h2>全局运行配置</h2></header>
+              <div class="panel-body"><dl class="configuration-facts"><dt>工具审批</dt><dd>使用全局审批策略</dd><dt>运行限制</dt><dd>继承全局配置</dd><dt>Goal 自动续跑</dt><dd>最多 5 次</dd></dl><p class="panel-note">运行设置集中管理，不在单个智能体中覆盖。</p></div>
+            </section>
+          </div>
+        </div>`;
+    }
+
+    function applyFilter() {
+      const visibleAgents = renderAgentList();
+      if (!visibleAgents.some(agent => agent.id === selectedAgentId)) {
+        selectedAgentId = visibleAgents[0]?.id;
+        renderAgentList();
+        renderAgentPreview();
+      }
+    }
+
+    document.getElementById('agent-list').addEventListener('click', event => {
+      const row = event.target.closest('[data-agent-id]');
+      if (!row) return;
+      selectedAgentId = row.dataset.agentId;
+      renderAgentList();
+      renderAgentPreview();
+      document.querySelector('.agent-preview').scrollTop = 0;
+      workspace.classList.remove('is-list-visible');
+    });
+    document.getElementById('agent-search').addEventListener('input', applyFilter);
+    document.getElementById('hide-disabled-agents').addEventListener('change', applyFilter);
+    document.getElementById('reset-preview').addEventListener('click', () => {
+      selectedAgentId = agents.find(agent => agent.isDefault).id;
+      document.getElementById('hide-disabled-agents').checked = false;
+      document.getElementById('agent-search').value = '';
+      renderAgentList();
+      renderAgentPreview();
+    });
+    document.getElementById('show-list').addEventListener('click', () => workspace.classList.add('is-list-visible'));
+    document.getElementById('edit-agent').addEventListener('click', () => showNotice('编辑图将在下一轮同步调整。本页先确认预览布局与样式。'));
+    document.getElementById('default-button').addEventListener('click', () => showNotice('此按钮展示设为默认的入口；静态设计稿不修改配置。'));
+    document.querySelectorAll('[data-prototype-action]').forEach(button => button.addEventListener('click', () => showNotice('这是静态设计稿，本轮仅调整智能体预览页。')));
+    document.getElementById('preview-body').addEventListener('click', async event => {
+      if (!event.target.closest('#copy-prompt')) return;
+      const agent = agents.find(candidate => candidate.id === selectedAgentId);
+      try {
+        await navigator.clipboard.writeText(agent.prompt);
+        showNotice('已复制系统指令。');
+      } catch {
+        showNotice('浏览器未允许复制，请选中系统指令后手动复制。');
+      }
+    });
+    renderAgentList();
+    renderAgentPreview();
+  </script>
+</body>
+</html>
