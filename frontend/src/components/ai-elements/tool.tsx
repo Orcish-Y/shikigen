@@ -9,9 +9,13 @@ import { isToolTestActive, toolTestStatus, type ToolTest } from '../../tool-libr
 export function Tool(props: ComponentProps<typeof Collapsible>) {
   return <Collapsible className="tool-test-result" {...props}/>;
 }
-export function ToolHeader({status}: {status: ToolTest['status']}) {
+export type ToolHeaderProps = ComponentProps<typeof CollapsibleTrigger> & {status?: ToolTest['status']};
+export function ToolHeader({status, children, ...props}: ToolHeaderProps) {
+  // Conversation callers supply their own labels from persisted tool/run facts.
+  if (children !== undefined) return <CollapsibleTrigger {...props}>{children}</CollapsibleTrigger>;
+  if (status === undefined) throw new Error('ToolHeader requires children or a tool test status');
   const Icon = isToolTestActive(status) ? Clock : status === 'success' ? CheckCircle : XCircle;
-  return <CollapsibleTrigger className="tool-test-heading">
+  return <CollapsibleTrigger className="tool-test-heading" {...props}>
     <Wrench size={16}/><span>工具测试结果</span>
     <span className={`tool-test-status ${status}`}><Icon size={16}/>{toolTestStatus(status)}</span><CaretDown size={16}/>
   </CollapsibleTrigger>;

@@ -29,42 +29,35 @@ const bodyProps = {role:'assistant', identity:'reasoning-message', onView:() => 
 const createThinkingBlock = text => ({type:'thinking', thinking:text, signature:'原始签名'});
 const renderBody = props => React.createElement(MessageBody, {...bodyProps, ...props});
 
-test('推理默认展开；用户折叠后状态变化与内容更新不覆盖选择，子控件继续挂载', async () => {
+test('推理始终展开；预览与保存状态变化保留原始详情、复制反馈及焦点', async () => {
   const user = createUser();
   const initial = '  **思考原文**\n\n段落一  \n';
   const workspace = render(renderBody({content:[createThinkingBlock(initial)], preview:true, generating:true}));
   const panel = screen.getByRole('region', {name:'思考链路'});
-  const toggle = within(panel).getByRole('button', {name:/思考链路.*生成中/});
-  const body = document.getElementById(toggle.getAttribute('aria-controls'));
-  assert.equal(toggle.getAttribute('aria-expanded'), 'true');
-  assert.equal(body.hidden, false);
+  assert.equal(within(panel).queryByRole('button', {name:/思考链路/}), null);
+  assert.ok(within(panel).getByText('思考原文'));
   const rawToggle = within(panel).getByText('查看原始思考块');
   await user.click(rawToggle);
   assert.equal(rawToggle.parentElement.open, true);
   await user.click(within(panel).getByRole('button', {name:'复制当前思考片段'}));
   assert.equal(await navigator.clipboard.readText(), initial);
-  await user.click(toggle);
-  assert.equal(toggle.getAttribute('aria-expanded'), 'false');
-  assert.equal(body.hidden, true);
-  assert.equal(rawToggle.isConnected, true);
+  const copyAction = within(panel).getByRole('button', {name:'复制当前思考片段'});
+  copyAction.focus();
   workspace.rerender(renderBody({content:[createThinkingBlock(initial + '\n持续新增原文')], preview:true, generating:false}));
-  assert.equal(toggle.getAttribute('aria-expanded'), 'false');
-  assert.equal(body.hidden, true);
+  assert.equal(document.activeElement, copyAction);
+  assert.ok(within(panel).getByText(/持续新增原文/, {selector:'p'}));
   workspace.rerender(renderBody({content:[createThinkingBlock(initial + '\n持续新增原文')], preview:true, generating:true}));
-  assert.equal(toggle.getAttribute('aria-expanded'), 'false');
-  assert.equal(document.activeElement, toggle);
+  assert.equal(document.activeElement, copyAction);
   workspace.rerender(renderBody({content:[createThinkingBlock(initial + '\n持续新增原文')]}));
-  assert.equal(toggle.getAttribute('aria-expanded'), 'false');
-  await user.keyboard('{Enter}');
-  assert.equal(toggle.getAttribute('aria-expanded'), 'true');
-  assert.equal(body.hidden, false);
+  assert.equal(document.activeElement, copyAction);
   assert.equal(within(panel).getByText('查看原始思考块'), rawToggle);
   assert.equal(rawToggle.parentElement.open, true);
-  assert.match(body.textContent, /持续新增原文/);
+  assert.match(panel.textContent, /持续新增原文/);
   assert.equal(within(panel).getByRole('button', {name:'复制思考内容'}).textContent, '已复制');
-  // Upstream's delayed auto-close must not undo an explicit user expansion.
+  // Completion must not trigger upstream's delayed auto-close.
   await act(async () => {await new Promise(resolve => setTimeout(resolve, 1100));});
-  assert.equal(toggle.getAttribute('aria-expanded'), 'true');
+  assert.ok(within(panel).getByText(/持续新增原文/, {selector:'p'}));
+  assert.equal(panel.querySelector('[hidden]'), null);
 });
 
 test('完整推理查看与复制保持精确原文和真实范围，复制失败可恢复', async () => {
@@ -98,21 +91,17 @@ test('完整推理查看与复制保持精确原文和真实范围，复制失�
   assert.deepEqual(views.at(-1), {title:'完整思考内容', text:original, preview:undefined, generating:undefined});
 });
 
-test('每个推理块独立键盘折叠，空与未知内容不伪造推理，正文策略继续生效', async () => {
-  const user = createUser();
+test('多个推理块全部展开，空与未知内容不伪造推理，正文策略继续生效', async () => {
   const unknownReasoningBlock = {type:'reasoning', encrypted_content:'opaque', values:[0, false, null]};
   const workspace = render(renderBody({content:[createThinkingBlock('  '), unknownReasoningBlock,
     {type:'reasoning', summary:[{type:'summary_text', text:'摘要一'}, {type:'summary_text', text:'摘要二'}]},
     {type:'reasoning', reasoning:'<script>window.__injected=true</script>\n\n![远程](https://example.org/no-load.png)'}]}));
   const panels = screen.getAllByRole('region', {name:'思考链路'});
   assert.equal(panels.length, 3);
-  const toggles = panels.map(panel => within(panel).getByRole('button', {name:/思考链路/}));
-  assert.equal(new Set(toggles.map(toggle => toggle.getAttribute('aria-controls'))).size, 3);
-  toggles[0].focus();
-  await user.keyboard(' ');
-  assert.equal(toggles[0].getAttribute('aria-expanded'), 'false');
-  assert.equal(toggles[1].getAttribute('aria-expanded'), 'true');
-  await user.keyboard('{Enter}');
+  for (const panel of panels) {
+    assert.equal(within(panel).queryByRole('button', {name:/思考链路/}), null);
+    assert.equal(panel.querySelector('[hidden]'), null);
+  }
   assert.ok(within(panels[0]).getByText('未提供思考文本。'));
   assert.ok(within(panels[1]).getByText('摘要一'));
   assert.ok(within(panels[1]).getByText('摘要二'));
@@ -143,7 +132,7 @@ function StoreConversation({store}) {
   onSuggestion:() => {}, onView:() => {}, readState:conversation.history});
 }
 
-test('真实会话投影通过HTTP/SSE接收已保存推理，随后正文增量与终态不抢走折叠和焦点', async t => {
+test('真实HTTP/SSE正文增量与终态保持推理展开及原文查看入口的焦点', async t => {
   let stream;
   const requests = [];
   const client = new BackendClient(async (url, init) => {
@@ -170,14 +159,14 @@ test('真实会话投影通过HTTP/SSE接收已保存推理，随后正文增量
   });
   await waitForExpectation(() => screen.queryByRole('region', {name:'思考链路'}) && screen.queryByText('正文流开始'));
   const panel = screen.getByRole('region', {name:'思考链路'});
-  const toggle = within(panel).getByRole('button', {name:/思考链路/});
-  await createUser().click(toggle);
-  assert.equal(document.activeElement, toggle);
+  const viewAction = within(panel).getByRole('button', {name:'查看完整思考'});
+  viewAction.focus();
+  assert.equal(document.activeElement, viewAction);
   await act(async () => {stream.enqueue(encodeSseFrame('delta', {seq:2, message_id:'answer', field:'content', value:'，正文持续更新'}));});
   await waitForExpectation(() => screen.queryByText('正文流开始，正文持续更新'));
   assert.ok(screen.getByText('生成中 · 尚未保存'));
-  assert.equal(toggle.getAttribute('aria-expanded'), 'false');
-  assert.equal(document.activeElement, toggle);
+  assert.equal(panel.querySelector('[hidden]'), null);
+  assert.equal(document.activeElement, viewAction);
   assert.equal(within(panel).queryByText('生成中'), null, '已保存推理不是后端推理增量预览');
   await act(async () => {
     stream.enqueue(encodeSseFrame('event', {seq:2, created_at:date, category:'message', event_type:'created',
@@ -186,8 +175,8 @@ test('真实会话投影通过HTTP/SSE接收已保存推理，随后正文增量
     stream.close();
   });
   await waitForExpectation(() => store.getSnapshot().activeId && store.canSend());
-  assert.equal(toggle.getAttribute('aria-expanded'), 'false');
-  assert.equal(document.activeElement, toggle);
+  assert.equal(panel.querySelector('[hidden]'), null);
+  assert.equal(document.activeElement, viewAction);
   assert.equal(screen.queryByText('生成中 · 尚未保存'), null);
   assert.deepEqual(store.getSnapshot().views.a.messages[0].content.content, [reasoning]);
   assert.deepEqual(requests, [{message:'公开消息链路'}]);

@@ -21,7 +21,9 @@ test('失败正文保持原文且正文外标记中止，预览与 complete 不�
   const html = render(message('error'));
   assert.match(html, /因失败中止/);
   assert.match(html, /class="badge generation-error"/);
-  assert.ok(html.indexOf('因失败中止') < html.indexOf('message-content'));
+  const bodyStart = html.search(/<div\b[^>]*class="[^"]*\bmessage-content(?:\s|")/);
+  assert.notEqual(bodyStart, -1);
+  assert.ok(html.indexOf('因失败中止') < bodyStart);
   assert.doesNotMatch(html, /因取消中止|生成中/);
   for (const record of [message('complete'), message(undefined), message('error',true)]) {
     assert.doesNotMatch(render(record), /因失败中止/);

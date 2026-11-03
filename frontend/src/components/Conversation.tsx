@@ -18,6 +18,7 @@ import { ApprovalCard } from './ApprovalCard';
 import type { ApprovalChoice, ApprovalDraft, ApprovalRecord } from '../approval-decisions';
 import { Button } from '@/components/ui/button';
 import { Textarea } from '@/components/ui/textarea';
+import { Message, MessageContent } from '@/components/ai-elements/message';
 
 export interface ApprovalTimeline {
   records:ApprovalRecord[]; draft:ApprovalDraft | null; currentIdentity:string | null; acceptedIdentity:string | null; isPending:boolean;
@@ -103,7 +104,7 @@ export function Conversation({
               }
               const {message, tools} = entry.row;
               return (
-              <article className={`message ${message.role}`} key={message.id} data-reading-anchor={`message:${message.id}`}>
+              <Message from={message.role} key={message.id} data-reading-anchor={`message:${message.id}`}>
                 <div
                   className={`avatar ${message.role === "assistant" ? "agent-avatar" : ""}`}
                 >
@@ -113,7 +114,7 @@ export function Conversation({
                     <img src="/logo.svg" alt="" />
                   )}
                 </div>
-                <div className="message-body">
+                <MessageContent className="message-body">
                   <div className="message-heading">
                     <strong>
                       {message.role === "user"
@@ -135,8 +136,8 @@ export function Conversation({
                   {tools.map(record => <ToolCard key={record.identity} record={record} preferences={toolPreferences ?? localPreferences} onView={onView} />)}
                   {message.code && <ContentBlock title={`${message.code.filename} · ${message.code.language}`}
                     text={message.code.content} onView={onView} />}
-                </div>
-              </article>
+                </MessageContent>
+              </Message>
               );
             })}
           </>

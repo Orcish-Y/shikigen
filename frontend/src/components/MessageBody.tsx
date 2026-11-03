@@ -1,5 +1,6 @@
 import { Component, createContext, useContext, useState, type ReactNode } from 'react';
-import Markdown, { type Components } from 'react-markdown';
+import type { Components } from 'react-markdown';
+import * as stylex from '@stylexjs/stylex';
 import remarkGfm from 'remark-gfm';
 import rehypeSanitize from 'rehype-sanitize';
 import { invoke, isTauri } from '@tauri-apps/api/core';
@@ -9,6 +10,12 @@ import { WorkspaceImage } from './WorkspaceImage';
 import type { WorkspaceResource } from '../backend-client';
 import { WorkspaceFileButton } from './WorkspaceFileOpen';
 import { readReasoningText, ReasoningPanel } from './ReasoningPanel';
+import { MessageResponse, MessageActions, MessageAction } from './ai-elements/message';
+
+const bodyStyles = stylex.create({
+  content: {minWidth: 0},
+  actions: {marginTop: 8},
+});
 
 export type ContentView = { title: string; text: string; preview?: boolean; generating?:boolean;
   image?:{url:string; reference:string; messageIdentity:string; resource:WorkspaceResource};
@@ -102,11 +109,11 @@ const markdownComponents: Components = {
 function AgentText({text, identity, preview, generating, onView}: ContentView & {identity:string; onView:(view:ContentView) => void}) {
   return <RenderBoundary key={identity} text={text}>
     <MarkdownContext.Provider value={{identity, preview, generating, onView}}>
-    <Markdown remarkPlugins={[remarkGfm, remarkMessageContent]}
+    <MessageResponse remarkPlugins={[remarkGfm, remarkMessageContent]}
       rehypePlugins={[[rehypeFootnoteScope, messagePrefix(identity)], [rehypeSanitize, messageSchema]]}
       remarkRehypeOptions={{clobberPrefix:messagePrefix(identity), footnoteLabel:'脚注'}}
       components={markdownComponents}
-      urlTransform={url => url.startsWith(`#${messagePrefix(identity)}`) ? url : ''}>{text}</Markdown>
+      urlTransform={url => url.startsWith(`#${messagePrefix(identity)}`) ? url : ''}>{text}</MessageResponse>
     </MarkdownContext.Provider>
   </RenderBoundary>;
 }
@@ -139,11 +146,12 @@ export function MessageBody({role, content, identity, preview, generating, onVie
     }
     return <ContentBlock key={index} title="内容块 JSON" text={JSON.stringify(value, null, 2)} preview={preview} generating={generating} onView={onView} />;
   }
-  return <div className="message-content">
+  const presentation = stylex.props(bodyStyles.content);
+  return <div {...presentation} className={[presentation.className, 'message-content'].join(' ')}>
     <div className="message-text">{Array.isArray(content) ? content.map(block) : block(content, 0)}</div>
-    <div className="message-content-actions">
-      <button className="text-button" onClick={() => onView({title:'完整正文', text, preview, generating})}>查看完整内容</button>
+    <MessageActions className="message-content-actions" xstyle={bodyStyles.actions}>
+      <MessageAction onClick={() => onView({title:'完整正文', text, preview, generating})}>查看完整内容</MessageAction>
       <CopyContent text={text} label={preview ? '复制当前片段' : '复制完整内容'} />
-    </div>
+    </MessageActions>
   </div>;
 }

@@ -14,7 +14,7 @@ from window_acceptance import REPO, wait_until
 
 
 class ReasoningAcceptance(ChatReadingAcceptance):
-  artifact_root = REPO / ".scratch/frontend-component-libraries/verification/native"
+  artifact_root = REPO / ".scratch/ai-elements-conversation/verification/native"
 
   def setUp(self):
     super().setUp()
@@ -62,19 +62,38 @@ class ReasoningAcceptance(ChatReadingAcceptance):
     ).json()["data"]
 
   def start_reasoning(self):
-    host, backend_snapshot, thread = self.start_empty()
-    self.send("真实推理呈现验收")
+    # A new conversation is a local draft until the first message is accepted.
+    # Resolve its persisted identity after sending, not from a nonexistent row.
+    host = self.launch()
+    self.connect()
+    backend_snapshot = self.state("ready")
+    wait_until(lambda: "还没有会话" in self.body())
+    self.click("新建")
+    wait_until(lambda: self.evaluate(
+      "Boolean(document.getElementById('message-draft')"
+      " && !document.getElementById('message-draft').disabled)"
+    ))
+    self.instrument_sends()
+    self.set_draft("真实推理呈现验收")
+    wait_until(lambda: self.evaluate(
+      "[...document.querySelectorAll('button')]"
+      ".some(button => button.textContent.trim() === '发送' && !button.disabled)"
+    ))
+    self.click("发送")
     wait_until(lambda: (self.root / "reasoning-answer-started").exists())
     wait_until(
       lambda: "正文流开始" in self.body() and "模型提供的推理原文" in self.body()
     )
+    thread = wait_until(lambda: self.evaluate(
+      "document.querySelector('.session[aria-current=true]')?.dataset.conversationId"
+    ))
     self.assertTrue(self.evaluate("Boolean(window.__TAURI_INTERNALS__)"))
     self.evaluate("""(() => {
       const panel = document.querySelector('section[aria-label="思考链路"]');
       window.__reasoningPanel = panel;
-      window.__reasoningToggle = panel.querySelector('button[aria-expanded]');
-      window.__reasoningBody = document.getElementById(
-        window.__reasoningToggle.getAttribute('aria-controls'));
+      window.__reasoningAction = [...panel.querySelectorAll('button')]
+        .find(e => e.textContent === '查看完整思考');
+      window.__reasoningBody = panel.querySelector('[data-slot="collapsible-content"]');
       window.__reasoningRawToggle = [...panel.querySelectorAll('summary')]
         .find(e => e.textContent === '查看原始思考块');
     })()""")
@@ -84,20 +103,24 @@ class ReasoningAcceptance(ChatReadingAcceptance):
     )
     self.assertEqual(reasoning["content"]["content"], SAVED_CONTENT)
     self.assertEqual(reasoning["content"]["generation_status"], "complete")
-    self.assertEqual(
-      self.evaluate("window.__reasoningToggle.getAttribute('aria-expanded')"),
-      "true",
-    )
+    self.assertFalse(self.evaluate("window.__reasoningBody.hidden"))
+    self.assertFalse(self.evaluate(
+      "Boolean(window.__reasoningPanel.querySelector('button[aria-expanded]'))"
+    ))
     self.assertIn("生成中 · 尚未保存", self.body())
     return host, backend_snapshot, thread, reasoning
 
-  def show_full_reasoning(self):
+  def show_full_reasoning(self, *, use_keyboard=False):
     self.evaluate("""(() => {
       const trigger = [...window.__reasoningPanel.querySelectorAll('button')]
         .find(e => e.textContent === '查看完整思考');
       window.__reasoningViewTrigger = trigger;
-      trigger.focus({preventScroll:true}); trigger.click();
+      trigger.focus({preventScroll:true});
     })()""")
+    if use_keyboard:
+      self.dispatch_key("Enter", "Enter", 13)
+    else:
+      self.evaluate("window.__reasoningViewTrigger.click()")
     wait_until(lambda: self.evaluate("Boolean(document.querySelector('dialog[open]'))"))
     self.assertEqual(
       self.evaluate("document.querySelector('dialog[open] h2').textContent"),
@@ -117,7 +140,7 @@ class ReasoningAcceptance(ChatReadingAcceptance):
       self.evaluate("document.activeElement === window.__reasoningViewTrigger")
     )
 
-  def test_saved_reasoning_copy_full_view_fold_and_body_stream_preserve_reading(self):
+  def test_saved_reasoning_stays_expanded_and_body_stream_preserves_reading(self):
     host, backend_snapshot, thread, reasoning = self.start_reasoning()
     self.assertIn("未提供思考文本。", self.body())
     self.assertIn("网页图片未自动加载", self.body())
@@ -168,21 +191,17 @@ class ReasoningAcceptance(ChatReadingAcceptance):
     self.assertEqual(self.evaluate("window.__copiedText"), REASONING_TEXT)
     reading = self.pause_at(".assistant p[data-reading-anchor]:nth-of-type(4)")
     self.evaluate(
-      "window.__reasoningToggle.focus({preventScroll:true});"
-      "window.__reasoningToggle.click()"
+      "window.__reasoningAction.focus({preventScroll:true})"
     )
     self.assert_anchor(reading)
-    self.assertTrue(self.evaluate("window.__reasoningBody.hidden"))
+    self.assertFalse(self.evaluate("window.__reasoningBody.hidden"))
     (self.root / "allow-reasoning-update").touch()
     wait_until(lambda: (self.root / "reasoning-answer-updated").exists())
     wait_until(lambda: "正文增量 7" in self.body())
     self.assert_anchor(reading)
     self.assertTrue(self.geometry()["newContent"])
-    self.assertEqual(
-      self.evaluate("window.__reasoningToggle.getAttribute('aria-expanded')"),
-      "false",
-    )
-    self.assertTrue(self.evaluate("window.__reasoningBody.hidden"))
+    self.assertFalse(self.evaluate("window.__reasoningBody.hidden"))
+    self.assertIn("模型提供的推理原文", self.body())
     self.assertTrue(
       self.evaluate(
         "window.__reasoningRawToggle.isConnected"
@@ -190,14 +209,12 @@ class ReasoningAcceptance(ChatReadingAcceptance):
       )
     )
     self.assertTrue(
-      self.evaluate("document.activeElement === window.__reasoningToggle")
+      self.evaluate("document.activeElement === window.__reasoningAction")
     )
     self.screenshot()
-    (self.artifacts / "folded-body-stream.png").write_bytes(
+    (self.artifacts / "expanded-body-stream.png").write_bytes(
       (self.artifacts / "window.png").read_bytes()
     )
-    self.dispatch_key("Enter", "Enter", 13)
-    wait_until(lambda: not self.evaluate("window.__reasoningBody.hidden"))
     self.assert_anchor(reading)
     (self.root / "allow-reasoning-completion").touch()
     wait_until(
@@ -208,11 +225,9 @@ class ReasoningAcceptance(ChatReadingAcceptance):
     )
     self.assert_anchor(reading)
     self.assertTrue(
-      self.evaluate("document.activeElement === window.__reasoningToggle")
+      self.evaluate("document.activeElement === window.__reasoningAction")
     )
-    self.assertEqual(
-      self.evaluate("window.__reasoningToggle.getAttribute('aria-expanded')"), "true"
-    )
+    self.assertFalse(self.evaluate("window.__reasoningBody.hidden"))
     self.assertNotIn("生成中 · 尚未保存", self.body())
     history = self.read_history(backend_snapshot, thread)
     self.assertEqual(history[-1]["content"]["content"], SAVED_ANSWER_CONTENT)
@@ -246,16 +261,11 @@ class ReasoningAcceptance(ChatReadingAcceptance):
       mobile=False,
     )
     self.assert_anchor(reading)
-    self.evaluate("window.__reasoningToggle.focus({preventScroll:true})")
-    self.dispatch_key(" ", "Space", 32)
-    wait_until(lambda: self.evaluate("window.__reasoningBody.hidden"))
-    self.assert_anchor(reading)
-    self.dispatch_key("Enter", "Enter", 13)
-    wait_until(lambda: not self.evaluate("window.__reasoningBody.hidden"))
+    self.assertFalse(self.evaluate("window.__reasoningBody.hidden"))
     # Reading moves to the action the user is about to open. Closing the drawer
     # must retain this position, rather than an off-screen synthetic click.
-    reading = self.pause_at('section[aria-label="思考链路"] .reasoning-actions')
-    self.show_full_reasoning()
+    reading = self.pause_at('section[aria-label="思考链路"] [data-slot="message-actions"]')
+    self.show_full_reasoning(use_keyboard=True)
     self.assertEqual(
       self.evaluate(
         "Math.round(document.querySelector('dialog[open]').getBoundingClientRect()"
@@ -280,9 +290,9 @@ class ReasoningAcceptance(ChatReadingAcceptance):
     self.click("新建")
     wait_until(lambda: "从一个想法开始" in self.body())
     other = self.evaluate(
-      "document.querySelector('.session[aria-current=true]').dataset.conversationId"
+      "document.querySelector('.session[aria-current=true]')?.dataset.conversationId ?? null"
     )
-    self.assertNotEqual(other, thread)
+    self.assertIsNone(other, "新草稿尚未创建后端会话")
     self.assertNotIn("模型提供的推理原文", self.body())
     self.assertEqual(self.draft(), "")
     self.select_thread(thread)
@@ -328,7 +338,7 @@ class ReasoningAcceptance(ChatReadingAcceptance):
 
 if __name__ == "__main__":
   names = [
-    "test_saved_reasoning_copy_full_view_fold_and_body_stream_preserve_reading",
+    "test_saved_reasoning_stays_expanded_and_body_stream_preserves_reading",
     "test_narrow_keyboard_session_switch_and_cancel_keep_real_reasoning",
   ]
   result = unittest.TextTestRunner(verbosity=2).run(

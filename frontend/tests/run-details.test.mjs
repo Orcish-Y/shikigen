@@ -139,7 +139,7 @@ test('公开展示明确区分未知与真实零，缺字段不补零或模型�
   const zero=renderToStaticMarkup(createElement(RunUsage,{run:{thread_id:'t',run_id:'r',status:'completed',
     usage:{total_input:0,total_output:0,total_tokens:99,by_model:{}},usage_pending:false},snapshotRead,availability:'查看当前运行'}));
   assert.match(zero,/<dd>0<\/dd>/); assert.match(zero,/<dd>99<\/dd>/);
-  assert.match(zero,/模型调用次数（已记录）<\/dt><dd>未提供/);
+  assert.match(zero,/模型调用次数<\/dt><dd>未提供/);
   assert.match(zero,/暂无模型分项/); assert.doesNotMatch(zero,/demo|unknown-model/);
   const noop=()=>{}, detail=renderToStaticMarkup(createElement(RunDetails,{threadId:'t',title:'当前会话',
     view:{...emptyConversation,run:{thread_id:'t',run_id:'r',status:'cancelled',created_at:time,completed_at:null}},

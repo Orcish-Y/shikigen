@@ -2,14 +2,15 @@ import { useState } from 'react';
 import { Copy, FileCode } from '@phosphor-icons/react';
 import type { ContentView } from './MessageBody';
 import { WorkspaceFileButton } from './WorkspaceFileOpen';
+import { MessageAction } from './ai-elements/message';
 
 export function CopyContent({text, label = '复制完整内容'}: {text:string; label?:string}) {
   const [state, setState] = useState<string | null>(null);
   return <span className="copy-control">
-    <button className="text-button" aria-label={label} onClick={async () => {
+    <MessageAction label={label} onClick={async () => {
       try { await navigator.clipboard.writeText(text); setState('已复制'); }
       catch { setState('复制失败，可手动选择'); }
-    }}><Copy size={14} />{state === '已复制' ? state : label}</button>
+    }}><Copy size={14} />{state === '已复制' ? state : label}</MessageAction>
     {state === '复制失败，可手动选择' && <span role="status">{state}</span>}
   </span>;
 }

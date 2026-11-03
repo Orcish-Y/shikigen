@@ -26,7 +26,7 @@ test('工具结果只关联唯一身份，按调用顺序，保留两条完整�
   const records = [ai(1, [call('a'), call('b')]), tool(2, 'b', '结果 B'), tool(3, 'a', '结果 A')];
   const html = render(records);
   assert.equal((html.match(/class="tool-block/g) ?? []).length, 2);
-  assert.equal((html.match(/class="message assistant"/g) ?? []).length, 1);
+  assert.equal((html.match(/data-slot="message" data-role="assistant"/g) ?? []).length, 1);
   assert.ok(html.indexOf('a.txt') < html.indexOf('b.txt'));
   assert.ok(html.indexOf('结果 A') < html.indexOf('结果 B'));
   assert.match(html, /调用 seq：1/);
@@ -73,7 +73,9 @@ test('附加数据包括所有非 null 空值，省略和 null 不创建附加�
     const html = render([tool(1, 'a', '', {artifact})]);
     assert.match(html, /附加数据/);
     assert.match(html, /附加数据 JSON|附加数据原文/);
-    assert.doesNotMatch(html.slice(html.indexOf('<div class="tool-block"')), /<img| href=| src=|批准|拒绝/);
+    const toolMarkupStart = html.indexOf('data-tool-identity=');
+    assert.notEqual(toolMarkupStart, -1);
+    assert.doesNotMatch(html.slice(toolMarkupStart), /<img| href=| src=|批准|拒绝/);
   }
   for (const extra of [{}, {artifact:null}]) assert.doesNotMatch(render([tool(1, 'a', '', extra)]), />附加数据</);
 });
@@ -95,7 +97,7 @@ test('默认折叠，失败首次只展开卡片和结果；手动收起和再�
   assert.equal(preferences.read(id, true).result, false);
   const records = [ai(1, [call('a')]), tool(2, 'a', '失败内容', {status:'error'})];
   const initial = render(records);
-  assert.match(initial, /class="tool-summary" aria-expanded="true"/);
+  assert.match(initial, /<button\b(?=[^>]*class="tool-summary")(?=[^>]*aria-expanded="true")[^>]*>/);
   assert.match(initial, /aria-expanded="true"[^>]*>结果正文/);
   assert.match(initial, /aria-expanded="false"[^>]*>参数/);
   assert.equal(new ToolCardPreferences().read(id, true).card, true, '重启使用新的应用内偏好');

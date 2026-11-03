@@ -33,7 +33,7 @@ export function RunUsage({run,snapshotRead,availability,verification=emptyUsageV
   return <section className={isCompact ? 'usage' : 'run-usage'} aria-label="本次运行用量">
     {isCompact ? <span><Lightning size={15}/>本次运行用量</span> : <h3>本次运行用量</h3>}
     {usage ? <dl className="usage-values">
-      {(['输入 Token','输出 Token','合计 Token','模型调用次数（已记录）'] as const).map((label,index)=><div key={label}>
+      {(['输入 Token','输出 Token','合计 Token','模型调用次数'] as const).map((label,index)=><div key={label}>
         <dt>{label}</dt><dd>{formatRunNumber([usage.total_input,usage.total_output,usage.total_tokens,usage.calls][index])}</dd>
       </div>)}
     </dl> : <p role="status">{usageEmptyLabel(run,snapshotRead,availability)}</p>}
