@@ -38,6 +38,7 @@ export function useConversations(session: BackendSession | null, previewMode = f
       status: thread.run_status ? runStatusLabels[thread.run_status] : "未开始",
       messages: (state.views[thread.id]?.messages ?? []).map(presentMessage),
       runStatuses:state.views[thread.id]?.runStatuses,
+      agent:thread.agent_id && thread.agent_name ? {id:thread.agent_id,name:thread.agent_name,icon:thread.agent_icon ?? null,is_deleted:thread.agent_is_deleted ?? false} : undefined,
     };
   });
   const active = sessions.find(conversation => conversation.id === activeId) ?? {

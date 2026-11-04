@@ -14,6 +14,7 @@ from pydantic import (
 )
 
 from shikigen.contracts.mcp_connections import AnyMcpConnection
+from shikigen.contracts.tool_classification import ToolTags
 
 ToolName = Annotated[
   str, Field(min_length=1, max_length=64, pattern=r"^[A-Za-z_][A-Za-z0-9_]*$")
@@ -32,6 +33,11 @@ class ToolDefinition[ToolKindT: str](BaseModel):
   display_name: str = Field(min_length=1)
   name: ToolName
   description: str = ""
+  tags: ToolTags = Field(
+    default_factory=list,
+    title="业务标签",
+    description="用于展示和筛选，不影响工具定位或执行类型。",
+  )
   input_schema: dict[str, JsonValue] = Field(default_factory=empty_input_schema)
   output_schema: dict[str, JsonValue] | None = None
   enabled: bool = True

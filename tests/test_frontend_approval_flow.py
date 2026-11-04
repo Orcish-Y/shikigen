@@ -5,6 +5,7 @@ import unittest
 from pathlib import Path
 
 import httpx
+from agent_fixtures import make_builtin_agent_library
 from desktop_approval_fixtures import create_approval_workbench_agent
 from langgraph.checkpoint.memory import InMemorySaver
 from shikigen.app_config import AppConfig, McpConfig, ModelConfig
@@ -30,7 +31,9 @@ class FrontendApprovalFlowTests(unittest.IsolatedAsyncioTestCase):
       workspace_root=self.workspace,
     )
     runtime = assemble_runtime(
-      config=AppConfig(model=ModelConfig(), mcp=McpConfig()),
+      config=AppConfig(
+        agent_library=make_builtin_agent_library(), model=ModelConfig(), mcp=McpConfig()
+      ),
       agent=agent,
       chat_store=store,
     )

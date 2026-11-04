@@ -12,6 +12,7 @@ from threading import Event
 from unittest.mock import patch
 
 import httpx
+from agent_fixtures import make_builtin_agent_library
 from shikigen.app_config import load_app_config
 from shikigen.persistence import ChatStore
 from shikigen.runtime.composition import assemble_runtime
@@ -24,7 +25,16 @@ class ToolConfigLifecycleTests(unittest.IsolatedAsyncioTestCase):
     directory = tempfile.TemporaryDirectory()
     self.addCleanup(directory.cleanup)
     self.path = Path(directory.name) / "config.json"
-    self.path.write_text(json.dumps({"model": {}, "mcp": {}}), encoding="utf-8")
+    self.path.write_text(
+      json.dumps(
+        {
+          "model": {},
+          "mcp": {},
+          "agent_library": make_builtin_agent_library().model_dump(mode="json"),
+        }
+      ),
+      encoding="utf-8",
+    )
     store = await ChatStore.open(Path(directory.name) / "test.db")
     self.addAsyncCleanup(store.close)
     self.runtime = assemble_runtime(
@@ -486,7 +496,11 @@ class ToolConfigLifecycleTests(unittest.IsolatedAsyncioTestCase):
           transport=httpx.ASGITransport(app=app), base_url="http://test"
         ) as client:
           self.assertEqual((await client.get("/api/tools")).status_code, 503)
+          self.assertEqual((await client.get("/api/agents")).status_code, 503)
+          self.assertEqual((await client.post("/api/threads")).status_code, 503)
+          self.assertEqual(self.path.read_text(encoding="utf-8"), "broken JSON")
           self.path.write_bytes(before)
+          self.assertEqual((await client.get("/api/agents")).status_code, 200)
           response = await client.post(
             "/api/mcp/connections",
             json={"display_name": "后续保存", "command": "missing-executable"},

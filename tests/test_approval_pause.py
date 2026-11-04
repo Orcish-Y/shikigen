@@ -5,6 +5,7 @@ from typing import Annotated, TypedDict
 from unittest.mock import AsyncMock, patch
 
 import httpx
+from agent_fixtures import make_builtin_agent_library
 from langchain.agents import create_agent
 from langchain_core.messages import AIMessage, AnyMessage, HumanMessage
 from langchain_core.tools import tool
@@ -76,7 +77,9 @@ class ApprovalPauseTests(unittest.IsolatedAsyncioTestCase):
 
   def runtime(self, agent, store=None):
     runtime = assemble_runtime(
-      config=AppConfig(model=ModelConfig(), mcp=McpConfig()),
+      config=AppConfig(
+        agent_library=make_builtin_agent_library(), model=ModelConfig(), mcp=McpConfig()
+      ),
       agent=agent,
       chat_store=store or self.store,
     )
@@ -247,6 +250,7 @@ class ApprovalPauseTests(unittest.IsolatedAsyncioTestCase):
 
   async def test_default_composition_installs_policy_on_actual_tool_registry(self):
     config = AppConfig(
+      agent_library=make_builtin_agent_library(),
       model=ModelConfig(),
       mcp=McpConfig(),
       database=DatabaseConfig(path=str(self.path)),

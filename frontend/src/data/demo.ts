@@ -3,6 +3,7 @@ import type { RunStatus } from '../backend-client';
 import type { ConversationMessage } from '../run-projection';
 import { toolDemoMessages } from './tool-demo';
 import type { ConversationDateGroup, ConversationTime } from '../conversation-time';
+import type {ConversationAgent} from '../agent-management';
 
 export interface Message {
   preview?: boolean;
@@ -17,6 +18,7 @@ export interface Message {
 }
 
 export interface Session {
+  agent?:ConversationAgent;
   runStatuses?: Record<string, RunStatus>;
   status?: string;
   id: string;

@@ -37,6 +37,8 @@ import type { CommandAction } from './command-panel';
 import { useWorkspaceShortcuts } from './useWorkspaceShortcuts';
 import { detectShortcutPlatform } from './workspace-shortcuts';
 import { TitleBar } from './components/TitleBar';
+import {AgentsWorkspace} from './components/agents/AgentsWorkspace';
+import {ConversationAgentBadge} from './components/agents/ConversationAgentBadge';
 
 export default function App() {
   const backend = useBackendState();
@@ -287,8 +289,11 @@ function Workspace({ session, conversations }: {
             observationLabel={conversations.observationLabel} isCollapsed
             onToggle={() => openSidebar('navigation')} onCommands={openCommands}/>}
           {page === 'chat' && layout.isDesktop && history}
-          {page !== 'chat' && <main className="tools-workspace" tabIndex={-1}>
+          {page === 'extensions' && <main className="tools-workspace" tabIndex={-1}>
             <ExtensionsWorkspace ref={extensionsWorkspace} session={session} onView={openContent}/>
+          </main>}
+          {page === 'agents' && <main className="tools-workspace" tabIndex={-1}>
+            <AgentsWorkspace session={session} onNavigation={()=>openSidebar('navigation')}/>
           </main>}
           <main className="chat-workspace" tabIndex={-1} hidden={page !== 'chat'}>
             <div className="chat-toolbar">
@@ -307,6 +312,7 @@ function Workspace({ session, conversations }: {
                 <ClockCounterClockwise />
               </button>
               <h1 title={activeId ? `${active.title}\n会话 ID：${activeId}` : undefined}>{active.title}</h1>
+              {active.agent && <ConversationAgentBadge agent={active.agent}/>}
               {activeId && <button className="icon-button" aria-label="查看当前会话标题与时间" title="查看完整标题与时间"
                 onClick={()=>inspectConversation(activeId)}><SlidersHorizontal size={15}/></button>}
               <span className="badge toolbar-badge">

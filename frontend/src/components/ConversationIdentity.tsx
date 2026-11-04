@@ -3,6 +3,8 @@ import { CopyContent } from './ContentViewer';
 
 export function ConversationIdentity({session}: {session: Session}) {
   return <div className="conversation-identity">
+    <section><h3>所属智能体</h3><p>{session.agent ? `${session.agent.icon ?? ''} ${session.agent.name}${session.agent.is_deleted ? '（已删除）' : ''}` : '归属尚未读取'}</p>
+      {session.agent && <pre tabIndex={0}>{session.agent.id}</pre>}</section>
     <section><h3>完整标题</h3><p className="identity-title">{session.title}</p>
       <CopyContent text={session.title} label="复制会话标题"/>
     </section>

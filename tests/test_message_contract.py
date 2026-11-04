@@ -5,6 +5,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+from agent_fixtures import make_builtin_agent_library
 from langchain.agents import create_agent
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from langgraph.checkpoint.memory import InMemorySaver
@@ -205,6 +206,7 @@ class MessageContractTests(unittest.IsolatedAsyncioTestCase):
     self,
   ):
     config = AppConfig(
+      agent_library=make_builtin_agent_library(),
       model=ModelConfig(),
       mcp=McpConfig(),
       database=DatabaseConfig(path=str(self.path)),

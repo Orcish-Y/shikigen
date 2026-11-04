@@ -68,6 +68,17 @@ class WaitingAdapter:
 
 
 class ToolExecutorTests(unittest.IsolatedAsyncioTestCase):
+  async def test_business_tags_do_not_select_an_execution_adapter(self):
+    adapter = RecordingAdapter()
+    unexpected_adapter = RecordingAdapter()
+    tool_definition = definition(tags=["mcp", "http", "python"])
+    result = await ToolExecutor(
+      adapters={"registered": adapter, "mcp": unexpected_adapter}
+    ).execute(loader(ToolExecution(tool_definition)), {})
+    self.assertEqual(result.status, "success")
+    self.assertEqual(len(adapter.calls), 1)
+    self.assertEqual(unexpected_adapter.calls, [])
+
   async def test_registered_adapter_uses_shared_interface_and_per_call_context(self):
     adapter = RecordingAdapter()
     executor = ToolExecutor(adapters={"python": adapter})

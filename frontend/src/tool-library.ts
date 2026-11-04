@@ -1,7 +1,7 @@
 import type { RJSFSchema } from '@rjsf/utils';
 
 export interface ToolDefinition {
-  id: string; kind: 'http' | 'python' | 'mcp'; display_name: string; name: string; description: string;
+  id: string; kind: 'http' | 'python' | 'mcp'; display_name: string; name: string; description: string; tags:string[];
   input_schema: RJSFSchema; output_schema: RJSFSchema | null; enabled: boolean;
   timeout_seconds: number; created_at: string; updated_at: string;
 }
@@ -49,13 +49,13 @@ export function toolTestStatus(status:ToolTest['status']):string {
   return {running:'测试中',success:'测试成功',error:'测试失败',timeout:'测试超时',cancelled:'测试已取消'}[status];
 }
 export const emptyToolDraft: HttpToolDraft = {
-  kind:'http', method:'GET', display_name:'', name:'tool', description:'', url:'', enabled:true,
+  kind:'http', method:'GET', display_name:'', name:'tool', description:'', tags:[], url:'', enabled:true,
   timeout_seconds:30, input_schema:{type:'object',properties:{},additionalProperties:false},
   output_schema:null,
   headers:{},parameters:[],auth:[],
 };
 export const emptyPythonToolDraft:PythonToolDraft = {
-  kind:'python',display_name:'',name:'tool',description:'',enabled:true,timeout_seconds:30,
+  kind:'python',display_name:'',name:'tool',description:'',tags:[],enabled:true,timeout_seconds:30,
   source:'def main(quantity: int, price: float = 2.5):\n    return {"total": quantity * price}\n',
   input_schema:{type:'object',properties:{quantity:{type:'integer'},price:{type:'number'}},required:['quantity'],additionalProperties:false},
   output_schema:null,

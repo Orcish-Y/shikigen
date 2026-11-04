@@ -8,6 +8,7 @@ from datetime import datetime
 
 import aiosqlite
 
+from shikigen.contracts.runs import ThreadNotFound
 from shikigen.contracts.threads import InvalidThreadCursor, ThreadPage, ThreadSummary
 from shikigen.persistence.database import Database, _now, integrity_error
 
@@ -53,16 +54,17 @@ class ThreadStore:
     *,
     user_id: str | None = None,
     title: str | None = None,
+    agent_id: str | None = None,
   ) -> None:
     now = _now()
     async with self._db.lock:
       try:
         await self._db.connection.execute(
           """
-          INSERT INTO threads(id, user_id, title, created_at, updated_at)
-          VALUES (?, ?, ?, ?, ?)
+          INSERT INTO threads(id, user_id, title, created_at, updated_at, agent_id)
+          VALUES (?, ?, ?, ?, ?, ?)
           """,
-          (thread_id, user_id, title, now, now),
+          (thread_id, user_id, title, now, now, agent_id),
         )
         await self._db.connection.commit()
       except aiosqlite.IntegrityError as error:
@@ -91,7 +93,8 @@ class ThreadStore:
       result = await self._db.connection.execute(
         """
         SELECT t.*, r.id AS run_id, r.status AS run_status
-        FROM threads t LEFT JOIN runs r ON r.id = (
+        FROM threads t
+        LEFT JOIN runs r ON r.id = (
           SELECT candidate.id FROM runs candidate WHERE candidate.thread_id = t.id
           ORDER BY candidate.status IN ('running', 'interrupted') DESC,
             (SELECT MIN(e.seq) FROM run_events e
@@ -115,6 +118,10 @@ class ThreadStore:
           updated_at=row["updated_at"],
           run_id=row["run_id"],
           run_status=row["run_status"],
+          agent_id=row["agent_id"],
+          agent_name=None,
+          agent_icon=None,
+          agent_is_deleted=False,
         )
         for row in rows[:limit]
       ]
@@ -126,3 +133,24 @@ class ThreadStore:
           else None
         ),
       )
+
+  async def get_thread_agent_id(self, thread_id: str) -> str | None:
+    async with self._db.lock:
+      cursor = await self._db.connection.execute(
+        "SELECT agent_id FROM threads WHERE id = ?", (thread_id,)
+      )
+      row = await cursor.fetchone()
+      if row is None:
+        raise ThreadNotFound("Thread not found")
+      return row[0]
+
+  async def bind_unassigned_threads(self, agent_id: str) -> None:
+    async with self._db.lock:
+      try:
+        await self._db.connection.execute(
+          "UPDATE threads SET agent_id = ? WHERE agent_id IS NULL", (agent_id,)
+        )
+        await self._db.connection.commit()
+      except BaseException:
+        await self._db.connection.rollback()
+        raise

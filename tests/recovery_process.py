@@ -8,6 +8,8 @@ import sys
 from pathlib import Path
 from unittest.mock import patch
 
+from agent_fixtures import make_builtin_agent_library
+
 
 class NoHttp(importlib.abc.MetaPathFinder):
   def find_spec(self, fullname, path=None, target=None):
@@ -30,6 +32,7 @@ async def main():
   phase = sys.argv[2]
   database = directory / "runtime.db"
   config = AppConfig(
+    agent_library=make_builtin_agent_library(),
     model=ModelConfig(),
     mcp=McpConfig(),
     database={"path": str(database)},

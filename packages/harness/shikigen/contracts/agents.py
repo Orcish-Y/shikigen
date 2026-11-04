@@ -1,0 +1,112 @@
+"""已保存智能体配置；不含全局连接凭据或运行时对象。"""
+
+from typing import Literal
+
+from pydantic import BaseModel, ConfigDict, Field, model_validator
+
+from shikigen.contracts.runs import QueryUnavailable, StorageConflict
+from shikigen.contracts.tool_classification import ToolKind, ToolTags
+
+BUILTIN_AGENT_ID = "builtin-assistant"
+LEGACY_SYSTEM_PROMPT = "You are a helpful assistant."
+
+
+class AgentToolReference(BaseModel):
+  model_config = ConfigDict(extra="forbid", frozen=True)
+
+  catalog: Literal["runtime", "tool_library"]
+  id: str
+  name: str
+
+  @model_validator(mode="before")
+  @classmethod
+  def convert_legacy_source(cls, reference):
+    if (
+      isinstance(reference, dict)
+      and "catalog" not in reference
+      and reference.get("source") in ("builtin", "configured_mcp")
+    ):
+      return {
+        **{key: value for key, value in reference.items() if key != "source"},
+        "catalog": "runtime",
+      }
+    return reference
+
+
+class AgentToolPreview(AgentToolReference):
+  kind: ToolKind | None = None
+  tags: ToolTags = Field(default_factory=list)
+  unavailable_reason: str | None = None
+
+
+class AgentConfiguration(BaseModel):
+  model_config = ConfigDict(extra="forbid", frozen=True)
+
+  id: str = BUILTIN_AGENT_ID
+  name: str = "内置助手"
+  icon: str | None = "🤖"
+  description: str = "沿用现有聊天配置的通用助手。"
+  system_prompt: str | None = LEGACY_SYSTEM_PROMPT
+  model_name: str | None = None
+  tools: list[AgentToolReference] = Field(default_factory=list)
+  delegation_enabled: bool = True
+  is_enabled: bool = True
+  is_builtin: bool = True
+  is_deleted: bool = False
+
+  @model_validator(mode="after")
+  def validate_builtin(self):
+    if self.is_builtin and (self.id != BUILTIN_AGENT_ID or self.is_deleted):
+      raise ValueError("The built-in agent has a fixed identity and cannot be deleted")
+    if self.id == BUILTIN_AGENT_ID and not self.is_builtin:
+      raise ValueError("The built-in identity is reserved")
+    return self
+
+
+class AgentLibraryConfig(BaseModel):
+  model_config = ConfigDict(extra="forbid", frozen=True)
+
+  agents: list[AgentConfiguration]
+  default_agent_id: str | None
+
+  @model_validator(mode="after")
+  def validate_identities(self):
+    identities = {agent.id: agent for agent in self.agents}
+    if len(identities) != len(self.agents):
+      raise ValueError("Duplicate agent identity")
+    if BUILTIN_AGENT_ID not in identities:
+      raise ValueError("The built-in agent must be retained")
+    if self.default_agent_id is not None:
+      default_agent = identities.get(self.default_agent_id)
+      if (
+        default_agent is None
+        or default_agent.is_deleted
+        or not default_agent.is_enabled
+      ):
+        raise ValueError("The default agent must exist and be available")
+    return self
+
+
+class AgentPreview(AgentConfiguration):
+  tools: list[AgentToolPreview] = Field(default_factory=list)
+  model_name: str
+  model_provider: str
+  approval_tools: list[str]
+  goal_max_continuations: int
+
+
+class AgentCatalog(BaseModel):
+  data: list[AgentPreview]
+  default_agent_id: str | None
+
+
+class AgentNotFound(ValueError):
+  """所请求的已保存智能体不存在。"""
+
+
+class AgentUnavailable(StorageConflict):
+  """智能体已删除或不可用，不能接受新执行。"""
+
+
+class AgentConfigurationUnavailable(QueryUnavailable):
+  """配置来源暂不可读或无效；修复文件后可以重试。"""

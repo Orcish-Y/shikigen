@@ -11,6 +11,7 @@ from unittest.mock import patch
 
 import aiosqlite
 import httpx
+from agent_fixtures import make_builtin_agent_library
 from langchain_core.messages import HumanMessage
 from shikigen.app_config import AppConfig, McpConfig, ModelConfig
 from shikigen.contracts.runs import RunStatus
@@ -76,7 +77,9 @@ class ThreadPaginationTests(unittest.IsolatedAsyncioTestCase):
     self.store = await ChatStore.open(self.path)
     self.addAsyncCleanup(self.store.close)
     self.runtime = assemble_runtime(
-      config=AppConfig(model=ModelConfig(), mcp=McpConfig()),
+      config=AppConfig(
+        agent_library=make_builtin_agent_library(), model=ModelConfig(), mcp=McpConfig()
+      ),
       agent=object(),
       chat_store=self.store,
     )
@@ -96,10 +99,17 @@ class ThreadPaginationTests(unittest.IsolatedAsyncioTestCase):
     try:
       await connection.execute("DELETE FROM threads")
       await connection.executemany(
-        "INSERT INTO threads(id, user_id, title, created_at, updated_at) "
-        "VALUES (?, ?, ?, ?, ?)",
+        "INSERT INTO threads(id, user_id, title, created_at, updated_at, agent_id) "
+        "VALUES (?, ?, ?, ?, ?, ?)",
         [
-          (thread_id, f"user-{index}", f"会话 {index}", _FIXED_TIME, _FIXED_TIME)
+          (
+            thread_id,
+            f"user-{index}",
+            f"会话 {index}",
+            _FIXED_TIME,
+            _FIXED_TIME,
+            "builtin-assistant",
+          )
           for index, thread_id in enumerate(ids)
         ],
       )
@@ -154,7 +164,7 @@ class ThreadPaginationTests(unittest.IsolatedAsyncioTestCase):
           [row["id"] for row in response.json()["data"]], list(reversed(ids))
         )
         self.assertIsNone(response.json()["next_cursor"])
-        stored = await self.store.list_threads(limit=limit)
+        stored = await self.runtime.threads.list_threads(limit=limit)
         self.assertEqual(stored, response.json())
 
   async def test_pages_cover_empty_and_exact_page_boundaries_with_tied_timestamps(self):
@@ -189,10 +199,18 @@ class ThreadPaginationTests(unittest.IsolatedAsyncioTestCase):
                 "updated_at",
                 "run_id",
                 "run_status",
+                "agent_id",
+                "agent_name",
+                "agent_icon",
+                "agent_is_deleted",
               },
             )
             self.assertIsNone(row["run_id"])
             self.assertIsNone(row["run_status"])
+            self.assertEqual(row["agent_id"], "builtin-assistant")
+            self.assertEqual(row["agent_name"], "内置助手")
+            self.assertEqual(row["agent_icon"], "🤖")
+            self.assertFalse(row["agent_is_deleted"])
             self.assertEqual(row["created_at"], _FIXED_TIME)
             self.assertEqual(row["updated_at"], _FIXED_TIME)
           pages.append(page["data"])

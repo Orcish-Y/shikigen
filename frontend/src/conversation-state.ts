@@ -517,7 +517,8 @@ export class ConversationStore {
 
   private canStartRun() {
     const view = this.state.views[this.state.activeId];
-    return Boolean(this.visible && this.session && !this.session.signal.aborted && view?.history === "ready"
+    const isAgentDeleted = this.state.threads.find(thread => thread.id === this.state.activeId)?.agent_is_deleted;
+    return Boolean(!isAgentDeleted && this.visible && this.session && !this.session.signal.aborted && view?.history === "ready"
       && view.verified && !view.sending && !view.write && !this.state.creating
       && (!view.run || ["completed", "cancelled", "error"].includes(view.run.status)));
   }
@@ -704,7 +705,8 @@ export class ConversationStore {
   canEditApproval(identity:string):boolean {
     const view = this.state.views[this.state.activeId], session = this.session;
     const draft = view?.approvalDraft, write = view?.write;
-    return Boolean(this.visible && session && !session.signal.aborted && view?.verified
+    const isAgentDeleted = this.state.threads.find(thread => thread.id === this.state.activeId)?.agent_is_deleted;
+    return Boolean(!isAgentDeleted && this.visible && session && !session.signal.aborted && view?.verified
       && view.run?.status === 'interrupted' && view.approval?.verified && draft?.identity === identity
       && draft.runId === view.run.run_id && sameFact(draft.request, view.approval.request.payload)
       && view.acceptedApproval !== identity && !view.sending && !this.state.creating

@@ -81,13 +81,16 @@ def _goal_from_message(message: HumanMessage | None) -> str | None:
   return objective or None
 
 
+DEFAULT_MAX_CONTINUATIONS = 5
+
+
 class GoalMiddleware(AgentMiddleware[GoalAgentState, Any]):
   state_schema = GoalAgentState
 
   def __init__(
     self,
     evaluator: GoalEvaluation,
-    max_continuations: int = 5,
+    max_continuations: int = DEFAULT_MAX_CONTINUATIONS,
   ):
     if max_continuations < 0:
       raise ValueError("max_continuations cannot be negative")

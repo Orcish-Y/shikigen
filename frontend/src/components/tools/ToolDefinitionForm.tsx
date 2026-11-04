@@ -105,9 +105,9 @@ export function ToolDefinitionForm({schema, initial, enabled, disabled = false, 
     extraErrors={nameError ? {name:{__errors:[nameError]}} : undefined} extraErrorsBlockSubmit
     formData={enabled === undefined ? value : {...value,enabled}} disabled={disabled} uiSchema={{
       'ui:submitButtonOptions':{norender:externalSubmit},
-      'ui:order':(python ? ['display_name','name','description','kind','source','timeout_seconds','enabled','input_schema','output_schema']
-        : mcp ? ['display_name','name','description','kind','connection_id','remote_name','timeout_seconds','enabled','input_schema','output_schema','source_tool']
-        : ['display_name','name','description','kind','method','url','headers','parameters','auth','timeout_seconds','enabled','input_schema','output_schema','openapi_source']).filter(field => schema.properties?.[field]),
+      'ui:order':(python ? ['display_name','name','description','tags','kind','source','timeout_seconds','enabled','input_schema','output_schema']
+        : mcp ? ['display_name','name','description','tags','kind','connection_id','remote_name','timeout_seconds','enabled','input_schema','output_schema','source_tool']
+        : ['display_name','name','description','tags','kind','method','url','headers','parameters','auth','timeout_seconds','enabled','input_schema','output_schema','openapi_source']).filter(field => schema.properties?.[field]),
       kind:{'ui:widget':'hidden'}, description:{'ui:widget':'textarea'},
       source:{'ui:widget':'PythonSource','ui:help':'顶层同步 main，支持普通具名、仅关键字和 **kwargs；未知类型请在参数区补齐。Tab 缩进，Esc 后按 Tab 离开编辑器。仅测试或执行时以本机权限运行。'},
       headers:{'ui:field':'JsonSchema','ui:help':'固定请求头：JSON 对象；请求体仅支持 application/json。'},

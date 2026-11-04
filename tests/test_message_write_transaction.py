@@ -7,6 +7,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+from agent_fixtures import make_builtin_agent_library
 from langchain_core.messages import HumanMessage
 from shikigen.app_config import AppConfig, McpConfig, ModelConfig
 from shikigen.contracts.runs import MessageConflict
@@ -148,7 +149,9 @@ class BufferedMessageTransactionTests(unittest.IsolatedAsyncioTestCase):
     self.addAsyncCleanup(self.store.close)
     self.graph = FailureGraph()
     self.runtime = assemble_runtime(
-      config=AppConfig(model=ModelConfig(), mcp=McpConfig()),
+      config=AppConfig(
+        agent_library=make_builtin_agent_library(), model=ModelConfig(), mcp=McpConfig()
+      ),
       agent=self.graph,
       chat_store=self.store,
     )

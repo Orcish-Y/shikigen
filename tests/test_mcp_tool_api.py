@@ -87,7 +87,7 @@ class McpToolApiTests(unittest.IsolatedAsyncioTestCase):
     self.assertEqual(reread["data"]["id"], connection["id"])
     self.assertEqual(reread["data"]["created_at"], connection["created_at"])
     self.assertEqual(reread["data"]["display_name"], "改名")
-    self.assertEqual(json.loads(self.path.read_text())["mcp"], {})
+    self.assertEqual(json.loads(self.path.read_text(encoding="utf-8"))["mcp"], {})
 
   async def discover(self, saved):
     response = await self.client.post(

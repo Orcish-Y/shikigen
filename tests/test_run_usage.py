@@ -5,6 +5,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
+from agent_fixtures import make_builtin_agent_library
 from langchain.agents import create_agent
 from langchain_core.messages import AIMessage, HumanMessage
 from langchain_core.tools import tool
@@ -54,7 +55,9 @@ class RunUsageTests(unittest.IsolatedAsyncioTestCase):
 
   def runtime(self, agent):
     runtime = assemble_runtime(
-      config=AppConfig(model=ModelConfig(), mcp=McpConfig()),
+      config=AppConfig(
+        agent_library=make_builtin_agent_library(), model=ModelConfig(), mcp=McpConfig()
+      ),
       agent=agent,
       chat_store=self.store,
     )

@@ -5,6 +5,7 @@ import type { AnyToolDefinition, ToolDraft, ToolLibraryRead, ToolNameValidation,
 import type {OpenApiPreview, OpenApiSelection} from './openapi-import';
 import type { RJSFSchema } from '@rjsf/utils';
 import type { McpConnectionDraft, McpConnection, McpTransport, McpObservation, McpDiscovery, McpSelection, McpImportedTool } from './mcp-connections';
+import {isAgentToolPreview, type AgentCatalog} from './agent-management';
 
 export interface Thread {
   id: string;
@@ -14,6 +15,10 @@ export interface Thread {
   updated_at: string;
   run_id: string | null;
   run_status: RunStatus | null;
+  agent_id?:string | null;
+  agent_name?:string | null;
+  agent_icon?:string | null;
+  agent_is_deleted?:boolean;
 }
 export interface ThreadPage { data: Thread[]; next_cursor: string | null }
 export interface WorkspaceIdentity {workspace_id:string; root:string}
@@ -167,6 +172,25 @@ export class BackendSession {
 
   getToolManagementSchema(signal?: AbortSignal) {
     return this.json<{data:RJSFSchema}>('/api/tools/schema/http', {cache:'no-store'}, signal);
+  }
+  async listAgents(signal?:AbortSignal) {
+    const catalog=await this.json<AgentCatalog>('/api/agents',{cache:'no-store'},signal);
+    if (!catalog || !Array.isArray(catalog.data) || !(catalog.default_agent_id===null || typeof catalog.default_agent_id==='string')) throw new Error('智能体列表格式无效');
+    const identities=new Set<string>();
+    for (const agent of catalog.data) {
+      if (!agent || typeof agent.id!=='string' || !agent.id.trim() || identities.has(agent.id)
+        || typeof agent.name!=='string' || !agent.name.trim() || typeof agent.description!=='string'
+        || !(agent.icon===null || typeof agent.icon==='string')
+        || !(agent.system_prompt===null || typeof agent.system_prompt==='string')
+        || typeof agent.model_name!=='string' || !agent.model_name.trim() || typeof agent.model_provider!=='string'
+        || typeof agent.is_enabled!=='boolean' || typeof agent.is_builtin!=='boolean' || typeof agent.is_deleted!=='boolean' || typeof agent.delegation_enabled!=='boolean'
+        || !Array.isArray(agent.tools) || !agent.tools.every(isAgentToolPreview)
+        || !Array.isArray(agent.approval_tools) || agent.approval_tools.some(name=>typeof name!=='string')
+        || !Number.isSafeInteger(agent.goal_max_continuations) || agent.goal_max_continuations<0) throw new Error('智能体配置格式无效');
+      identities.add(agent.id);
+    }
+    if (catalog.default_agent_id!==null && !identities.has(catalog.default_agent_id)) throw new Error('默认智能体关联无效');
+    return catalog;
   }
   getPythonToolManagementSchema(signal?: AbortSignal) {
     return this.json<{data:RJSFSchema}>('/api/tools/schema/python', {cache:'no-store'}, signal);

@@ -8,6 +8,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 import httpx
+from agent_fixtures import make_builtin_agent_library
 from shikigen.app_config import AppConfig, McpConfig, ModelConfig
 from shikigen.core.tool_registry import ToolRegistry
 from shikigen.persistence import ChatStore
@@ -33,7 +34,10 @@ class WorkspaceResourceTests(unittest.IsolatedAsyncioTestCase):
     self.addAsyncCleanup(self.store.close)
     self.runtime = assemble_runtime(
       config=AppConfig(
-        model=ModelConfig(), mcp=McpConfig(), workspace_root=str(self.root)
+        agent_library=make_builtin_agent_library(),
+        model=ModelConfig(),
+        mcp=McpConfig(),
+        workspace_root=str(self.root),
       ),
       agent=object(),
       chat_store=self.store,
@@ -267,11 +271,11 @@ class WorkspaceResourceTests(unittest.IsolatedAsyncioTestCase):
 
   async def test_owned_runtime_binds_the_same_root_for_resources_and_file_tools(self):
     (self.root / "note.txt").write_text("same workspace", encoding="utf-8")
-    registry: ToolRegistry | None = None
+    tool_registry: ToolRegistry | None = None
 
     async def create_agent_fixture(**arguments):
-      nonlocal registry
-      registry = arguments["tool_registry"]
+      nonlocal tool_registry
+      tool_registry = arguments["tool_registry"]
       return object()
 
     config = self.runtime.config.model_copy(
@@ -297,9 +301,10 @@ class WorkspaceResourceTests(unittest.IsolatedAsyncioTestCase):
             runtime.resources.describe_workspace()["root"], str(self.root.resolve())
           )
           self.assertEqual(runtime.config.workspace_root, str(self.root.resolve()))
-          assert registry is not None
+          assert tool_registry is not None
           self.assertEqual(
-            registry.tools["read_file"].invoke({"path": "note.txt"}), "same workspace"
+            tool_registry.tools["read_file"].invoke({"path": "note.txt"}),
+            "same workspace",
           )
           self.assertEqual(
             runtime.resources.resolve_resource("note.txt")["absolute_path"],

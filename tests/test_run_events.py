@@ -6,6 +6,7 @@ from contextlib import closing
 from pathlib import Path
 from unittest.mock import patch
 
+from agent_fixtures import make_builtin_agent_library
 from runtime_fixtures import deterministic_agent
 from shikigen.app_config import AppConfig, DatabaseConfig, McpConfig, ModelConfig
 from shikigen.core.stream import Stream
@@ -20,6 +21,7 @@ class RunEventTests(unittest.IsolatedAsyncioTestCase):
     self.addCleanup(directory.cleanup)
     self.path = Path(directory.name) / "chat.db"
     self.config = AppConfig(
+      agent_library=make_builtin_agent_library(),
       model=ModelConfig(),
       mcp=McpConfig(),
       database=DatabaseConfig(path=str(self.path)),

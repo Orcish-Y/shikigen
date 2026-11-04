@@ -1,6 +1,7 @@
 import {
   ChatCircle,
   PuzzlePiece,
+  Robot,
   Database,
   GitBranch,
   Pulse,
@@ -56,7 +57,7 @@ function ListError({ failure, onRetry, onReload }: {
   </div>;
 }
 
-export type WorkspacePage = 'chat' | 'extensions';
+export type WorkspacePage = 'chat' | 'extensions' | 'agents';
 
 export function Navigation({
   backendReady,
@@ -78,6 +79,7 @@ export function Navigation({
   const destinations = [
     { icon: ChatCircle, label: "对话", page: 'chat' as WorkspacePage },
     { icon: PuzzlePiece, label: "扩展", page: 'extensions' as WorkspacePage },
+    { icon: Robot, label: "智能体", page: 'agents' as WorkspacePage },
     { icon: Database, label: "知识库与向量空间" },
     { icon: GitBranch, label: "提示词与评估" },
     { icon: Pulse, label: "运行日志与追踪" },

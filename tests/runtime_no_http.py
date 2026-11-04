@@ -5,6 +5,8 @@ import importlib.abc
 import sys
 from unittest.mock import patch
 
+from agent_fixtures import make_builtin_agent_library
+
 
 class NoHttp(importlib.abc.MetaPathFinder):
   def find_spec(self, fullname, path=None, target=None):
@@ -45,6 +47,7 @@ async def approval_agent(*, config, middlewares, checkpointer, tool_registry):
 async def main():
   path = sys.argv[1]
   config = AppConfig(
+    agent_library=make_builtin_agent_library(),
     model=ModelConfig(),
     mcp=McpConfig(),
     database={"path": path},

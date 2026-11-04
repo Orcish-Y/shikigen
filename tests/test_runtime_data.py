@@ -9,6 +9,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 import aiosqlite
+from agent_fixtures import make_builtin_agent_library
 from runtime_fixtures import deterministic_agent
 from shikigen.app_config import AppConfig, McpConfig, ModelConfig
 from shikigen.runtime import open_runtime
@@ -16,6 +17,7 @@ from shikigen.runtime import open_runtime
 
 def config_for(chat, checkpoint=None):
   return AppConfig(
+    agent_library=make_builtin_agent_library(),
     model=ModelConfig(),
     mcp=McpConfig(),
     database={"path": str(chat)},

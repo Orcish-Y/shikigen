@@ -1,0 +1,41 @@
+export interface AgentToolReference {
+  catalog:'runtime' | 'tool_library';
+  id:string;
+  name:string;
+}
+
+export interface AgentToolPreview extends AgentToolReference {
+  kind:'native' | 'http' | 'python' | 'mcp' | null;
+  tags:string[];
+  unavailable_reason:string | null;
+}
+
+export function isAgentToolPreview(value:unknown):value is AgentToolPreview {
+  if (!value || typeof value!=='object') return false;
+  const tool=value as Partial<AgentToolPreview>;
+  return (tool.catalog==='runtime' || tool.catalog==='tool_library')
+    && typeof tool.id==='string' && typeof tool.name==='string'
+    && (tool.kind===null || ['native','http','python','mcp'].includes(tool.kind ?? ''))
+    && Array.isArray(tool.tags) && tool.tags.every(tag=>typeof tag==='string' && Boolean(tag.trim()))
+    && (tool.unavailable_reason===null || typeof tool.unavailable_reason==='string');
+}
+
+export interface AgentPreview {
+  id:string;
+  name:string;
+  icon:string | null;
+  description:string;
+  system_prompt:string | null;
+  model_name:string;
+  tools:AgentToolPreview[];
+  delegation_enabled:boolean;
+  is_enabled:boolean;
+  is_builtin:boolean;
+  is_deleted:boolean;
+  model_provider:string;
+  approval_tools:string[];
+  goal_max_continuations:number;
+}
+
+export interface AgentCatalog {data:AgentPreview[]; default_agent_id:string | null}
+export interface ConversationAgent {id:string; name:string; icon:string | null; is_deleted?:boolean}

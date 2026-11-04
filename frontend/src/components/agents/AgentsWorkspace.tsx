@@ -1,0 +1,179 @@
+import {useEffect, useState} from 'react';
+import * as stylex from '@stylexjs/stylex';
+import ReactMarkdown from 'react-markdown';
+import remarkGfm from 'remark-gfm';
+import {ArrowLeft, List, Robot} from '@phosphor-icons/react';
+import type {BackendSession} from '../../backend-client';
+import type {AgentCatalog, AgentPreview, AgentToolPreview} from '../../agent-management';
+import {theme} from '../../theme.stylex';
+import {Button} from '../ui/button';
+import {Input} from '../ui/input';
+import {controlStyles} from '../ui/control-styles';
+import {CopyContent} from '../ContentViewer';
+
+const styles = stylex.create({
+  workspace:{display:'grid',gridTemplateColumns:{default:'280px minmax(0, 1fr)','@media (max-width: 767px)':'minmax(0, 1fr)'},flexGrow:1,minHeight:0,minWidth:0,overflow:'hidden'},
+  library:{display:'flex',flexDirection:'column',minHeight:0,minWidth:0,backgroundColor:theme['--sidebar'],borderRight:`1px solid ${theme['--border']}`},
+  libraryHeader:{display:'flex',flexDirection:'column',gap:12,padding:16,borderBottom:`1px solid ${theme['--border']}`},
+  heading:{display:'flex',alignItems:'center',gap:8,fontSize:16,fontWeight:600,margin:0},
+  filter:{display:'flex',alignItems:'center',justifyContent:'space-between',gap:8,fontSize:12,color:theme['--secondary']},
+  select:{width:116,padding:6},
+  entries:{listStyleType:'none',padding:10,margin:0,overflowY:'auto',minHeight:0,flexGrow:1},
+  entry:{display:'flex',width:'100%',flexDirection:'column',alignItems:'stretch',gap:8,height:'auto',whiteSpace:'normal',textAlign:'left',padding:12,marginBottom:8,borderColor:theme['--border'],backgroundColor:theme['--canvas']},
+  selectedEntry:{borderColor:theme['--accent'],backgroundColor:theme['--accent-soft']},
+  entryTitle:{display:'flex',alignItems:'center',gap:8,overflowWrap:'anywhere'},
+  description:{margin:0,fontSize:12,color:theme['--muted'],overflowWrap:'anywhere',whiteSpace:'pre-wrap'},
+  tags:{display:'flex',gap:6,flexWrap:'wrap',alignItems:'center'},
+  tag:{border:`1px solid ${theme['--border']}`,borderRadius:4,paddingBlock:2,paddingInline:6,fontSize:11,color:theme['--secondary'],backgroundColor:theme['--sidebar']},
+  defaultTag:{color:theme['--accent'],backgroundColor:theme['--accent-soft']},
+  footer:{display:'flex',alignItems:'center',justifyContent:'space-between',gap:8,padding:12,borderTop:`1px solid ${theme['--border']}`,fontSize:12,color:theme['--muted']},
+  preview:{minWidth:0,minHeight:0,overflowY:'auto',backgroundColor:theme['--sidebar'],containerType:'inline-size'},
+  toolbar:{display:'flex',alignItems:'center',gap:8,position:'sticky',top:0,zIndex:1,minHeight:48,paddingInline:24,backgroundColor:theme['--canvas'],borderBottom:`1px solid ${theme['--border']}`},
+  body:{maxWidth:1280,marginInline:'auto',padding:{default:24,'@media (max-width: 767px)':16}},
+  summary:{display:'flex',gap:16,alignItems:'flex-start',padding:24,backgroundColor:theme['--canvas'],border:`1px solid ${theme['--border']}`,borderRadius:theme['--radius'],marginBottom:24},
+  avatar:{display:'flex',alignItems:'center',justifyContent:'center',width:48,height:48,flexShrink:0,fontSize:28,backgroundColor:theme['--accent-soft'],borderRadius:10},
+  summaryDetails:{display:'flex',flexDirection:'column',gap:12,minWidth:0},
+  name:{fontSize:20,fontWeight:600,margin:0,overflowWrap:'anywhere'},
+  previewGrid:{display:'grid',gridTemplateColumns:{default:'minmax(0, 7fr) minmax(0, 5fr)','@container (max-width: 700px)':'minmax(0, 1fr)'},gap:24,alignItems:'start'},
+  column:{display:'flex',flexDirection:'column',gap:16,minWidth:0},
+  panel:{minWidth:0,backgroundColor:theme['--canvas'],border:`1px solid ${theme['--border']}`,borderRadius:theme['--radius'],overflow:'hidden'},
+  panelHeading:{display:'flex',alignItems:'center',justifyContent:'space-between',gap:8,padding:16,borderBottom:`1px solid ${theme['--border']}`},
+  panelTitle:{fontSize:14,fontWeight:600,margin:0},
+  panelBody:{padding:16,overflowWrap:'anywhere'},
+  promptCode:{maxWidth:'100%',overflowX:'auto',padding:12,backgroundColor:theme['--sidebar'],borderRadius:theme['--radius'],fontSize:12,lineHeight:1.7},
+  facts:{display:'grid',gridTemplateColumns:'auto minmax(0, 1fr)',gap:12,fontSize:12,margin:0},
+  factValue:{margin:0,overflowWrap:'anywhere'},
+  note:{fontSize:12,color:theme['--muted'],lineHeight:1.7,marginTop:12,marginBottom:0},
+  toolList:{display:'flex',flexDirection:'column',gap:12,padding:0,margin:0,listStyleType:'none'},
+  toolEntry:{display:'flex',flexDirection:'column',gap:6,minWidth:0},
+  toolName:{fontSize:12,fontWeight:600},
+  message:{padding:24,color:theme['--muted'],fontSize:13,lineHeight:1.7},
+  mobileHidden:{display:{default:null,'@media (max-width: 767px)':'none'}},
+  mobileOnly:{display:{default:'none','@media (max-width: 767px)':'inline-flex'}},
+});
+
+const toolKindLabels:Record<NonNullable<AgentToolPreview['kind']>,string>={native:'本地函数',http:'HTTP',python:'Python 脚本',mcp:'MCP'};
+
+function AgentTags({agent,isDefault}:{agent:AgentPreview;isDefault:boolean}) {
+  return <div {...stylex.props(styles.tags)}>
+    <span {...stylex.props(styles.tag)}>{agent.is_builtin ? '内置智能体' : '自建智能体'}</span>
+    <span {...stylex.props(styles.tag)}>{agent.is_enabled ? '已启用' : '已停用'}</span>
+    {isDefault && <span {...stylex.props(styles.tag,styles.defaultTag)}>默认智能体</span>}
+  </div>;
+}
+
+function AgentDetails({agent,isDefault}:{agent:AgentPreview;isDefault:boolean}) {
+  const hasPrompt=Boolean(agent.system_prompt?.trim());
+  return <div {...stylex.props(styles.body)}>
+    <section {...stylex.props(styles.summary)} aria-label="智能体概览">
+      <span {...stylex.props(styles.avatar)} aria-hidden="true">{agent.icon || <Robot/>}</span>
+      <div {...stylex.props(styles.summaryDetails)}>
+        <h1 {...stylex.props(styles.name)}>{agent.name}</h1>
+        <p {...stylex.props(styles.description)}>{agent.description || '未设置说明'}</p>
+        <AgentTags agent={agent} isDefault={isDefault}/>
+      </div>
+    </section>
+    <div {...stylex.props(styles.previewGrid)}>
+      <section {...stylex.props(styles.panel)} aria-label="系统指令">
+        <header {...stylex.props(styles.panelHeading)}><h2 {...stylex.props(styles.panelTitle)}>系统指令</h2>
+          {hasPrompt && <CopyContent text={agent.system_prompt!} label="复制系统指令"/>}</header>
+        <div {...stylex.props(styles.panelBody)}>{hasPrompt
+          ? <div className="message-text"><ReactMarkdown remarkPlugins={[remarkGfm]} components={{a:({children})=><span>{children}</span>,img:()=>null,pre:({children})=><pre {...stylex.props(styles.promptCode)} tabIndex={0}>{children}</pre>,table:({children})=><div className="markdown-table" tabIndex={0}><table>{children}</table></div>}}>{agent.system_prompt}</ReactMarkdown></div>
+          : <p {...stylex.props(styles.description)}>未设置系统指令</p>}</div>
+      </section>
+      <div {...stylex.props(styles.column)}>
+        <section {...stylex.props(styles.panel)} aria-label="模型配置">
+          <header {...stylex.props(styles.panelHeading)}><h2 {...stylex.props(styles.panelTitle)}>模型配置</h2></header>
+          <div {...stylex.props(styles.panelBody)}><dl {...stylex.props(styles.facts)}>
+            <dt>服务提供商</dt><dd {...stylex.props(styles.factValue)}>{agent.model_provider}</dd>
+            <dt>生效模型</dt><dd {...stylex.props(styles.factValue)}><code>{agent.model_name}</code></dd>
+          </dl><p {...stylex.props(styles.note)}>服务提供商、连接地址与凭证统一使用全局配置。</p></div>
+        </section>
+        <section {...stylex.props(styles.panel)} aria-label="普通工具">
+          <header {...stylex.props(styles.panelHeading)}><h2 {...stylex.props(styles.panelTitle)}>普通工具 · {agent.tools.length}</h2></header>
+          <div {...stylex.props(styles.panelBody)}>{agent.tools.length
+            ? <ul {...stylex.props(styles.toolList)}>{agent.tools.map(tool=><li key={`${tool.catalog}:${tool.id}`} {...stylex.props(styles.toolEntry)}>
+              <code {...stylex.props(styles.toolName)}>{tool.name}</code>
+              <div {...stylex.props(styles.tags)} aria-label={`${tool.name} 的分类`}>
+                <span {...stylex.props(styles.tag)}>{tool.catalog==='runtime' ? '运行时目录' : '工具库'}</span>
+                {tool.kind && <span {...stylex.props(styles.tag)}>{toolKindLabels[tool.kind]}</span>}
+                {tool.tags.map(tag=><span key={tag} {...stylex.props(styles.tag)}>{tag}</span>)}
+              </div>
+              {tool.unavailable_reason && <p {...stylex.props(styles.note)}>{tool.unavailable_reason}</p>}
+            </li>)}</ul>
+            : <p {...stylex.props(styles.description)}>未选择普通工具</p>}</div>
+        </section>
+        <section {...stylex.props(styles.panel)} aria-label="固定子智能体委派">
+          <header {...stylex.props(styles.panelHeading)}><h2 {...stylex.props(styles.panelTitle)}>固定子智能体委派</h2></header>
+          <div {...stylex.props(styles.panelBody)}><span>general / bash</span> · {agent.delegation_enabled ? '已开启' : '未开启'}</div>
+        </section>
+        <section {...stylex.props(styles.panel)} aria-label="全局运行信息">
+          <header {...stylex.props(styles.panelHeading)}><h2 {...stylex.props(styles.panelTitle)}>全局运行信息</h2></header>
+          <div {...stylex.props(styles.panelBody)}><dl {...stylex.props(styles.facts)}>
+            <dt>工具审批</dt><dd {...stylex.props(styles.factValue)}>{agent.approval_tools.length ? `${agent.approval_tools.join('、')} 需批准或拒绝` : '未设置需审批工具'}</dd>
+            <dt>Goal 自动续跑</dt><dd {...stylex.props(styles.factValue)}>最多 {agent.goal_max_continuations} 次</dd>
+          </dl><p {...stylex.props(styles.note)}>沿用全局审批策略；Goal 次数仅用于 /goal 自动续跑。</p></div>
+        </section>
+      </div>
+    </div>
+  </div>;
+}
+
+export function AgentsWorkspace({session,onNavigation}:{session:Pick<BackendSession,'listAgents'> | null;onNavigation?:()=>void}) {
+  const [catalog,setCatalog]=useState<AgentCatalog | null>(null);
+  const [selectedId,setSelectedId]=useState<string | null>(null);
+  const [query,setQuery]=useState('');
+  const [enabledFilter,setEnabledFilter]=useState('all');
+  const [error,setError]=useState<string | null>(null);
+  const [isLoading,setIsLoading]=useState(true);
+  const [reload,setReload]=useState(0);
+  const [isListVisible,setIsListVisible]=useState(true);
+  useEffect(()=>{
+    const controller=new AbortController();
+    setCatalog(null);setSelectedId(null);setError(null);setIsLoading(Boolean(session));setIsListVisible(true);
+    if (session) void session.listAgents(controller.signal).then(result=>{
+      if(controller.signal.aborted)return;
+      setCatalog(result);setSelectedId(result.default_agent_id);setIsLoading(false);
+    }).catch(failure=>{
+      if(controller.signal.aborted)return;
+      setError(`读取智能体失败：${failure instanceof Error ? failure.message : String(failure)}`);setIsLoading(false);
+    });
+    return ()=>controller.abort();
+  },[session,reload]);
+  const needle=query.trim().toLocaleLowerCase();
+  const matches=(catalog?.data ?? []).filter(agent=>
+    (!needle || `${agent.name}\n${agent.description}`.toLocaleLowerCase().includes(needle))
+    && (enabledFilter==='all' || agent.is_enabled === (enabledFilter==='enabled')))
+    .sort((left,right)=>Number(right.id===catalog?.default_agent_id)-Number(left.id===catalog?.default_agent_id));
+  const selectedAgent=catalog?.data.find(agent=>agent.id===selectedId);
+  return <div {...stylex.props(styles.workspace)}>
+    <aside {...stylex.props(styles.library,!isListVisible && styles.mobileHidden)} aria-label="智能体列表">
+      <header {...stylex.props(styles.libraryHeader)}>
+        <h2 {...stylex.props(styles.heading)}>{onNavigation && <Button variant="ghost" size="icon-sm" xstyle={styles.mobileOnly} aria-label="打开菜单" onClick={onNavigation}><List/></Button>}智能体</h2>
+        <Input type="search" aria-label="搜索智能体" placeholder="搜索名称或说明…" value={query} onChange={event=>setQuery(event.target.value)}/>
+        <label {...stylex.props(styles.filter)}>启用状态<select aria-label="启用状态" {...stylex.props(controlStyles.field,styles.select)} value={enabledFilter} onChange={event=>setEnabledFilter(event.target.value)}>
+          <option value="all">全部</option><option value="enabled">已启用</option><option value="disabled">已停用</option>
+        </select></label>
+      </header>
+      {isLoading && <p {...stylex.props(styles.message)} role="status">正在读取智能体…</p>}
+      {!session && <p {...stylex.props(styles.message)} role="status">连接后端后查看已保存智能体。</p>}
+      {error && <div {...stylex.props(styles.message)}><p role="alert">{error}</p><Button variant="outline" onClick={()=>setReload(value=>value+1)}>重试读取智能体</Button></div>}
+      <ul {...stylex.props(styles.entries)} aria-label="已保存智能体">{matches.map(agent=><li key={agent.id}>
+        <Button variant="ghost" xstyle={[styles.entry,selectedId===agent.id && styles.selectedEntry]} aria-current={selectedId===agent.id ? 'true' : undefined} onClick={()=>{setSelectedId(agent.id);setIsListVisible(false);}}>
+          <strong {...stylex.props(styles.entryTitle)}><span aria-hidden="true">{agent.icon || '🤖'}</span>{agent.name}</strong>
+          <span {...stylex.props(styles.description)}>{agent.description || '未设置说明'}</span>
+          <AgentTags agent={agent} isDefault={agent.id===catalog?.default_agent_id}/>
+        </Button>
+      </li>)}</ul>
+      {catalog && !catalog.data.length && <p {...stylex.props(styles.message)} role="status">暂无智能体。</p>}
+      {catalog && catalog.data.length>0 && !matches.length && <p {...stylex.props(styles.message)} role="status">没有匹配的智能体。</p>}
+      <footer {...stylex.props(styles.footer)}><span>{catalog ? `${catalog.data.filter(agent=>agent.is_enabled).length} / ${catalog.data.length} 项已启用` : '已保存配置'}</span>
+        <Button variant="ghost" size="sm" disabled={isLoading || !session} onClick={()=>setReload(value=>value+1)}>刷新</Button></footer>
+    </aside>
+    <section {...stylex.props(styles.preview,isListVisible && styles.mobileHidden)} aria-label="智能体预览">
+      <header {...stylex.props(styles.toolbar)}><Button variant="ghost" size="icon-sm" xstyle={styles.mobileOnly} aria-label="返回智能体列表" onClick={()=>setIsListVisible(true)}><ArrowLeft/></Button><span>智能体 / {selectedAgent?.name || '选择智能体'}</span></header>
+      {selectedAgent ? <AgentDetails agent={selectedAgent} isDefault={selectedAgent.id===catalog?.default_agent_id}/>
+        : <p {...stylex.props(styles.message)}>{catalog?.default_agent_id===null ? '未指定默认智能体，请从列表选择。' : '选择智能体，查看已保存配置。'}</p>}
+    </section>
+  </div>;
+}

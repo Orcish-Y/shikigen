@@ -17,6 +17,10 @@ class ThreadSummary(TypedDict):
   updated_at: str
   run_id: str | None
   run_status: RunStatus | None
+  agent_id: str | None
+  agent_name: str | None
+  agent_icon: str | None
+  agent_is_deleted: bool
 
 
 class ThreadPage(TypedDict):

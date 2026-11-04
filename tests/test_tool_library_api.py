@@ -12,6 +12,7 @@ from unittest.mock import patch
 from urllib.parse import parse_qs, urlsplit
 
 import httpx
+from agent_fixtures import make_builtin_agent_library
 from shikigen.app_config import load_app_config
 from shikigen.contracts.tool_definitions import (
   HttpToolDefinition,
@@ -71,6 +72,7 @@ class ToolLibraryApiTests(unittest.IsolatedAsyncioTestCase):
       "mcp": {},
       "workspace_root": ".",
       "database": {"path": "./relative.db"},
+      "agent_library": make_builtin_agent_library().model_dump(mode="json"),
     }
     self.path.write_text(json.dumps(self.original), encoding="utf-8")
     self.store = await ChatStore.open(Path(self.directory.name) / "tests.db")
@@ -1565,9 +1567,9 @@ class ToolLibraryApiTests(unittest.IsolatedAsyncioTestCase):
     )
     self.assertEqual(saved.status_code, 201)
     self.assertEqual(
-      json.loads(self.path.read_text())["tool_library"]["mcp_connections"]["reserved"][
-        "env"
-      ],
+      json.loads(self.path.read_text(encoding="utf-8"))["tool_library"][
+        "mcp_connections"
+      ]["reserved"]["env"],
       {"MODE": "$LITERAL"},
     )
 

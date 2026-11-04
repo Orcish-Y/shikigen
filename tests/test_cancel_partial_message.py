@@ -11,6 +11,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 import httpx
+from agent_fixtures import make_builtin_agent_library
 from langchain_core.messages import AIMessage, AIMessageChunk
 from shikigen.app_config import AppConfig, McpConfig, ModelConfig
 from shikigen.contracts.messages import message_content, normalize_message
@@ -119,7 +120,9 @@ class CancelPartialMessageTests(unittest.IsolatedAsyncioTestCase):
     registry = ExecutionRegistry()
     self.ingestor = RunEventIngestor(self.store, registry)
     self.runtime = assemble_runtime(
-      config=AppConfig(model=ModelConfig(), mcp=McpConfig()),
+      config=AppConfig(
+        agent_library=make_builtin_agent_library(), model=ModelConfig(), mcp=McpConfig()
+      ),
       agent=self.graph,
       chat_store=self.store,
       executions=registry,

@@ -5,6 +5,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+from agent_fixtures import make_builtin_agent_library
 from langchain.agents.middleware import HumanInTheLoopMiddleware
 from langchain_core.messages import HumanMessage
 from runtime_fixtures import deterministic_agent
@@ -30,7 +31,9 @@ class RuntimeTests(unittest.IsolatedAsyncioTestCase):
     self.store = await ChatStore.open(self.path)
     self.addAsyncCleanup(self.store.close)
     self.runtime = assemble_runtime(
-      config=AppConfig(model=ModelConfig(), mcp=McpConfig()),
+      config=AppConfig(
+        agent_library=make_builtin_agent_library(), model=ModelConfig(), mcp=McpConfig()
+      ),
       agent=MessageAgent(),
       chat_store=self.store,
     )
@@ -333,6 +336,7 @@ class CompositionTests(unittest.IsolatedAsyncioTestCase):
         (root / "note.txt").write_text(name, encoding="utf-8")
         configs.append(
           AppConfig(
+            agent_library=make_builtin_agent_library(),
             model=ModelConfig(),
             mcp=McpConfig(),
             workspace_root=str(root),
@@ -366,6 +370,7 @@ class CompositionTests(unittest.IsolatedAsyncioTestCase):
     self.addCleanup(self.directory.cleanup)
     self.path = Path(self.directory.name) / "runs.db"
     self.config = AppConfig(
+      agent_library=make_builtin_agent_library(),
       model=ModelConfig(),
       mcp=McpConfig(),
       database=DatabaseConfig(path=str(self.path)),

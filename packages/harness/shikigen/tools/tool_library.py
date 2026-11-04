@@ -34,6 +34,7 @@ from shikigen.contracts.tool_execution import (
 )
 from shikigen.contracts.tool_results import ToolResult
 from shikigen.core.tool_assembly import create_builtin_registry
+from shikigen.persistence.config_file import configuration_lock
 from shikigen.persistence.python_source_store import PythonSourceStore
 from shikigen.tools.executor import ToolExecutor
 from shikigen.tools.http.execution import HttpAdapter
@@ -90,6 +91,7 @@ class ToolLibrary:
     self.source_path = source_path.resolve() if source_path else None
     self.python_source_store = PythonSourceStore(self.source_path)
     self._lock = asyncio.Lock()
+    self._file_lock = configuration_lock(self.source_path) if self.source_path else None
     self._calls = ToolCallBridge()
     self._reserved_names = set(create_builtin_registry().names) | {"task"}
     self.mcp_session_provider = McpConnectionSessionProvider(
@@ -937,6 +939,7 @@ class ToolLibrary:
       # 满足持久定义模型的必填字段；草稿只用源码快照，保存时替换为实际写入路径。
       definition["code_path"] = "config/tools/pending.py"
     if previous:
+      definition.setdefault("tags", previous.tags)
       if previous.kind != "python":
         definition.setdefault("kind", previous.kind)
       if previous.kind == "mcp":
@@ -960,6 +963,11 @@ class ToolLibrary:
       raise ToolLibraryError("definition_invalid", details) from None
 
   def _commit(self, raw: dict, expected_version: str):
+    assert self._file_lock is not None
+    with self._file_lock:
+      return self._commit_locked(raw, expected_version)
+
+  def _commit_locked(self, raw: dict, expected_version: str):
     assert self.source_path is not None
     temporary_path = None
     content = (

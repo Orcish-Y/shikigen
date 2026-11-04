@@ -8,6 +8,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 import httpx
+from agent_fixtures import make_builtin_agent_library
 from fastapi import FastAPI, Request
 from runtime_fixtures import deterministic_agent
 from shikigen.app_config import AppConfig, McpConfig, ModelConfig
@@ -35,6 +36,7 @@ class LifespanTests(unittest.IsolatedAsyncioTestCase):
   async def test_owned_runtime_releases_resources_after_request_failure(self):
     with tempfile.TemporaryDirectory() as directory:
       config = AppConfig(
+        agent_library=make_builtin_agent_library(),
         model=ModelConfig(),
         mcp=McpConfig(),
         database={"path": str(Path(directory) / "runs.db")},
@@ -104,7 +106,9 @@ class ServerTests(unittest.IsolatedAsyncioTestCase):
     self.store = await ChatStore.open(Path(self.directory.name) / "runs.db")
     self.addAsyncCleanup(self.store.close)
     self.runtime = assemble_runtime(
-      config=AppConfig(model=ModelConfig(), mcp=McpConfig()),
+      config=AppConfig(
+        agent_library=make_builtin_agent_library(), model=ModelConfig(), mcp=McpConfig()
+      ),
       agent=MessageAgent(),
       chat_store=self.store,
     )
@@ -364,6 +368,7 @@ class ServerTests(unittest.IsolatedAsyncioTestCase):
 
   async def test_real_agent_through_http_uses_same_persistence_path(self):
     config = AppConfig(
+      agent_library=make_builtin_agent_library(),
       model=ModelConfig(),
       mcp=McpConfig(),
       database={"path": str(Path(self.directory.name) / "real.db")},

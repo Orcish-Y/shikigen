@@ -6,6 +6,7 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, ValidationError
 
+from shikigen.contracts.agents import AgentLibraryConfig
 from shikigen.contracts.tool_definitions import ToolLibraryConfig
 
 DEFAULT_CONFIG_PATH = Path("config.json")
@@ -128,10 +129,11 @@ class AppConfig(BaseModel):
   database: DatabaseConfig = Field(default_factory=DatabaseConfig)
   backend: BackendConfig = Field(default_factory=BackendConfig)
   tool_library: ToolLibraryConfig = Field(default_factory=ToolLibraryConfig)
+  agent_library: AgentLibraryConfig | None = None
 
 
 def _resolve_env_vars(value: object, path: tuple[str | int, ...] = ()) -> object:
-  if path == ("tool_library",):
+  if path in {("tool_library",), ("agent_library",)}:
     return value
   if isinstance(value, dict):
     return {

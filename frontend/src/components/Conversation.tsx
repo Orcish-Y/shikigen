@@ -81,6 +81,7 @@ export function Conversation({
     <div className="conversation-timeline">
     <div className="timeline" key={session.id} ref={reading.timeline} tabIndex={0} aria-label="聊天消息">
       <div className="message-container">
+        {session.agent?.is_deleted && <p className="business-notice" role="status">所属智能体已删除，历史仍可阅读，无法继续发送。</p>}
         {(readState === "loading" || readState === "idle") && <p className="timeline-caption" role="status">正在读取会话历史…</p>}
         {readState === "error" && <p className="business-notice" role="alert">会话历史读取失败，请刷新重试。已有记录已保留。</p>}
         {rows.length ? (
@@ -119,7 +120,7 @@ export function Conversation({
                     <strong>
                       {message.role === "user"
                         ? "Local Developer"
-                        : message.role === 'tool' ? '工具结果' : "shikigen Agent"}
+                        : message.role === 'tool' ? '工具结果' : session.agent?.name ?? "shikigen Agent"}
                     </strong>
                     {preview && message.role === "assistant" && (
                       <span className="badge">示例</span>

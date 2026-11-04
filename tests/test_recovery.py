@@ -10,6 +10,7 @@ from contextlib import closing
 from pathlib import Path
 from unittest.mock import patch
 
+from agent_fixtures import make_builtin_agent_library
 from langchain_core.messages import AIMessage, HumanMessage
 from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.graph import END, START, MessagesState, StateGraph
@@ -45,7 +46,9 @@ class RecoveryTests(unittest.IsolatedAsyncioTestCase):
     graph.add_edge("approve", END)
     self.agent = graph.compile(checkpointer=InMemorySaver())
     self.runtime = assemble_runtime(
-      config=AppConfig(model=ModelConfig(), mcp=McpConfig()),
+      config=AppConfig(
+        agent_library=make_builtin_agent_library(), model=ModelConfig(), mcp=McpConfig()
+      ),
       agent=self.agent,
       chat_store=self.store,
     )
@@ -277,6 +280,7 @@ class RecoveryTests(unittest.IsolatedAsyncioTestCase):
 
   async def test_startup_wait_is_cancellable_and_closes_resources(self):
     config = AppConfig(
+      agent_library=make_builtin_agent_library(),
       model=ModelConfig(),
       mcp=McpConfig(),
       database={"path": str(self.path)},

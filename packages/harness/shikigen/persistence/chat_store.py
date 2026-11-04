@@ -77,17 +77,25 @@ class ChatStore:
     *,
     user_id: str | None = None,
     title: str | None = None,
+    agent_id: str | None = None,
   ) -> None:
     return await self._threads.create_thread(
       thread_id,
       user_id=user_id,
       title=title,
+      agent_id=agent_id,
     )
 
   async def thread_exists(self, thread_id: str) -> bool:
     return await self._threads.thread_exists(
       thread_id,
     )
+
+  async def get_thread_agent_id(self, thread_id: str) -> str | None:
+    return await self._threads.get_thread_agent_id(thread_id)
+
+  async def bind_unassigned_threads(self, agent_id: str) -> None:
+    await self._threads.bind_unassigned_threads(agent_id)
 
   async def list_threads(self, *, limit: int, cursor: str | None = None) -> ThreadPage:
     return await self._threads.list_threads(limit=limit, cursor=cursor)

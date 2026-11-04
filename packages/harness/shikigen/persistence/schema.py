@@ -1,4 +1,4 @@
-"""产品数据库的当前表结构与初始化。旧数据库不做迁移。"""
+"""产品数据库的当前结构与保留历史的增量升级。"""
 
 import aiosqlite
 
@@ -8,7 +8,8 @@ CREATE TABLE IF NOT EXISTS threads (
   user_id TEXT,
   title TEXT,
   created_at TEXT NOT NULL,
-  updated_at TEXT NOT NULL
+  updated_at TEXT NOT NULL,
+  agent_id TEXT
 );
 
 CREATE TABLE IF NOT EXISTS runs (
@@ -87,7 +88,6 @@ CREATE INDEX IF NOT EXISTS ix_run_events_run_category_seq
 
 
 async def setup_schema(connection: aiosqlite.Connection) -> None:
-  # 只安装当前 schema；历史数据库由部署者删除，不在启动时转换或检查。
   try:
     await connection.executescript(
       "BEGIN IMMEDIATE;\n"
@@ -96,9 +96,13 @@ async def setup_schema(connection: aiosqlite.Connection) -> None:
       CREATE UNIQUE INDEX IF NOT EXISTS uq_run_events_event_key
       ON run_events(thread_id, run_id, event_key)
       WHERE event_key IS NOT NULL;
-      COMMIT;
       """
     )
+    async with connection.execute("PRAGMA table_info(threads)") as cursor:
+      columns = {row[1] for row in await cursor.fetchall()}
+    if "agent_id" not in columns:
+      await connection.execute("ALTER TABLE threads ADD COLUMN agent_id TEXT")
+    await connection.commit()
   except BaseException:
     await connection.rollback()
     raise

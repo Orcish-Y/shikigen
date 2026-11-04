@@ -5,6 +5,7 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 
 from fastapi import HTTPException, Response
+from shikigen.contracts.agents import AgentNotFound
 from shikigen.contracts.runs import QueryUnavailable, RunNotFound, ThreadNotFound
 from shikigen.contracts.threads import InvalidThreadCursor
 
@@ -25,7 +26,7 @@ def query_response_policy(response: Response) -> Iterator[None]:
     yield
   except InvalidThreadCursor as error:
     raise HTTPException(422, str(error), headers=headers) from error
-  except (RunNotFound, ThreadNotFound) as error:
+  except (RunNotFound, ThreadNotFound, AgentNotFound) as error:
     raise HTTPException(404, str(error), headers=headers) from error
   except QueryUnavailable as error:
     raise HTTPException(

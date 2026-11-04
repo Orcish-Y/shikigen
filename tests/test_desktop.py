@@ -9,6 +9,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 import httpx
+from agent_fixtures import make_builtin_agent_library
 
 from app.desktop_network import get_desktop_frontend_origins
 
@@ -72,6 +73,7 @@ class DesktopTests(unittest.IsolatedAsyncioTestCase):
       json.dumps(
         {
           "model": {},
+          "agent_library": make_builtin_agent_library().model_dump(mode="json"),
           "mcp": {},
           "checkpointer": {"type": "memory"},
           "database": {"path": str(Path(self.directory.name) / "chat.db")},

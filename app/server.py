@@ -4,9 +4,11 @@ from contextlib import asynccontextmanager, nullcontext
 from fastapi import FastAPI, Request
 from fastapi.exception_handlers import request_validation_exception_handler
 from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
+from shikigen.contracts.agents import AgentConfigurationUnavailable
 from shikigen.runtime import Runtime, open_runtime
 
-from app.routes import run, thread, tools, workspace
+from app.routes import agents, run, thread, tools, workspace
 from app.routes.queries import apply_query_response_headers
 
 
@@ -22,7 +24,7 @@ def create_app(*, runtime: Runtime | None = None) -> FastAPI:
     context = open_runtime() if runtime is None else nullcontext(runtime)
     async with context as active_runtime:
       if runtime is not None:
-        await active_runtime.tools.cleanup_unused_python_sources()
+        await active_runtime.prepare_startup()
       app.state.runtime = active_runtime
       try:
         yield
@@ -45,7 +47,18 @@ def create_app(*, runtime: Runtime | None = None) -> FastAPI:
       apply_query_response_headers(response)
     return response
 
+  @app.exception_handler(AgentConfigurationUnavailable)
+  async def agent_configuration_unavailable(
+    request: Request, error: AgentConfigurationUnavailable
+  ):
+    return JSONResponse(
+      {"detail": str(error)},
+      status_code=503,
+      headers={"Retry-After": "1", "Cache-Control": "no-store"},
+    )
+
   app.include_router(thread.router)
+  app.include_router(agents.router)
   app.include_router(run.router)
   app.include_router(workspace.router)
   app.include_router(tools.router)

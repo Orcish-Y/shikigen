@@ -20,6 +20,8 @@ import win32api
 import win32con
 import win32event
 
+from tests.agent_fixtures import make_builtin_agent_library
+
 REPO = Path(__file__).resolve().parents[3]
 HOST = REPO / "frontend/src-tauri/target/debug/examples/backend_host.exe"
 
@@ -126,6 +128,7 @@ with patch("shikigen.runtime.composition.create_lead_agent", new=agent):
 """
     (app / "desktop.py").write_text(bootstrap, encoding="utf-8")
     self.config = {
+      "agent_library": make_builtin_agent_library().model_dump(mode="json"),
       "model": {},
       "mcp": {},
       "database": {"path": str(self.root / "chat.db")},

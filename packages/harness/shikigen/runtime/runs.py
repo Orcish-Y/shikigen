@@ -45,6 +45,7 @@ from shikigen.core.execution import (
 from shikigen.persistence import ChatStore
 from shikigen.persistence.chat_store import RunTransaction
 from shikigen.persistence.database import committed_query
+from shikigen.runtime.agents import AgentService
 from shikigen.runtime.lifecycle import ApplicationLifecycle
 from shikigen.runtime.recovery import RunRecoveryCoordinator
 from shikigen.runtime.run_events import RunEventIngestor
@@ -451,6 +452,7 @@ class RunService:
     lifecycle: ApplicationLifecycle,
     transitions: RunTransitions,
     coordinator: RunExecutionCoordinator,
+    agents: AgentService,
   ) -> None:
     self._thread_locks: WeakValueDictionary[str, asyncio.Lock] = WeakValueDictionary()
     self.agent = agent
@@ -459,6 +461,7 @@ class RunService:
     self._lifecycle = lifecycle
     self._transitions = transitions
     self._coordinator = coordinator
+    self._agents = agents
     self.recovery = RunRecoveryCoordinator(
       agent=agent, store=store, executions=executions, transitions=self._transitions
     )
@@ -475,6 +478,9 @@ class RunService:
 
   async def start_run(self, thread_id: str, message: str) -> RunExecution:
     async def start() -> RunExecution:
+      agent_id = await self._store.get_thread_agent_id(thread_id)
+      if agent_id is not None:
+        await self._agents.require_available(agent_id)
       # 持久取消先释放产品槽位，但旧 Graph 必须退出后才能使用同一 checkpoint。
       for previous in self._executions.for_thread(thread_id):
         run = await self._read_run(thread_id, previous.run_id)
@@ -511,6 +517,9 @@ class RunService:
 
     async def resume() -> RunExecution:
       run = await self._read_run(thread_id, run_id)
+      agent_id = await self._store.get_thread_agent_id(thread_id)
+      if agent_id is not None:
+        await self._agents.require_available(agent_id)
       if run["status"] != "interrupted":
         raise ApprovalConflict("Run is not waiting for approval; read current facts")
       previous = self._executions.get(thread_id, run_id)

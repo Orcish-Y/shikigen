@@ -19,6 +19,32 @@ async function until(probe) {
   assert.fail('会话状态未就绪');
 }
 
+test('deleted agent history remains readable while sending is blocked without a write request', async () => {
+  const paths = [];
+  const client = new BackendClient(async (url, options) => {
+    const path = new URL(url).pathname;
+    paths.push(path);
+    assert.notEqual(options?.method, 'POST');
+    if (path === '/api/threads') return Response.json({data:[{...thread('t'),agent_id:'deleted',agent_name:'旧助手',agent_is_deleted:true}],next_cursor:null});
+    if (path.endsWith('/messages')) return Response.json({data:[message('t','历史正文')]});
+    if (path.endsWith('/runs/run-t')) return Response.json({data:{id:'run-t',thread_id:'t',status:'completed',usage:null}});
+    assert.fail(path);
+  });
+  const store = new ConversationStore();
+  selectConversationWhenListed(store,'t');
+  client.update(ready(1));
+  store.setSession(client.session);
+  await until(() => store.getSnapshot().views.t?.verified);
+  store.updateDraft('保留草稿');
+  assert.equal(store.getSnapshot().views.t.messages[0].content.content,'历史正文');
+  assert.equal(store.canSend(),false);
+  assert.equal(await store.send('不应发送'),false);
+  assert.equal(store.getSnapshot().drafts.t,'保留草稿');
+  assert.ok(paths.includes('/api/threads/t/messages'));
+  store.setSession(null);
+  client.update(null);
+});
+
 test('opening a terminal conversation preserves complete facts, selection and drafts across a host lease change', async () => {
   const paths = [];
   const client = new BackendClient(async url => {
