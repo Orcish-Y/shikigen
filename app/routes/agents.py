@@ -1,12 +1,20 @@
-"""已保存智能体的列表与只读预览。"""
+"""已保存智能体的列表、详情与配置保存。"""
 
 from fastapi import APIRouter, Request, Response
-from shikigen.contracts.agents import AgentCatalog, AgentPreview
+from shikigen.contracts.agents import AgentCatalog, AgentDetail, AgentWrite
 from shikigen.runtime import Runtime
 
 from app.routes.queries import query_response_policy
 
 router = APIRouter(prefix="/api/agents", tags=["Agents"])
+
+
+@router.put("/{agent_id}")
+async def save_agent(agent_id: str, body: AgentWrite, request: Request):
+  runtime: Runtime = request.app.state.runtime
+  return await runtime.lifecycle.accept(
+    runtime.agents.save_agent(agent_id, body.configuration, body.version)
+  )
 
 
 @router.get("")
@@ -17,9 +25,7 @@ async def list_agents(request: Request, response: Response) -> AgentCatalog:
 
 
 @router.get("/{agent_id}")
-async def get_agent(
-  agent_id: str, request: Request, response: Response
-) -> dict[str, AgentPreview]:
+async def get_agent(agent_id: str, request: Request, response: Response) -> AgentDetail:
   runtime: Runtime = request.app.state.runtime
   with query_response_policy(response):
-    return {"data": await runtime.agents.get_agent(agent_id)}
+    return await runtime.agents.get_agent(agent_id)

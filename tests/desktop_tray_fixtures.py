@@ -20,7 +20,9 @@ class ResidentModel(ToolModel):
     return await super()._agenerate(*args, **kwargs)
 
 
-async def resident_agent(*, config, middlewares, checkpointer, tool_registry):
+async def resident_agent(
+  *, config, middlewares, checkpointer, tool_registry, system_prompt=None
+):
   return create_agent(
     ResidentModel(responses=[AIMessage(content="后台任务已完成")]),
     middleware=middlewares,

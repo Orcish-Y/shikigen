@@ -80,7 +80,6 @@ class ThreadPaginationTests(unittest.IsolatedAsyncioTestCase):
       config=AppConfig(
         agent_library=make_builtin_agent_library(), model=ModelConfig(), mcp=McpConfig()
       ),
-      agent=object(),
       chat_store=self.store,
     )
     self.addAsyncCleanup(self.runtime.lifecycle.shutdown)
@@ -482,7 +481,7 @@ class ThreadPaginationTests(unittest.IsolatedAsyncioTestCase):
     self.assertEqual((row["run_id"], row["run_status"]), ("a-new", "completed"))
 
   async def test_reads_and_live_delta_do_not_touch_thread_sort_time(self):
-    await self.store.create_thread("read-only")
+    await self.store.create_thread("read-only", agent_id="builtin-assistant")
     before = next(
       row
       for row in (await self.store.list_threads(limit=20))["data"]
@@ -499,8 +498,10 @@ class ThreadPaginationTests(unittest.IsolatedAsyncioTestCase):
     )
     self.assertEqual(after_reads["updated_at"], before["updated_at"])
 
-    self.runtime.runs.agent = _BlockedDeltaAgent()
-    execution = await self.runtime.runs.start_run("read-only", "test delta")
+    with patch.object(
+      self.runtime.agents, "create_run_agent", return_value=_BlockedDeltaAgent()
+    ):
+      execution = await self.runtime.runs.start_run("read-only", "test delta")
     started = next(
       row
       for row in (await self.store.list_threads(limit=20))["data"]

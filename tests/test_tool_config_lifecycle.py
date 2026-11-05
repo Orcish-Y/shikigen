@@ -37,9 +37,7 @@ class ToolConfigLifecycleTests(unittest.IsolatedAsyncioTestCase):
     )
     store = await ChatStore.open(Path(directory.name) / "test.db")
     self.addAsyncCleanup(store.close)
-    self.runtime = assemble_runtime(
-      config=load_app_config(self.path), agent=None, chat_store=store
-    )
+    self.runtime = assemble_runtime(config=load_app_config(self.path), chat_store=store)
     app = create_app(runtime=self.runtime)
     context = app.router.lifespan_context(app)
     await context.__aenter__()
@@ -460,7 +458,7 @@ class ToolConfigLifecycleTests(unittest.IsolatedAsyncioTestCase):
     user_file = code.parent / "example.py"
     user_file.write_text("# keep", encoding="utf-8")
     runtime = assemble_runtime(
-      config=load_app_config(self.path), agent=None, chat_store=self.runtime.chat_store
+      config=load_app_config(self.path), chat_store=self.runtime.chat_store
     )
     self.addAsyncCleanup(runtime.lifecycle.shutdown)
     app = create_app(runtime=runtime)
@@ -483,7 +481,7 @@ class ToolConfigLifecycleTests(unittest.IsolatedAsyncioTestCase):
     orphan.write_text("# unused", encoding="utf-8")
     before = self.path.read_bytes()
     runtime = assemble_runtime(
-      config=self.runtime.config, agent=None, chat_store=self.runtime.chat_store
+      config=self.runtime.config, chat_store=self.runtime.chat_store
     )
     self.addAsyncCleanup(runtime.lifecycle.shutdown)
     app = create_app(runtime=runtime)

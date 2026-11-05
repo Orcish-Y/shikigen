@@ -112,7 +112,9 @@ def continue_after_reasoning() -> str:
   return "推理事实已保存，继续生成正文。"
 
 
-async def create_reasoning_agent(*, config, middlewares, checkpointer, tool_registry):
+async def create_reasoning_agent(
+  *, config, middlewares, checkpointer, tool_registry, system_prompt=None
+):
   return create_agent(
     ReasoningModel(
       responses=[

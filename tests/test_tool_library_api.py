@@ -77,9 +77,7 @@ class ToolLibraryApiTests(unittest.IsolatedAsyncioTestCase):
     self.path.write_text(json.dumps(self.original), encoding="utf-8")
     self.store = await ChatStore.open(Path(self.directory.name) / "tests.db")
     self.addAsyncCleanup(self.store.close)
-    runtime = assemble_runtime(
-      config=load_app_config(self.path), agent=None, chat_store=self.store
-    )
+    runtime = assemble_runtime(config=load_app_config(self.path), chat_store=self.store)
     self.app = create_app(runtime=runtime)
     context = self.app.router.lifespan_context(self.app)
     await context.__aenter__()
@@ -364,7 +362,7 @@ class ToolLibraryApiTests(unittest.IsolatedAsyncioTestCase):
     )
     reloaded = load_app_config(self.path)
     other_app = create_app(
-      runtime=assemble_runtime(config=reloaded, agent=None, chat_store=self.store)
+      runtime=assemble_runtime(config=reloaded, chat_store=self.store)
     )
     async with other_app.router.lifespan_context(other_app):
       async with httpx.AsyncClient(
@@ -447,7 +445,7 @@ class ToolLibraryApiTests(unittest.IsolatedAsyncioTestCase):
       self.assertIsInstance(tool, definition_type)
     self.assertEqual(config.tool_library.model_dump(mode="json")["tools"], saved)
     reloaded = create_app(
-      runtime=assemble_runtime(config=config, agent=None, chat_store=self.store)
+      runtime=assemble_runtime(config=config, chat_store=self.store)
     )
     async with reloaded.router.lifespan_context(reloaded):
       async with httpx.AsyncClient(

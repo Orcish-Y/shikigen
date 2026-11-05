@@ -9,9 +9,9 @@ from unittest.mock import patch
 import aiosqlite
 import httpx
 from agent_fixtures import make_builtin_agent_library
+from runtime_fixtures import assemble_test_runtime
 from shikigen.app_config import AppConfig, McpConfig, ModelConfig
 from shikigen.persistence import ChatStore
-from shikigen.runtime.composition import assemble_runtime
 from test_loop import FailingAgent, MessageAgent
 
 from app.server import create_app
@@ -23,7 +23,7 @@ class ConversationQueryTests(unittest.IsolatedAsyncioTestCase):
     self.addCleanup(self.directory.cleanup)
     self.store = await ChatStore.open(Path(self.directory.name) / "runs.db")
     self.addAsyncCleanup(self.store.close)
-    self.runtime = assemble_runtime(
+    self.runtime = assemble_test_runtime(
       config=AppConfig(
         agent_library=make_builtin_agent_library(), model=ModelConfig(), mcp=McpConfig()
       ),
@@ -48,7 +48,7 @@ class ConversationQueryTests(unittest.IsolatedAsyncioTestCase):
     self.assertEqual(empty.headers.get("cache-control"), "no-store")
     first = await self.runtime.runs.start_run(thread, "第一轮")
     await self.runtime.runs.wait_run(first)
-    self.runtime.runs.agent = FailingAgent()
+    self.runtime.agents.create_run_agent.return_value = FailingAgent()
     second = await self.runtime.runs.start_run(thread, "第二轮")
     await self.runtime.runs.wait_run(second)
 
@@ -77,7 +77,9 @@ class ConversationQueryTests(unittest.IsolatedAsyncioTestCase):
     empty = await self.client.get("/api/threads", params={"limit": 20})
     self.assertEqual(empty.json(), {"data": [], "next_cursor": None})
     for index in range(21):
-      await self.store.create_thread(f"thread-{index:02}", title=f"会话 {index}")
+      await self.store.create_thread(
+        f"thread-{index:02}", title=f"会话 {index}", agent_id="builtin-assistant"
+      )
     first = await self.client.get("/api/threads", params={"limit": 20})
     self.assertEqual(first.headers.get("cache-control"), "no-store")
     page = first.json()

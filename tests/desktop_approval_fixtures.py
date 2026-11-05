@@ -42,7 +42,13 @@ def build_approval_request(prefix: str):
 
 
 async def create_approval_workbench_agent(
-  *, config, middlewares, checkpointer, tool_registry, workspace_root=None
+  *,
+  config,
+  middlewares,
+  checkpointer,
+  tool_registry,
+  system_prompt=None,
+  workspace_root=None,
 ):
   workspace = workspace_root or Path.cwd()
 

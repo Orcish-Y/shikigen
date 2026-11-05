@@ -14,7 +14,7 @@ from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
 from langgraph.prebuilt import ToolRuntime
 from langgraph.types import Command
 from pydantic import ValidationError
-from runtime_fixtures import ToolModel
+from runtime_fixtures import ToolModel, assemble_test_runtime
 from shikigen.app_config import AppConfig, McpConfig, ModelConfig
 from shikigen.contracts.events import ApprovalSubmission
 from shikigen.contracts.runs import (
@@ -25,7 +25,6 @@ from shikigen.contracts.runs import (
 from shikigen.core.approval import build_approval_middleware
 from shikigen.core.execution import ExecutionOutcome, ExecutionReason
 from shikigen.persistence import ChatStore
-from shikigen.runtime.composition import assemble_runtime
 from shikigen.runtime.run_observation import RunObservation
 from shikigen.runtime.runs import RunTransitions
 from sse_fixtures import parse_sse_frames
@@ -93,7 +92,7 @@ class ApprovalResumeTests(unittest.IsolatedAsyncioTestCase):
     )
 
   def make_runtime(self, agent, store):
-    runtime = assemble_runtime(
+    runtime = assemble_test_runtime(
       config=AppConfig(
         agent_library=make_builtin_agent_library(), model=ModelConfig(), mcp=McpConfig()
       ),

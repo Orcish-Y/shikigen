@@ -5,7 +5,6 @@ from collections.abc import AsyncGenerator
 from contextlib import AsyncExitStack, asynccontextmanager
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
 
 from langgraph.checkpoint.base import BaseCheckpointSaver
 
@@ -13,7 +12,6 @@ from shikigen.app_config import AppConfig, load_app_config
 from shikigen.checkpoint import make_checkpointer
 from shikigen.contracts.agents import BUILTIN_AGENT_ID, AgentConfigurationUnavailable
 from shikigen.core.agent import create_lead_agent
-from shikigen.core.approval import build_approval_middleware
 from shikigen.core.execution import ExecutionRegistry
 from shikigen.core.tool_assembly import create_agent_tool_registry
 from shikigen.core.tool_registry import ToolRegistry
@@ -37,7 +35,6 @@ class Runtime:
   """运行配置与已装配依赖；业务操作和生命周期由对应模块负责。"""
 
   config: AppConfig
-  agent: Any
   checkpointer: BaseCheckpointSaver | None
   chat_store: ChatStore
   executions: ExecutionRegistry
@@ -51,7 +48,7 @@ class Runtime:
   async def prepare_startup(self) -> None:
     """启动时校验配置、补齐历史归属并清理工具文件；业务查询不承担这些写入。"""
     try:
-      await self.agents.history_configurations()
+      await self.agents.get_history_configurations()
     except AgentConfigurationUnavailable:
       logger.warning("agent_configuration_unavailable_at_startup")
     else:
@@ -62,20 +59,15 @@ class Runtime:
 def assemble_runtime(
   *,
   config: AppConfig,
-  agent: Any,
   chat_store: ChatStore,
   checkpointer: BaseCheckpointSaver | None = None,
-  executions: ExecutionRegistry | None = None,
-  ingestor: RunEventIngestor | None = None,
   resources: WorkspaceResources | None = None,
   tool_registry: ToolRegistry | None = None,
 ) -> Runtime:
   """同步装配依赖；启动处理由 prepare_startup 执行，调用者负责释放资源。"""
-  executions = executions if executions is not None else ExecutionRegistry()
+  executions = ExecutionRegistry()
   transitions = RunTransitions(chat_store)
-  ingestor = (
-    ingestor if ingestor is not None else RunEventIngestor(chat_store, executions)
-  )
+  ingestor = RunEventIngestor(chat_store, executions)
   coordinator = RunExecutionCoordinator(executions, transitions, ingestor)
   tools = ToolLibrary(config.source_path)
   lifecycle = ApplicationLifecycle(coordinator, background_shutdown=tools.shutdown)
@@ -84,10 +76,11 @@ def assemble_runtime(
     config,
     tool_registry=tool_registry,
     tool_library=tools,
+    graph_factory=create_lead_agent,
+    checkpointer=checkpointer,
   )
   return Runtime(
     config=config,
-    agent=agent,
     checkpointer=checkpointer,
     chat_store=chat_store,
     executions=executions,
@@ -99,7 +92,6 @@ def assemble_runtime(
     else WorkspaceResources(config.workspace_root),
     threads=ThreadService(store=chat_store, lifecycle=lifecycle, agents=agents),
     runs=RunService(
-      agent=agent,
       store=chat_store,
       executions=executions,
       lifecycle=lifecycle,
@@ -124,22 +116,11 @@ async def open_runtime(
       open_chat_store(Path(app_config.database.path).expanduser())
     )
     checkpointer = await stack.enter_async_context(make_checkpointer(app_config))
-    executions = ExecutionRegistry()
-    ingestor = RunEventIngestor(store, executions)
     tool_registry = await create_agent_tool_registry(app_config)
-    agent = await create_lead_agent(
-      config=app_config,
-      tool_registry=tool_registry,
-      middlewares=[build_approval_middleware(tool_registry.names)],
-      checkpointer=checkpointer,
-    )
     runtime = assemble_runtime(
       config=app_config,
-      agent=agent,
       chat_store=store,
       checkpointer=checkpointer,
-      executions=executions,
-      ingestor=ingestor,
       resources=resources,
       tool_registry=tool_registry,
     )

@@ -5,7 +5,8 @@ from fastapi import FastAPI, Request
 from fastapi.exception_handlers import request_validation_exception_handler
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
-from shikigen.contracts.agents import AgentConfigurationUnavailable
+from shikigen.contracts.agents import AgentConfigurationUnavailable, AgentNotFound
+from shikigen.contracts.runs import StorageConflict
 from shikigen.runtime import Runtime, open_runtime
 
 from app.routes import agents, run, thread, tools, workspace
@@ -55,6 +56,18 @@ def create_app(*, runtime: Runtime | None = None) -> FastAPI:
       {"detail": str(error)},
       status_code=503,
       headers={"Retry-After": "1", "Cache-Control": "no-store"},
+    )
+
+  @app.exception_handler(AgentNotFound)
+  async def agent_not_found(request: Request, error: AgentNotFound):
+    return JSONResponse(
+      {"detail": str(error)}, status_code=404, headers={"Cache-Control": "no-store"}
+    )
+
+  @app.exception_handler(StorageConflict)
+  async def storage_conflict(request: Request, error: StorageConflict):
+    return JSONResponse(
+      {"detail": str(error)}, status_code=409, headers={"Cache-Control": "no-store"}
     )
 
   app.include_router(thread.router)

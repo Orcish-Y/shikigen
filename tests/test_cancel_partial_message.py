@@ -13,13 +13,11 @@ from unittest.mock import patch
 import httpx
 from agent_fixtures import make_builtin_agent_library
 from langchain_core.messages import AIMessage, AIMessageChunk
+from runtime_fixtures import assemble_test_runtime
 from shikigen.app_config import AppConfig, McpConfig, ModelConfig
 from shikigen.contracts.messages import message_content, normalize_message
 from shikigen.contracts.runs import MessageConflict
-from shikigen.core.execution import ExecutionRegistry
 from shikigen.persistence import ChatStore
-from shikigen.runtime.composition import assemble_runtime
-from shikigen.runtime.run_events import RunEventIngestor
 
 from app.server import app
 
@@ -117,18 +115,15 @@ class CancelPartialMessageTests(unittest.IsolatedAsyncioTestCase):
 
   async def start(self, **kwargs):
     self.graph = PausingGraph(**kwargs)
-    registry = ExecutionRegistry()
-    self.ingestor = RunEventIngestor(self.store, registry)
-    self.runtime = assemble_runtime(
+    self.runtime = assemble_test_runtime(
       config=AppConfig(
         agent_library=make_builtin_agent_library(), model=ModelConfig(), mcp=McpConfig()
       ),
       agent=self.graph,
       chat_store=self.store,
-      executions=registry,
-      ingestor=self.ingestor,
     )
     self.addAsyncCleanup(self.runtime.lifecycle.shutdown)
+    self.ingestor = self.runtime.runs._coordinator._ingestor
     self.thread = await self.runtime.threads.create_thread()
     self.execution = await self.runtime.runs.start_run(self.thread, "原文")
     self.run_id = self.execution.run_id
@@ -236,7 +231,8 @@ class CancelPartialMessageTests(unittest.IsolatedAsyncioTestCase):
 
       return stream()
 
-    self.runtime.agent.astream_events = replay
+    self.graph.astream_events = replay
+    self.runtime.agents.create_run_agent.return_value = self.graph
     next_run = await self.runtime.runs.start_run(self.thread, "下一任务")
     self.assertEqual(
       (await self.runtime.runs.wait_run(next_run))["status"], "completed"

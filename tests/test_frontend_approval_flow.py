@@ -8,9 +8,9 @@ import httpx
 from agent_fixtures import make_builtin_agent_library
 from desktop_approval_fixtures import create_approval_workbench_agent
 from langgraph.checkpoint.memory import InMemorySaver
+from runtime_fixtures import assemble_test_runtime
 from shikigen.app_config import AppConfig, McpConfig, ModelConfig
 from shikigen.persistence import ChatStore
-from shikigen.runtime.composition import assemble_runtime
 from sse_fixtures import parse_sse_frames
 
 from app.server import create_app
@@ -30,7 +30,7 @@ class FrontendApprovalFlowTests(unittest.IsolatedAsyncioTestCase):
       tool_registry=None,
       workspace_root=self.workspace,
     )
-    runtime = assemble_runtime(
+    runtime = assemble_test_runtime(
       config=AppConfig(
         agent_library=make_builtin_agent_library(), model=ModelConfig(), mcp=McpConfig()
       ),

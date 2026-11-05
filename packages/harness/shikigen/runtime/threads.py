@@ -37,7 +37,7 @@ class ThreadService:
 
   async def list_threads(self, *, limit: int, cursor: str | None = None) -> ThreadPage:
     with committed_query():
-      configurations = await self._agents.history_configurations()
+      configurations = await self._agents.get_history_configurations()
       page = await self._store.list_threads(limit=limit, cursor=cursor)
       for thread in page["data"]:
         configuration = configurations.get(thread["agent_id"] or "")

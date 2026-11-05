@@ -49,7 +49,9 @@ def create_usage_response(
   )
 
 
-async def usage_agent(*, config, middlewares, checkpointer, tool_registry):
+async def usage_agent(
+  *, config, middlewares, checkpointer, tool_registry, system_prompt=None
+):
   responses = (
     [create_usage_response("usage-zero", "真实零用量已完成", 0, 0)]
     if Path("zero-usage-model").exists()

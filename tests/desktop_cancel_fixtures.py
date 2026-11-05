@@ -48,7 +48,9 @@ def approval_operation() -> str:
   return "执行完成"
 
 
-async def cancel_agent(*, config, middlewares, checkpointer, tool_registry):
+async def cancel_agent(
+  *, config, middlewares, checkpointer, tool_registry, system_prompt=None
+):
   return create_agent(
     CancelModel(responses=[AIMessage(content=BODY)]),
     tools=[approval_operation],

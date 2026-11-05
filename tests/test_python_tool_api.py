@@ -47,9 +47,7 @@ class PythonToolApiTests(unittest.IsolatedAsyncioTestCase):
     self.path.write_text(json.dumps({"model": {}, "mcp": {}}), encoding="utf-8")
     store = await ChatStore.open(Path(self.directory.name) / "tests.db")
     self.addAsyncCleanup(store.close)
-    runtime = assemble_runtime(
-      config=load_app_config(self.path), agent=None, chat_store=store
-    )
+    runtime = assemble_runtime(config=load_app_config(self.path), chat_store=store)
     app = create_app(runtime=runtime)
     context = app.router.lifespan_context(app)
     await context.__aenter__()

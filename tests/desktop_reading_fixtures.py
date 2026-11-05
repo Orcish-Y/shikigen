@@ -65,7 +65,9 @@ def approval_result() -> str:
   return "已审批"
 
 
-async def reading_agent(*, config, middlewares, checkpointer, tool_registry):
+async def reading_agent(
+  *, config, middlewares, checkpointer, tool_registry, system_prompt=None
+):
   name = "bash" if os.environ.get("DESKTOP_TEST_READING_APPROVAL") else "reading_result"
   return create_agent(
     ReadingModel(

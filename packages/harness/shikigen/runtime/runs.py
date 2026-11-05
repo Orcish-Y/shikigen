@@ -9,6 +9,7 @@ from weakref import WeakValueDictionary
 from langchain_core.messages import HumanMessage
 from langgraph.types import Command
 
+from shikigen.contracts.agents import AgentUnavailable
 from shikigen.contracts.events import (
   ApprovalInvalidated,
   ApprovalRequired,
@@ -446,7 +447,6 @@ class RunService:
   def __init__(
     self,
     *,
-    agent: Any,
     store: ChatStore,
     executions: ExecutionRegistry,
     lifecycle: ApplicationLifecycle,
@@ -455,7 +455,6 @@ class RunService:
     agents: AgentService,
   ) -> None:
     self._thread_locks: WeakValueDictionary[str, asyncio.Lock] = WeakValueDictionary()
-    self.agent = agent
     self._store = store
     self._executions = executions
     self._lifecycle = lifecycle
@@ -463,7 +462,10 @@ class RunService:
     self._coordinator = coordinator
     self._agents = agents
     self.recovery = RunRecoveryCoordinator(
-      agent=agent, store=store, executions=executions, transitions=self._transitions
+      agents=agents,
+      store=store,
+      executions=executions,
+      transitions=self._transitions,
     )
 
   async def _accept[T](
@@ -493,8 +495,19 @@ class RunService:
         thread_id=thread_id,
         entry_message=entry,
       )
+      try:
+        if agent_id is None:
+          raise AgentUnavailable("会话尚未关联智能体，无法装配执行")
+        agent = await self._agents.create_run_agent(agent_id)
+      except Exception as error:
+        return await self._coordinator.settle_start_failure(
+          error=error,
+          thread_id=thread_id,
+          run_id=run_id,
+          initial_events=created.events,
+        )
       return await self._coordinator.start(
-        agent=self.agent,
+        agent=agent,
         message=entry,
         thread_id=thread_id,
         run_id=run_id,
@@ -538,11 +551,14 @@ class RunService:
         raise ApprovalConflict("Pending approval changed; read current facts")
       required = ApprovalRequired.model_validate(pending["content"])
       validate_responses(required, submission)
+      if agent_id is None:
+        raise AgentUnavailable("会话尚未关联智能体，无法装配执行")
+      agent = await self._agents.create_run_agent(agent_id)
       accepted = await self._transitions.accept_approval_decisions(
         thread_id=thread_id, run_id=run_id, submission=submission
       )
       return await self._coordinator.start(
-        agent=self.agent,
+        agent=agent,
         message=Command(resume=accepted.resume),
         checkpoint=accepted.checkpoint,
         thread_id=thread_id,

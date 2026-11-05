@@ -2,7 +2,7 @@
 
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from shikigen.contracts.runs import QueryUnavailable, StorageConflict
 from shikigen.contracts.tool_classification import ToolKind, ToolTags
@@ -98,6 +98,39 @@ class AgentPreview(AgentConfiguration):
 class AgentCatalog(BaseModel):
   data: list[AgentPreview]
   default_agent_id: str | None
+
+
+class AgentEdit(BaseModel):
+  model_config = ConfigDict(extra="forbid", frozen=True)
+
+  name: str = Field(min_length=1, max_length=120)
+  icon: str | None = None
+  description: str = ""
+  system_prompt: str | None = None
+  model_name: str | None = None
+
+  @field_validator("name", "model_name")
+  @classmethod
+  def reject_blank_name(cls, value: str | None) -> str | None:
+    if value is not None and not value.strip():
+      raise ValueError("名称不能为空白")
+    return value
+
+
+class AgentWrite(BaseModel):
+  model_config = ConfigDict(extra="forbid")
+  configuration: AgentEdit
+  version: str
+
+
+class AgentConfigurationRead(BaseModel):
+  configuration: AgentConfiguration
+  version: str
+  global_model_name: str
+
+
+class AgentDetail(AgentConfigurationRead):
+  preview: AgentPreview = Field(serialization_alias="data")
 
 
 class AgentNotFound(ValueError):

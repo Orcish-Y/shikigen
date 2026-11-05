@@ -10,9 +10,9 @@ import aiosqlite
 import httpx
 from agent_fixtures import make_builtin_agent_library
 from langchain_core.messages import HumanMessage
+from runtime_fixtures import assemble_test_runtime
 from shikigen.app_config import AppConfig, McpConfig, ModelConfig
 from shikigen.persistence import ChatStore
-from shikigen.runtime.composition import assemble_runtime
 from shikigen.runtime.runs import RunTransitions
 from sse_fixtures import parse_sse_frames
 from test_loop import MessageAgent
@@ -26,7 +26,7 @@ class RunEventQueryTests(unittest.IsolatedAsyncioTestCase):
     self.addCleanup(directory.cleanup)
     self.store = await ChatStore.open(Path(directory.name) / "events.db")
     self.addAsyncCleanup(self.store.close)
-    self.runtime = assemble_runtime(
+    self.runtime = assemble_test_runtime(
       config=AppConfig(
         agent_library=make_builtin_agent_library(), model=ModelConfig(), mcp=McpConfig()
       ),

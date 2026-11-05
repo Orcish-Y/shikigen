@@ -1,15 +1,16 @@
-import {useEffect, useState} from 'react';
+import {useEffect,useImperativeHandle,useRef,useState,type Ref} from 'react';
 import * as stylex from '@stylexjs/stylex';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import {ArrowLeft, List, Robot} from '@phosphor-icons/react';
 import type {BackendSession} from '../../backend-client';
-import type {AgentCatalog, AgentPreview, AgentToolPreview} from '../../agent-management';
+import type {AgentCatalog, AgentConfigurationRead, AgentPreview, AgentToolPreview} from '../../agent-management';
 import {theme} from '../../theme.stylex';
 import {Button} from '../ui/button';
 import {Input} from '../ui/input';
 import {controlStyles} from '../ui/control-styles';
 import {CopyContent} from '../ContentViewer';
+import {AgentEditor,type AgentEditorHandle,type AgentEditorSession} from './AgentEditor';
 
 const styles = stylex.create({
   workspace:{display:'grid',gridTemplateColumns:{default:'280px minmax(0, 1fr)','@media (max-width: 767px)':'minmax(0, 1fr)'},flexGrow:1,minHeight:0,minWidth:0,overflow:'hidden'},
@@ -119,9 +120,17 @@ function AgentDetails({agent,isDefault}:{agent:AgentPreview;isDefault:boolean}) 
   </div>;
 }
 
-export function AgentsWorkspace({session,onNavigation}:{session:Pick<BackendSession,'listAgents'> | null;onNavigation?:()=>void}) {
+type ManagementSession=Pick<BackendSession,'listAgents'> & Partial<AgentEditorSession>;
+export function AgentsWorkspace({session,onNavigation,ref}:{session:ManagementSession | null;onNavigation?:()=>void;ref?:Ref<AgentEditorHandle>}) {
+  const editorRef=useRef<AgentEditorHandle>(null);
+  const [editor,setEditor]=useState<AgentConfigurationRead|null>(null);
+  const [editorError,setEditorError]=useState<string|null>(null);
+  const currentSession=useRef(session);currentSession.current=session;
+  const selectedIdRef=useRef<string|null>(null);
+  useImperativeHandle(ref,()=>({requestLeave:action=>editorRef.current?editorRef.current.requestLeave(action):action()}));
   const [catalog,setCatalog]=useState<AgentCatalog | null>(null);
   const [selectedId,setSelectedId]=useState<string | null>(null);
+  selectedIdRef.current=selectedId;
   const [query,setQuery]=useState('');
   const [enabledFilter,setEnabledFilter]=useState('all');
   const [error,setError]=useState<string | null>(null);
@@ -130,7 +139,7 @@ export function AgentsWorkspace({session,onNavigation}:{session:Pick<BackendSess
   const [isListVisible,setIsListVisible]=useState(true);
   useEffect(()=>{
     const controller=new AbortController();
-    setCatalog(null);setSelectedId(null);setError(null);setIsLoading(Boolean(session));setIsListVisible(true);
+    setEditor(null);setEditorError(null);setCatalog(null);setSelectedId(null);setError(null);setIsLoading(Boolean(session));setIsListVisible(true);
     if (session) void session.listAgents(controller.signal).then(result=>{
       if(controller.signal.aborted)return;
       setCatalog(result);setSelectedId(result.default_agent_id);setIsLoading(false);
@@ -146,6 +155,21 @@ export function AgentsWorkspace({session,onNavigation}:{session:Pick<BackendSess
     && (enabledFilter==='all' || agent.is_enabled === (enabledFilter==='enabled')))
     .sort((left,right)=>Number(right.id===catalog?.default_agent_id)-Number(left.id===catalog?.default_agent_id));
   const selectedAgent=catalog?.data.find(agent=>agent.id===selectedId);
+  async function openEditor() {
+    if(!session?.getAgent||!selectedAgent)return;
+    const selectedSession=session,agentId=selectedAgent.id;
+    try {const result=await session.getAgent(agentId);if(currentSession.current===selectedSession&&selectedIdRef.current===agentId){setEditorError(null);setEditor(result);}}
+    catch(failure){if(currentSession.current===selectedSession)setEditorError(`读取配置失败：${String(failure)}`);}
+  }
+  function exitEditor() {
+    setEditor(null);setIsListVisible(false);
+    if(!session)return;
+    const selectedSession=session;
+    void session.listAgents().then(result=>{if(currentSession.current===selectedSession){setCatalog(result);setEditorError(null);}}).catch(failure=>{if(currentSession.current===selectedSession)setEditorError(`预览读取失败，现有内容可能已过期：${String(failure)}`);});
+  }
+  if(editor&&selectedAgent&&session?.getAgent&&session.saveAgent)return <AgentEditor ref={editorRef} session={session as AgentEditorSession} initial={editor} preview={selectedAgent} onExit={exitEditor} onSaved={async result=>{
+    setEditor(result);setCatalog(current=>current?{...current,data:current.data.map(agent=>agent.id===result.configuration.id?{...agent,name:result.configuration.name,icon:result.configuration.icon,description:result.configuration.description,system_prompt:result.configuration.system_prompt,model_name:result.configuration.model_name??result.global_model_name}:agent)}:current);
+  }}/>;
   return <div {...stylex.props(styles.workspace)}>
     <aside {...stylex.props(styles.library,!isListVisible && styles.mobileHidden)} aria-label="智能体列表">
       <header {...stylex.props(styles.libraryHeader)}>
@@ -171,7 +195,8 @@ export function AgentsWorkspace({session,onNavigation}:{session:Pick<BackendSess
         <Button variant="ghost" size="sm" disabled={isLoading || !session} onClick={()=>setReload(value=>value+1)}>刷新</Button></footer>
     </aside>
     <section {...stylex.props(styles.preview,isListVisible && styles.mobileHidden)} aria-label="智能体预览">
-      <header {...stylex.props(styles.toolbar)}><Button variant="ghost" size="icon-sm" xstyle={styles.mobileOnly} aria-label="返回智能体列表" onClick={()=>setIsListVisible(true)}><ArrowLeft/></Button><span>智能体 / {selectedAgent?.name || '选择智能体'}</span></header>
+      <header {...stylex.props(styles.toolbar)}><Button variant="ghost" size="icon-sm" xstyle={styles.mobileOnly} aria-label="返回智能体列表" onClick={()=>setIsListVisible(true)}><ArrowLeft/></Button><span>智能体 / {selectedAgent?.name || '选择智能体'}</span>{selectedAgent&&session?.getAgent&&session.saveAgent&&<Button variant="outline" onClick={()=>void openEditor()}>编辑智能体</Button>}</header>
+      {editorError&&<p {...stylex.props(styles.message)} role="alert">{editorError}</p>}
       {selectedAgent ? <AgentDetails agent={selectedAgent} isDefault={selectedAgent.id===catalog?.default_agent_id}/>
         : <p {...stylex.props(styles.message)}>{catalog?.default_agent_id===null ? '未指定默认智能体，请从列表选择。' : '选择智能体，查看已保存配置。'}</p>}
     </section>

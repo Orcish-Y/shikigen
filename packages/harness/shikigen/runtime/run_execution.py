@@ -6,6 +6,7 @@ Run 的创建／审批接受必须先提交。持久状态由注入的事务 mod
 
 import asyncio
 import logging
+from collections.abc import Callable, Coroutine
 from contextlib import nullcontext
 from functools import partial
 from typing import Any, Protocol
@@ -115,6 +116,57 @@ class RunExecutionCoordinator:
     checkpoint: dict | None = None,
   ) -> RunExecution:
     """接手已提交的 invocation，统一装配回调并补偿启动失败。"""
+    return await self._launch(
+      thread_id=thread_id,
+      run_id=run_id,
+      initial_events=initial_events,
+      is_resume=isinstance(message, Command),
+      perform_execution=lambda execution, invocation_seq: self._execute(
+        execution, agent, message, checkpoint, initial_events, invocation_seq
+      ),
+    )
+
+  async def settle_start_failure(
+    self,
+    *,
+    error: Exception,
+    thread_id: str,
+    run_id: str,
+    initial_events: tuple[CommittedEvent, ...],
+  ) -> RunExecution:
+    """接管已提交 Run 的 Agent 装配失败，沿用执行结算与重试规则。"""
+
+    async def settle_failure(execution: RunExecution, invocation_seq: int | None):
+      try:
+        RunEventIngestor.publish(execution.stream, initial_events)
+        await self._settle_outcome(
+          execution,
+          ExecutionOutcome(ExecutionReason.FAILED, error=error),
+          invocation_seq=invocation_seq,
+          usage=TokenTracker().summary(),
+        )
+      except asyncio.CancelledError:
+        RunEventIngestor.notify_failure(execution.stream, "execution_stopped")
+        raise
+      finally:
+        await self._finish(execution)
+
+    return await self._launch(
+      thread_id=thread_id,
+      run_id=run_id,
+      initial_events=initial_events,
+      perform_execution=settle_failure,
+    )
+
+  async def _launch(
+    self,
+    *,
+    thread_id: str,
+    run_id: str,
+    initial_events: tuple[CommittedEvent, ...],
+    perform_execution: Callable[[RunExecution, int | None], Coroutine[Any, Any, None]],
+    is_resume: bool = False,
+  ) -> RunExecution:
     execution = RunExecution(
       run_id=run_id,
       thread_id=thread_id,
@@ -126,9 +178,7 @@ class RunExecutionCoordinator:
     )
     try:
       self._registry.install(execution)
-      coroutine = self._execute(
-        execution, agent, message, checkpoint, initial_events, invocation_seq
-      )
+      coroutine = perform_execution(execution, invocation_seq)
       try:
         task = asyncio.create_task(coroutine, name=f"run:{run_id}")
       except BaseException:
@@ -148,7 +198,7 @@ class RunExecutionCoordinator:
           await self._settle_outcome(
             execution,
             failed_outcome,
-            error_code="resume_start_failed" if isinstance(message, Command) else None,
+            error_code="resume_start_failed" if is_resume else None,
             invocation_seq=invocation_seq,
             attempted=attempted,
           )

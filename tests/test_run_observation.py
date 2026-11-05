@@ -6,6 +6,7 @@ from unittest.mock import patch
 
 from agent_fixtures import make_builtin_agent_library
 from langchain_core.messages import HumanMessage
+from runtime_fixtures import assemble_test_runtime
 from shikigen.app_config import AppConfig, McpConfig, ModelConfig
 from shikigen.contracts.runs import ObservationUnavailable, RunNotFound
 from shikigen.core.execution import (
@@ -14,7 +15,6 @@ from shikigen.core.execution import (
   RunExecution,
 )
 from shikigen.persistence import ChatStore
-from shikigen.runtime.composition import assemble_runtime
 from shikigen.runtime.run_events import RunEventIngestor
 from shikigen.runtime.run_observation import RunObservation
 from shikigen.runtime.runs import RunTransitions
@@ -28,7 +28,7 @@ class ObservationTests(unittest.IsolatedAsyncioTestCase):
     self.path = Path(directory.name) / "runs.db"
     self.store = await ChatStore.open(self.path)
     self.addAsyncCleanup(self.store.close)
-    self.runtime = assemble_runtime(
+    self.runtime = assemble_test_runtime(
       config=AppConfig(
         agent_library=make_builtin_agent_library(), model=ModelConfig(), mcp=McpConfig()
       ),
@@ -181,7 +181,7 @@ class ObservationTests(unittest.IsolatedAsyncioTestCase):
     )
 
   async def test_real_execution_reconnect_never_calls_graph_again(self):
-    agent = self.runtime.runs.agent
+    agent = self.runtime.agents.create_run_agent.return_value
     with patch.object(agent, "astream_events", wraps=agent.astream_events) as calls:
       execution = await self.runtime.runs.start_run(self.thread, "hi")
       observation = await self.runtime.runs.observe_run(self.thread, execution.run_id)

@@ -71,7 +71,7 @@ async def create_lead_agent(
     middleware=agent_middlewares,
     context_schema=AgentRunContext,
     checkpointer=checkpointer,
-    system_prompt=system_prompt or "You are a helpful assistant.",
+    system_prompt=system_prompt if system_prompt and system_prompt.strip() else None,
   )
 
   logger.info(

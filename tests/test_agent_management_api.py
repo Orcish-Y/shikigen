@@ -106,6 +106,15 @@ class AgentManagementApiTests(unittest.IsolatedAsyncioTestCase):
       self.assertNotIn("base_url", assistant)
       detail = await client.get(f"/api/agents/{assistant['id']}")
       self.assertEqual(detail.json()["data"], assistant)
+      self.assertEqual(detail.json()["configuration"], saved_library["agents"][0])
+      self.assertIsNone(detail.json()["configuration"]["model_name"])
+      self.assertEqual(detail.json()["global_model_name"], "fixture-model")
+      self.assertTrue(detail.json()["version"])
+      self.assertEqual(detail.headers["cache-control"], "no-store")
+      self.assertEqual(
+        (await client.get(f"/api/agents/{assistant['id']}/configuration")).status_code,
+        404,
+      )
       self.assertEqual((await client.get("/api/agents/missing")).status_code, 404)
       thread_id = (await client.post("/api/threads")).json()["thread_id"]
       thread = (await client.get("/api/threads?limit=20")).json()["data"][0]
@@ -247,7 +256,7 @@ class AgentManagementApiTests(unittest.IsolatedAsyncioTestCase):
     await stores[0].create_thread("unassigned-thread")
     clients = []
     for store in stores:
-      runtime = assemble_runtime(config=self.config, agent=None, chat_store=store)
+      runtime = assemble_runtime(config=self.config, chat_store=store)
       self.addAsyncCleanup(runtime.lifecycle.shutdown)
       app = create_app(runtime=runtime)
       # 两个入口同时首次读取，使用测试预先准备的配置。
@@ -355,7 +364,7 @@ class AgentManagementApiTests(unittest.IsolatedAsyncioTestCase):
 
     config = AppConfig(model=ModelConfig(), mcp=McpConfig())
     with self.assertRaises(AgentConfigurationUnavailable):
-      await AgentStore(config).list_agents()
+      await AgentStore(config).read_snapshot()
     self.assertIsNone(config.agent_library)
 
   async def test_deleted_agent_cannot_resume_pending_tool_or_write_side_effect(self):

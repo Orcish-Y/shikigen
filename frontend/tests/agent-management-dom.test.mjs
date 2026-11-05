@@ -8,8 +8,9 @@ for (const name of ['window','document','navigator','Window','HTMLElement','Elem
 }
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 const React = await import('react');
-const {render,cleanup,screen,fireEvent,within} = await import('@testing-library/react');
+const {render,cleanup,screen,fireEvent,within,waitFor} = await import('@testing-library/react');
 const {AgentsWorkspace} = await import('../src/components/agents/AgentsWorkspace.tsx');
+const {BackendRequestError} = await import('../src/backend-client.ts');
 afterEach(cleanup);
 
 test('历史归属显示已删除状态并保留稳定 ID', async () => {
@@ -94,4 +95,131 @@ test('读取中、失败重试、空列表和无默认分别反馈；过期响�
   assert.equal(screen.queryByRole('heading',{name:'内置助手',level:1}),null);
   fireEvent.click(entry);
   assert.ok(await screen.findByRole('heading',{name:'内置助手',level:1}));
+});
+
+browser.window.HTMLDialogElement.prototype.showModal=function(){this.setAttribute('open','');};
+browser.window.HTMLDialogElement.prototype.close=function(){this.removeAttribute('open');};
+test('编辑隐藏列表，保存失败保留草稿，未保存返回保护及保存成功预览',async()=>{
+  let configurationSnapshot={...assistant,model_name:null};let rejectSave=true;
+  const session={
+    listAgents:async()=>({data:[{...assistant,...configurationSnapshot,tools:configurationSnapshot.tools.map(tool=>({...assistant.tools.find(reference=>reference.id===tool.id),...tool})),model_name:configurationSnapshot.model_name??'fixture-model'}],default_agent_id:assistant.id,version:'v1'}),
+    getAgent:async()=>({configuration:configurationSnapshot,version:'v1',global_model_name:'fixture-model'}),
+    saveAgent:async(id,configuration)=>{if(rejectSave)throw new Error('连接丢失');configurationSnapshot={...configurationSnapshot,...configuration};return {configuration:configurationSnapshot,version:'v2',global_model_name:'fixture-model'};},
+  };
+  render(React.createElement(AgentsWorkspace,{session}));
+  fireEvent.click(await screen.findByRole('button',{name:'编辑智能体'}));
+  const name=await screen.findByRole('textbox',{name:'名称'});
+  assert.equal(screen.queryByLabelText('智能体列表'),null);
+  fireEvent.change(name,{target:{value:'新名称'}});
+  fireEvent.click(screen.getByRole('button',{name:'保存智能体'}));
+  assert.match((await screen.findByRole('alert')).textContent,/连接丢失/);
+  assert.equal(name.value,'新名称');
+  assert.ok(screen.getByRole('button',{name:'核实保存结果'}));
+  fireEvent.click(screen.getByRole('button',{name:'核实保存结果'}));
+  await screen.findByText(/本次修改尚未保存/);
+  fireEvent.click(screen.getByRole('button',{name:'返回预览'}));
+  assert.ok(screen.getByRole('dialog',{name:'未保存的智能体配置'}));
+  fireEvent.click(screen.getByRole('button',{name:'继续编辑'}));
+  assert.equal(screen.getByRole('textbox',{name:'名称'}).value,'新名称');
+  rejectSave=false;
+  fireEvent.click(screen.getByRole('button',{name:'保存智能体'}));
+  await screen.findByText('智能体已保存。');
+  fireEvent.click(screen.getByRole('button',{name:'返回预览'}));
+  assert.ok(await screen.findByRole('heading',{name:'新名称',level:1}));
+});
+
+test('字段校验、模型覆盖与继承，以及外部导航的保存和放弃选择',async()=>{
+  let configurationSnapshot={...assistant,model_name:null};
+  const writes=[];
+  let rejectSave=true;
+  const session={
+    listAgents:async()=>({data:[{...configurationSnapshot,model_name:configurationSnapshot.model_name??'fixture-model'}],default_agent_id:assistant.id}),
+    getAgent:async()=>({configuration:configurationSnapshot,version:'v1',global_model_name:'fixture-model'}),
+    saveAgent:async(id,configuration)=>{
+      writes.push(configuration);
+      if(rejectSave)throw new BackendRequestError(422,'字段校验失败',null);
+      configurationSnapshot={...configurationSnapshot,...configuration};
+      return {configuration:configurationSnapshot,version:'v2',global_model_name:'fixture-model'};
+    },
+  };
+  const workspaceRef=React.createRef();
+  let navigationCount=0;
+  render(React.createElement(React.Fragment,null,
+    React.createElement('button',{onClick:()=>workspaceRef.current.requestLeave(()=>navigationCount++)},'切换页面'),
+    React.createElement(AgentsWorkspace,{session,ref:workspaceRef}),
+  ));
+  fireEvent.click(await screen.findByRole('button',{name:'编辑智能体'}));
+  const name=await screen.findByRole('textbox',{name:'名称'});
+  fireEvent.change(name,{target:{value:'   '}});
+  fireEvent.click(screen.getByRole('button',{name:'保存智能体'}));
+  assert.match(screen.getByRole('alert').textContent,/不能为空白/);
+  assert.equal(writes.length,0);
+  fireEvent.change(name,{target:{value:'配置助手'}});
+  fireEvent.click(screen.getByRole('checkbox',{name:'继承全局模型'}));
+  fireEvent.change(screen.getByRole('textbox',{name:'模型名称'}),{target:{value:'  '}});
+  fireEvent.click(screen.getByRole('button',{name:'保存智能体'}));
+  assert.equal(writes.length,0);
+  fireEvent.change(screen.getByRole('textbox',{name:'模型名称'}),{target:{value:'custom-model'}});
+  assert.ok(screen.getByText('openai / custom-model'));
+  fireEvent.click(screen.getByRole('checkbox',{name:'继承全局模型'}));
+  assert.equal(screen.queryByRole('textbox',{name:'模型名称'}),null);
+  assert.ok(screen.getByText('openai / fixture-model'));
+  fireEvent.change(screen.getByRole('textbox',{name:'系统指令'}),{target:{value:'# 新指令\n\n原文'}});
+  fireEvent.click(screen.getByRole('button',{name:'预览 Markdown'}));
+  assert.ok(screen.getByRole('heading',{name:'新指令'}));
+  fireEvent.click(screen.getByRole('button',{name:'切换页面'}));
+  assert.equal(navigationCount,0);
+  fireEvent.click(screen.getByRole('button',{name:'继续编辑'}));
+  assert.equal(screen.queryByRole('dialog'),null);
+  fireEvent.click(screen.getByRole('button',{name:'切换页面'}));
+  fireEvent.click(screen.getByRole('button',{name:'保存并离开'}));
+  assert.match((await screen.findByRole('alert')).textContent,/字段校验失败/);
+  assert.equal(navigationCount,0);
+  assert.ok(screen.getByRole('dialog',{name:'未保存的智能体配置'}));
+  rejectSave=false;
+  fireEvent.click(screen.getByRole('button',{name:'保存并离开'}));
+  await waitFor(()=>assert.equal(navigationCount,1));
+  assert.equal(configurationSnapshot.model_name,null);
+  assert.equal(configurationSnapshot.system_prompt,'# 新指令\n\n原文');
+  fireEvent.click(screen.getByRole('button',{name:'返回预览'}));
+  assert.ok(await screen.findByRole('heading',{name:'配置助手',level:1}));
+  fireEvent.click(screen.getByRole('button',{name:'编辑智能体'}));
+  fireEvent.change(await screen.findByRole('textbox',{name:'名称'}),{target:{value:'放弃此名称'}});
+  fireEvent.click(screen.getByRole('button',{name:'返回预览'}));
+  fireEvent.click(screen.getByRole('button',{name:'放弃并离开'}));
+  assert.ok(await screen.findByRole('heading',{name:'配置助手',level:1}));
+  assert.equal(configurationSnapshot.name,'配置助手');
+  assert.equal(writes.length,2);
+});
+
+for(const hasFurtherEdit of [false,true]) test(`保存响应丢失后${hasFurtherEdit?'继续编辑仍保护草稿':'读取核实成功'}，不重复提交`,async()=>{
+  let configurationSnapshot={...assistant,model_name:null};
+  let saveCount=0;
+  const session={
+    listAgents:async()=>({data:[{...configurationSnapshot,model_name:'fixture-model'}],default_agent_id:assistant.id}),
+    getAgent:async()=>({configuration:configurationSnapshot,version:saveCount?'v2':'v1',global_model_name:'fixture-model'}),
+    saveAgent:async(id,configuration)=>{saveCount++;configurationSnapshot={...configurationSnapshot,...configuration};throw new Error('保存响应丢失');},
+  };
+  render(React.createElement(AgentsWorkspace,{session}));
+  fireEvent.click(await screen.findByRole('button',{name:'编辑智能体'}));
+  fireEvent.change(await screen.findByRole('textbox',{name:'名称'}),{target:{value:'实际已保存'}});
+  fireEvent.click(screen.getByRole('button',{name:'保存智能体'}));
+  assert.match((await screen.findByRole('alert')).textContent,/保存结果待核实/);
+  assert.equal(screen.getByRole('button',{name:'保存智能体'}).disabled,true);
+  fireEvent.click(screen.getByRole('button',{name:'返回预览'}));
+  assert.equal(screen.getByRole('button',{name:'保存并离开'}).disabled,true);
+  fireEvent.click(screen.getByRole('button',{name:'继续编辑'}));
+  if(hasFurtherEdit)fireEvent.change(screen.getByRole('textbox',{name:'名称'}),{target:{value:assistant.name}});
+  fireEvent.click(screen.getByRole('button',{name:'核实保存结果'}));
+  if(hasFurtherEdit){
+    await screen.findByText(/本次修改尚未保存/);
+    assert.equal(screen.getByRole('textbox',{name:'名称'}).value,assistant.name);
+    fireEvent.click(screen.getByRole('button',{name:'返回预览'}));
+    assert.ok(screen.getByRole('dialog',{name:'未保存的智能体配置'}));
+    fireEvent.click(screen.getByRole('button',{name:'继续编辑'}));
+    fireEvent.change(screen.getByRole('textbox',{name:'名称'}),{target:{value:'实际已保存'}});
+  } else await screen.findByText('智能体已保存。');
+  fireEvent.click(screen.getByRole('button',{name:'返回预览'}));
+  assert.ok(await screen.findByRole('heading',{name:'实际已保存',level:1}));
+  assert.equal(saveCount,1);
 });

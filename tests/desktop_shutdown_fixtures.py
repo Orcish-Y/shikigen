@@ -21,7 +21,9 @@ class WaitingModel(ToolModel):
         await asyncio.Event().wait()
 
 
-async def waiting_agent(*, config, middlewares, checkpointer, tool_registry):
+async def waiting_agent(
+  *, config, middlewares, checkpointer, tool_registry, system_prompt=None
+):
   return create_agent(
     WaitingModel(responses=[AIMessage(content="unused")]),
     middleware=middlewares,

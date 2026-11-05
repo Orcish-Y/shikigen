@@ -38,6 +38,7 @@ import { useWorkspaceShortcuts } from './useWorkspaceShortcuts';
 import { detectShortcutPlatform } from './workspace-shortcuts';
 import { TitleBar } from './components/TitleBar';
 import {AgentsWorkspace} from './components/agents/AgentsWorkspace';
+import type {AgentEditorHandle} from './components/agents/AgentEditor';
 import {ConversationAgentBadge} from './components/agents/ConversationAgentBadge';
 
 export default function App() {
@@ -100,6 +101,7 @@ function Workspace({ session, conversations }: {
   const { sessions, active, activeId } = conversations;
   const [query, setQuery] = useState("");
   const [page, setPage] = useState<WorkspacePage>('chat');
+  const agentsWorkspace=useRef<AgentEditorHandle>(null);
   const extensionsWorkspace = useRef<ToolsWorkspaceHandle>(null);
   const [mobilePanel, setMobilePanel] = useState<SidebarView | null>(null);
   const layout = useNavigationLayout(() => setMobilePanel(null));
@@ -185,7 +187,7 @@ function Workspace({ session, conversations }: {
   function leaveTools(action:() => void) {
     if (page === 'extensions' && extensionsWorkspace.current) {
       setMobilePanel(null);setOverlay(null);extensionsWorkspace.current.requestLeave(action);
-    } else action();
+    } else if(page==='agents'&&agentsWorkspace.current){agentsWorkspace.current.requestLeave(action);}else action();
   }
 
   function toggleNavigation() {
@@ -293,7 +295,7 @@ function Workspace({ session, conversations }: {
             <ExtensionsWorkspace ref={extensionsWorkspace} session={session} onView={openContent}/>
           </main>}
           {page === 'agents' && <main className="tools-workspace" tabIndex={-1}>
-            <AgentsWorkspace session={session} onNavigation={()=>openSidebar('navigation')}/>
+            <AgentsWorkspace ref={agentsWorkspace} session={session} onNavigation={()=>openSidebar('navigation')}/>
           </main>}
           <main className="chat-workspace" tabIndex={-1} hidden={page !== 'chat'}>
             <div className="chat-toolbar">

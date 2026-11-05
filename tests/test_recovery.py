@@ -15,11 +15,12 @@ from langchain_core.messages import AIMessage, HumanMessage
 from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.graph import END, START, MessagesState, StateGraph
 from langgraph.types import interrupt
+from runtime_fixtures import assemble_test_runtime
 from shikigen.app_config import AppConfig, McpConfig, ModelConfig
 from shikigen.contracts.runs import RecoveryUnavailable
 from shikigen.core.execution import RunExecution
 from shikigen.persistence import ChatStore
-from shikigen.runtime.composition import assemble_runtime, open_runtime
+from shikigen.runtime.composition import open_runtime
 from shikigen.runtime.runs import RunTransitions
 
 
@@ -45,7 +46,7 @@ class RecoveryTests(unittest.IsolatedAsyncioTestCase):
     graph.add_edge(START, "approve")
     graph.add_edge("approve", END)
     self.agent = graph.compile(checkpointer=InMemorySaver())
-    self.runtime = assemble_runtime(
+    self.runtime = assemble_test_runtime(
       config=AppConfig(
         agent_library=make_builtin_agent_library(), model=ModelConfig(), mcp=McpConfig()
       ),

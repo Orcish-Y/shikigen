@@ -10,7 +10,7 @@ from langchain.agents import create_agent
 from langchain_core.messages import AIMessage, HumanMessage
 from langchain_core.tools import tool
 from langgraph.checkpoint.memory import InMemorySaver
-from runtime_fixtures import ToolModel
+from runtime_fixtures import ToolModel, assemble_test_runtime
 from shikigen.app_config import AppConfig, McpConfig, ModelConfig
 from shikigen.contracts.runs import InvalidRunState
 from shikigen.core.approval import build_approval_middleware
@@ -19,7 +19,6 @@ from shikigen.core.subagents import build_task_tool
 from shikigen.core.tool_registry import ToolRegistry
 from shikigen.middleware.goal_middleware import GoalEvaluator, GoalMiddleware
 from shikigen.persistence import ChatStore
-from shikigen.runtime.composition import assemble_runtime
 from shikigen.runtime.runs import RunTransitions
 
 
@@ -51,10 +50,10 @@ class RunUsageTests(unittest.IsolatedAsyncioTestCase):
     self.addCleanup(directory.cleanup)
     self.store = await ChatStore.open(Path(directory.name) / "db")
     self.addAsyncCleanup(self.store.close)
-    await self.store.create_thread("t")
+    await self.store.create_thread("t", agent_id="builtin-assistant")
 
   def runtime(self, agent):
-    runtime = assemble_runtime(
+    runtime = assemble_test_runtime(
       config=AppConfig(
         agent_library=make_builtin_agent_library(), model=ModelConfig(), mcp=McpConfig()
       ),

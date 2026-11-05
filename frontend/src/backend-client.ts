@@ -5,7 +5,7 @@ import type { AnyToolDefinition, ToolDraft, ToolLibraryRead, ToolNameValidation,
 import type {OpenApiPreview, OpenApiSelection} from './openapi-import';
 import type { RJSFSchema } from '@rjsf/utils';
 import type { McpConnectionDraft, McpConnection, McpTransport, McpObservation, McpDiscovery, McpSelection, McpImportedTool } from './mcp-connections';
-import {isAgentToolPreview, type AgentCatalog} from './agent-management';
+import {isAgentToolPreview, type AgentCatalog, type AgentConfigurationRead, type AgentDetail, type AgentEdit} from './agent-management';
 
 export interface Thread {
   id: string;
@@ -191,6 +191,12 @@ export class BackendSession {
     }
     if (catalog.default_agent_id!==null && !identities.has(catalog.default_agent_id)) throw new Error('默认智能体关联无效');
     return catalog;
+  }
+  getAgent(id:string,signal?:AbortSignal) {
+    return this.json<AgentDetail>(`/api/agents/${encodeURIComponent(id)}`,{cache:'no-store'},signal);
+  }
+  saveAgent(id:string,configuration:AgentEdit,version:string) {
+    return this.json<AgentConfigurationRead>(`/api/agents/${encodeURIComponent(id)}`,{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({configuration,version})});
   }
   getPythonToolManagementSchema(signal?: AbortSignal) {
     return this.json<{data:RJSFSchema}>('/api/tools/schema/python', {cache:'no-store'}, signal);

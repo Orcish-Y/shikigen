@@ -32,7 +32,9 @@ def markdown_echo() -> str:
   return TOOL_TEXT
 
 
-async def markdown_agent(*, config, middlewares, checkpointer, tool_registry):
+async def markdown_agent(
+  *, config, middlewares, checkpointer, tool_registry, system_prompt=None
+):
   model = ToolModel(
     responses=[
       AIMessage(

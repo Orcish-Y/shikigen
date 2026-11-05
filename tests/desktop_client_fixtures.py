@@ -10,7 +10,9 @@ from runtime_fixtures import ToolModel
 from shikigen.core.context import AgentRunContext
 
 
-async def approval_agent(*, config, middlewares, checkpointer, tool_registry):
+async def approval_agent(
+  *, config, middlewares, checkpointer, tool_registry, system_prompt=None
+):
   @tool("bash")
   async def approved_work() -> str:
     """Perform work after approval."""

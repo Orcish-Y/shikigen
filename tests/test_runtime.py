@@ -8,7 +8,7 @@ from unittest.mock import patch
 from agent_fixtures import make_builtin_agent_library
 from langchain.agents.middleware import HumanInTheLoopMiddleware
 from langchain_core.messages import HumanMessage
-from runtime_fixtures import deterministic_agent
+from runtime_fixtures import assemble_test_runtime, deterministic_agent
 from shikigen.app_config import AppConfig, DatabaseConfig, McpConfig, ModelConfig
 from shikigen.contracts.runs import (
   ExecutionStopped,
@@ -17,8 +17,9 @@ from shikigen.contracts.runs import (
   ThreadNotFound,
 )
 from shikigen.core.execution import ExecutionOutcome, ExecutionReason
+from shikigen.core.tool_assembly import create_agent_tool_registry
 from shikigen.persistence import ChatStore
-from shikigen.runtime.composition import assemble_runtime, open_runtime
+from shikigen.runtime.composition import Runtime, open_runtime
 from shikigen.runtime.runs import RunTransitions
 from test_loop import BlockingAgent, FailingAgent, MessageAgent
 
@@ -30,7 +31,7 @@ class RuntimeTests(unittest.IsolatedAsyncioTestCase):
     self.path = Path(self.directory.name) / "runs.db"
     self.store = await ChatStore.open(self.path)
     self.addAsyncCleanup(self.store.close)
-    self.runtime = assemble_runtime(
+    self.runtime = assemble_test_runtime(
       config=AppConfig(
         agent_library=make_builtin_agent_library(), model=ModelConfig(), mcp=McpConfig()
       ),
@@ -141,7 +142,7 @@ class RuntimeTests(unittest.IsolatedAsyncioTestCase):
     )
 
   async def test_graph_error_is_a_committed_product_result(self):
-    self.runtime.runs.agent = FailingAgent()
+    self.runtime.agents.create_run_agent.return_value = FailingAgent()
     execution = await self.runtime.runs.start_run(self.thread_id, "hello")
     row = await self.runtime.runs.wait_run(execution)
     self.assertEqual(row["status"], "error")
@@ -172,7 +173,7 @@ class RuntimeTests(unittest.IsolatedAsyncioTestCase):
     )
 
   async def test_shutdown_does_not_pretend_to_commit_user_cancellation(self):
-    self.runtime.runs.agent = BlockingAgent()
+    self.runtime.agents.create_run_agent.return_value = BlockingAgent()
     execution = await self.runtime.runs.start_run(self.thread_id, "hello")
     await self.runtime.lifecycle.shutdown()
     await self.runtime.lifecycle.shutdown()
@@ -191,7 +192,7 @@ class RuntimeTests(unittest.IsolatedAsyncioTestCase):
       await self.runtime.runs.start_run("missing", "hello")
     with self.assertRaises(RunNotFound):
       await self.runtime.runs.read_run(self.thread_id, "missing")
-    self.runtime.runs.agent = BlockingAgent()
+    self.runtime.agents.create_run_agent.return_value = BlockingAgent()
     execution = await self.runtime.runs.start_run(self.thread_id, "hello")
     with self.assertRaises(ThreadBusy):
       await self.runtime.runs.start_run(self.thread_id, "again")
@@ -346,11 +347,14 @@ class CompositionTests(unittest.IsolatedAsyncioTestCase):
         )
       registries = []
 
-      async def capture_tools(**kwargs):
-        registries.append(kwargs["tool_registry"])
-        return await deterministic_agent(**kwargs)
+      async def capture_tools(config):
+        registry = await create_agent_tool_registry(config)
+        registries.append(registry)
+        return registry
 
-      with patch("shikigen.runtime.composition.create_lead_agent", new=capture_tools):
+      with patch(
+        "shikigen.runtime.composition.create_agent_tool_registry", new=capture_tools
+      ):
         async with open_runtime(configs[0]), open_runtime(configs[1]):
           self.assertEqual(
             [r.tools["read_file"].invoke({"path": "note.txt"}) for r in registries],
@@ -453,30 +457,100 @@ class CompositionTests(unittest.IsolatedAsyncioTestCase):
   async def test_initialization_failure_closes_store_and_checkpointer(self):
     captured = {}
 
-    async def fail(**kwargs):
-      self.assertEqual(len(kwargs["middlewares"]), 1)
-      self.assertIsInstance(kwargs["middlewares"][0], HumanInTheLoopMiddleware)
-      captured["checkpointer"] = kwargs["checkpointer"]
-      raise ValueError("factory failed")
+    async def fail(runtime):
+      captured["checkpointer"] = runtime.checkpointer
+      captured["store"] = runtime.chat_store
+      raise ValueError("startup failed")
 
-    original_open = ChatStore.open
-
-    async def capture_store(path):
-      store = await original_open(path)
-      captured["store"] = store
-      return store
-
-    with patch(
-      "shikigen.persistence.chat_store.ChatStore.open", side_effect=capture_store
-    ):
-      with self.assertRaisesRegex(ValueError, "factory failed"):
-        with patch("shikigen.runtime.composition.create_lead_agent", new=fail):
-          async with open_runtime(self.config):
-            self.fail("Unexpected runtime")
+    with patch.object(Runtime, "prepare_startup", new=fail):
+      with self.assertRaisesRegex(ValueError, "startup failed"):
+        async with open_runtime(self.config):
+          self.fail("Unexpected runtime")
     with self.assertRaises(ValueError):
       await captured["store"].list_threads(limit=20)
     with self.assertRaises(ValueError):
       await captured["checkpointer"].conn.execute("SELECT 1")
+
+  async def test_agent_construction_is_deferred_until_execution(self):
+    with patch(
+      "shikigen.core.agent.create_chat_model",
+      side_effect=ValueError("model unavailable"),
+    ) as create_model:
+      async with open_runtime(self.config) as runtime:
+        await runtime.agents.list_agents()
+        thread_id = await runtime.threads.create_thread()
+        create_model.assert_not_called()
+        execution = await runtime.runs.start_run(thread_id, "首次执行才装配模型")
+        run = await runtime.runs.wait_run(execution)
+        self.assertEqual(run["status"], "error")
+        self.assertEqual(run["error"], "model unavailable")
+        self.assertEqual(run["error_code"], "execution_failed")
+        self.assertIsNone(runtime.executions.get(thread_id, execution.run_id))
+        create_model.assert_called_once()
+
+  async def test_agent_construction_failure_retries_settlement_without_rebuilding(self):
+    failed = asyncio.Event()
+    with patch(
+      "shikigen.core.agent.create_chat_model",
+      side_effect=ValueError("model unavailable"),
+    ) as create_model:
+      async with open_runtime(self.config) as runtime:
+        original = runtime.runs._transitions.settle_execution_in_transaction
+
+        async def fail_once(*args, **kwargs):
+          if not failed.is_set():
+            failed.set()
+            raise OSError("settlement temporarily unavailable")
+          return await original(*args, **kwargs)
+
+        thread_id = await runtime.threads.create_thread()
+        with patch.object(
+          runtime.runs._transitions,
+          "settle_execution_in_transaction",
+          side_effect=fail_once,
+        ):
+          execution = await runtime.runs.start_run(
+            thread_id, "保留装配失败的结算所有者"
+          )
+          await asyncio.wait_for(failed.wait(), 3)
+          run = await asyncio.wait_for(runtime.runs.wait_run(execution), 5)
+        self.assertEqual(run["status"], "error")
+        self.assertEqual(run["error"], "model unavailable")
+        self.assertFalse(run["usage_pending"])
+        facts = await runtime.runs.list_run_events(thread_id, execution.run_id)
+        self.assertEqual(sum(fact["event_type"] == "run_error" for fact in facts), 1)
+        self.assertIsNone(runtime.executions.get(thread_id, execution.run_id))
+        create_model.assert_called_once()
+
+  async def test_shutdown_reclaims_agent_construction_failure_settlement(self):
+    failed = asyncio.Event()
+    with patch(
+      "shikigen.core.agent.create_chat_model",
+      side_effect=ValueError("model unavailable"),
+    ) as create_model:
+      async with open_runtime(self.config) as runtime:
+
+        async def fail(*args, **kwargs):
+          failed.set()
+          raise OSError("settlement unavailable")
+
+        thread_id = await runtime.threads.create_thread()
+        with patch.object(
+          runtime.runs._transitions, "settle_execution_in_transaction", side_effect=fail
+        ):
+          execution = await runtime.runs.start_run(
+            thread_id, "关闭期间仍未完成失败结算"
+          )
+          await asyncio.wait_for(failed.wait(), 3)
+          await asyncio.wait_for(runtime.lifecycle.shutdown(), 3)
+        with self.assertRaises(ExecutionStopped):
+          await runtime.runs.wait_run(execution)
+        self.assertEqual(
+          (await runtime.runs.read_run(thread_id, execution.run_id))["status"],
+          "running",
+        )
+        self.assertIsNone(runtime.executions.get(thread_id, execution.run_id))
+        create_model.assert_called_once()
 
   async def test_context_exit_reclaims_graph_before_closing_storage(self):
     for caller_fails in (False, True):

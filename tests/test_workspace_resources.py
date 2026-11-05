@@ -10,6 +10,7 @@ from unittest.mock import patch
 import httpx
 from agent_fixtures import make_builtin_agent_library
 from shikigen.app_config import AppConfig, McpConfig, ModelConfig
+from shikigen.core.tool_assembly import create_agent_tool_registry
 from shikigen.core.tool_registry import ToolRegistry
 from shikigen.persistence import ChatStore
 from shikigen.runtime.composition import assemble_runtime, open_runtime
@@ -39,7 +40,6 @@ class WorkspaceResourceTests(unittest.IsolatedAsyncioTestCase):
         mcp=McpConfig(),
         workspace_root=str(self.root),
       ),
-      agent=object(),
       chat_store=self.store,
     )
     self.addAsyncCleanup(self.runtime.lifecycle.shutdown)
@@ -148,9 +148,7 @@ class WorkspaceResourceTests(unittest.IsolatedAsyncioTestCase):
     self.assertNotEqual(updated["version"], resource["version"])
     self.image.unlink()
     self.assertEqual((await self.client.get(endpoint)).status_code, 404)
-    other_runtime = assemble_runtime(
-      config=self.runtime.config, agent=object(), chat_store=self.store
-    )
+    other_runtime = assemble_runtime(config=self.runtime.config, chat_store=self.store)
     self.addAsyncCleanup(other_runtime.lifecycle.shutdown)
     other_app = create_app(runtime=other_runtime)
     async with (
@@ -273,10 +271,10 @@ class WorkspaceResourceTests(unittest.IsolatedAsyncioTestCase):
     (self.root / "note.txt").write_text("same workspace", encoding="utf-8")
     tool_registry: ToolRegistry | None = None
 
-    async def create_agent_fixture(**arguments):
+    async def capture_registry(config):
       nonlocal tool_registry
-      tool_registry = arguments["tool_registry"]
-      return object()
+      tool_registry = await create_agent_tool_registry(config)
+      return tool_registry
 
     config = self.runtime.config.model_copy(
       update={
@@ -293,7 +291,7 @@ class WorkspaceResourceTests(unittest.IsolatedAsyncioTestCase):
     try:
       os.chdir(self.directory.name)
       with patch(
-        "shikigen.runtime.composition.create_lead_agent", new=create_agent_fixture
+        "shikigen.runtime.composition.create_agent_tool_registry", new=capture_registry
       ):
         async with open_runtime(config) as runtime:
           os.chdir(initial_cwd)

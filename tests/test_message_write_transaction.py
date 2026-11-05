@@ -9,11 +9,11 @@ from unittest.mock import patch
 
 from agent_fixtures import make_builtin_agent_library
 from langchain_core.messages import HumanMessage
+from runtime_fixtures import assemble_test_runtime
 from shikigen.app_config import AppConfig, McpConfig, ModelConfig
 from shikigen.contracts.runs import MessageConflict
 from shikigen.core.execution import ExecutionOutcome, ExecutionReason
 from shikigen.persistence import ChatStore
-from shikigen.runtime.composition import assemble_runtime
 from shikigen.runtime.runs import RunTransitions
 from test_failure_partial_message import FailureGraph
 
@@ -148,7 +148,7 @@ class BufferedMessageTransactionTests(unittest.IsolatedAsyncioTestCase):
     self.store = await ChatStore.open(Path(directory.name) / "chat.db")
     self.addAsyncCleanup(self.store.close)
     self.graph = FailureGraph()
-    self.runtime = assemble_runtime(
+    self.runtime = assemble_test_runtime(
       config=AppConfig(
         agent_library=make_builtin_agent_library(), model=ModelConfig(), mcp=McpConfig()
       ),

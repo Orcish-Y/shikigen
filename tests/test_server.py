@@ -10,12 +10,12 @@ from unittest.mock import AsyncMock, patch
 import httpx
 from agent_fixtures import make_builtin_agent_library
 from fastapi import FastAPI, Request
-from runtime_fixtures import deterministic_agent
+from runtime_fixtures import assemble_test_runtime, deterministic_agent
 from shikigen.app_config import AppConfig, McpConfig, ModelConfig
 from shikigen.contracts.runs import StorageConflict
 from shikigen.core.execution import RunExecution
 from shikigen.persistence import ChatStore
-from shikigen.runtime.composition import assemble_runtime, open_runtime
+from shikigen.runtime.composition import open_runtime
 from shikigen.runtime.run_observation import RunObservation
 from shikigen.runtime.runs import RunTransitions
 from sse_fixtures import parse_sse, parse_sse_frames
@@ -105,7 +105,7 @@ class ServerTests(unittest.IsolatedAsyncioTestCase):
     self.addCleanup(self.directory.cleanup)
     self.store = await ChatStore.open(Path(self.directory.name) / "runs.db")
     self.addAsyncCleanup(self.store.close)
-    self.runtime = assemble_runtime(
+    self.runtime = assemble_test_runtime(
       config=AppConfig(
         agent_library=make_builtin_agent_library(), model=ModelConfig(), mcp=McpConfig()
       ),
@@ -244,7 +244,7 @@ class ServerTests(unittest.IsolatedAsyncioTestCase):
     )
 
   async def test_create_and_get_send_failure_release_unstarted_observation(self):
-    self.runtime.runs.agent = BlockingAgent()
+    self.runtime.agents.create_run_agent.return_value = BlockingAgent()
     for source in ("create", "reconnect"):
       with self.subTest(source=source):
         thread = await self.runtime.threads.create_thread()
@@ -275,7 +275,7 @@ class ServerTests(unittest.IsolatedAsyncioTestCase):
 
   async def test_busy_thread_returns_conflict(self):
     thread = await self.runtime.threads.create_thread()
-    self.runtime.runs.agent = BlockingAgent()
+    self.runtime.agents.create_run_agent.return_value = BlockingAgent()
     execution = await self.runtime.runs.start_run(thread, "first")
     response = await self.client.post(
       f"/api/threads/{thread}/stream", json={"message": "second"}

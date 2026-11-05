@@ -24,9 +24,7 @@ class McpHttpApiTests(unittest.IsolatedAsyncioTestCase):
     self.path.write_text(json.dumps({"model": {}, "mcp": {}}), encoding="utf-8")
     store = await ChatStore.open(Path(directory.name) / "test.db")
     self.addAsyncCleanup(store.close)
-    runtime = assemble_runtime(
-      config=load_app_config(self.path), agent=None, chat_store=store
-    )
+    runtime = assemble_runtime(config=load_app_config(self.path), chat_store=store)
     self.runtime = runtime
     self.addAsyncCleanup(runtime.lifecycle.shutdown)
     app = create_app(runtime=runtime)

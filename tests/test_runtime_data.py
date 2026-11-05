@@ -213,7 +213,7 @@ class RuntimeDataTests(unittest.IsolatedAsyncioTestCase):
     config = config_for(self.root / "cancel.db")
     entered = asyncio.Event()
 
-    async def blocked_factory(**kwargs):
+    async def blocked_startup(runtime):
       entered.set()
       await asyncio.Event().wait()
 
@@ -221,7 +221,9 @@ class RuntimeDataTests(unittest.IsolatedAsyncioTestCase):
       async with open_runtime(config):
         self.fail("Initialization should have been cancelled")
 
-    with patch("shikigen.runtime.composition.create_lead_agent", new=blocked_factory):
+    with patch(
+      "shikigen.runtime.composition.Runtime.prepare_startup", new=blocked_startup
+    ):
       task = asyncio.create_task(start())
       await asyncio.wait_for(entered.wait(), 5)
       task.cancel()

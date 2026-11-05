@@ -63,7 +63,9 @@ async def record_fixture(case: str) -> ToolMessage:
   )
 
 
-async def tool_records_agent(*, config, middlewares, checkpointer, tool_registry):
+async def tool_records_agent(
+  *, config, middlewares, checkpointer, tool_registry, system_prompt=None
+):
   model = ToolModel(
     responses=[
       AIMessage(

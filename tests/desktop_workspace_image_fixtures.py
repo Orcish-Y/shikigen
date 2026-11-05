@@ -8,7 +8,9 @@ from runtime_fixtures import ToolModel
 from shikigen.core.context import AgentRunContext
 
 
-async def workspace_image_agent(*, config, middlewares, checkpointer, tool_registry):
+async def workspace_image_agent(
+  *, config, middlewares, checkpointer, tool_registry, system_prompt=None
+):
   absolute_image = Path(config.workspace_root) / "images/tall.png"
   markdown = (
     "# 工作目录图片\n\n![长图片](images/tall.png)\n\n"

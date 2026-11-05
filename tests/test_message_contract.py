@@ -8,6 +8,7 @@ from unittest.mock import patch
 from agent_fixtures import make_builtin_agent_library
 from langchain.agents import create_agent
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
+from langchain_core.outputs import ChatGeneration, ChatResult
 from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.checkpoint.serde.jsonplus import JsonPlusSerializer
 from langgraph.graph import START, MessagesState, StateGraph
@@ -37,23 +38,27 @@ from app.routes.run import stream_observation
 from app.run_contract import SSE_EVENT, RunSseEncoder
 
 
-async def two_round_agent(*, config, middlewares, checkpointer, tool_registry):
-  responses = []
-  for round_id in (1, 2):
-    responses.extend(
-      [
-        AIMessage(
+async def two_round_agent(
+  *, config, middlewares, checkpointer, tool_registry, system_prompt=None
+):
+  class TwoRoundModel(ToolModel):
+    def _generate(self, messages, stop=None, run_manager=None, **kwargs):
+      # 每轮配置可重新装配模型，响应身份由持久化上下文决定。
+      round_id = sum(message.type == "human" for message in messages)
+      if messages[-1].type == "human":
+        response = AIMessage(
           id=f"ai-call-{round_id}",
           content="",
           tool_calls=[
             {"id": f"call-{round_id}", "name": "add", "args": {"a": round_id, "b": 2}}
           ],
-        ),
-        AIMessage(id=f"answer-{round_id}", content=str(round_id + 2)),
-      ]
-    )
+        )
+      else:
+        response = AIMessage(id=f"answer-{round_id}", content=str(round_id + 2))
+      return ChatResult(generations=[ChatGeneration(message=response)])
+
   return create_agent(
-    ToolModel(responses=responses),
+    TwoRoundModel(responses=[]),
     tools=[add],
     middleware=middlewares,
     context_schema=AgentRunContext,
@@ -263,9 +268,10 @@ class MessageContractTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(
           {f["seq"] for f in histories[0]}.isdisjoint(f["seq"] for f in histories[1])
         )
-        snapshot = await runtime.agent.aget_state(
-          {"configurable": {"thread_id": thread}}
-        )
+        agent_id = await runtime.chat_store.get_thread_agent_id(thread)
+        assert agent_id is not None
+        agent = await runtime.agents.create_run_agent(agent_id)
+        snapshot = await agent.aget_state({"configurable": {"thread_id": thread}})
         self.assertEqual(len(snapshot.values["messages"]), 8)
 
   async def test_same_run_checkpoint_resume_replay_returns_existing_fact(self):

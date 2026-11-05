@@ -26,7 +26,9 @@ from shikigen.app_config import AppConfig, McpConfig, ModelConfig  # noqa: E402
 from shikigen.runtime import open_runtime  # noqa: E402
 
 
-async def approval_agent(*, config, middlewares, checkpointer, tool_registry):
+async def approval_agent(
+  *, config, middlewares, checkpointer, tool_registry, system_prompt=None
+):
   def approve(state):
     response = interrupt(
       {

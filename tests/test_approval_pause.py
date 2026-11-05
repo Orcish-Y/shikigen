@@ -12,7 +12,7 @@ from langchain_core.tools import tool
 from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.graph import END, START, StateGraph, add_messages
 from langgraph.types import interrupt
-from runtime_fixtures import ToolModel
+from runtime_fixtures import ToolModel, assemble_test_runtime
 from shikigen.app_config import AppConfig, DatabaseConfig, McpConfig, ModelConfig
 from shikigen.contracts.runs import ThreadBusy
 from shikigen.core.approval import build_approval_middleware
@@ -23,7 +23,7 @@ from shikigen.core.execution import (
 )
 from shikigen.core.graph_pause import GraphPauseCollector
 from shikigen.persistence import ChatStore
-from shikigen.runtime.composition import assemble_runtime, open_runtime
+from shikigen.runtime.composition import open_runtime
 from shikigen.runtime.runs import RunTransitions
 from sse_fixtures import parse_sse_frames
 
@@ -76,7 +76,7 @@ class ApprovalPauseTests(unittest.IsolatedAsyncioTestCase):
     self.addAsyncCleanup(self.store.close)
 
   def runtime(self, agent, store=None):
-    runtime = assemble_runtime(
+    runtime = assemble_test_runtime(
       config=AppConfig(
         agent_library=make_builtin_agent_library(), model=ModelConfig(), mcp=McpConfig()
       ),
@@ -268,7 +268,9 @@ class ApprovalPauseTests(unittest.IsolatedAsyncioTestCase):
         new=AsyncMock(return_value=object()),
       ) as factory,
     ):
-      async with open_runtime(config):
+      async with open_runtime(config) as runtime:
+        factory.assert_not_called()
+        await runtime.agents.create_run_agent("builtin-assistant")
         options = factory.call_args.kwargs
         self.assertIn("bash", options["tool_registry"].names)
         self.assertIn("write_file", options["tool_registry"].names)

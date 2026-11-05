@@ -35,7 +35,9 @@ class FailureModel(ToolModel):
     raise RuntimeError(ERROR)
 
 
-async def failure_agent(*, config, middlewares, checkpointer, tool_registry):
+async def failure_agent(
+  *, config, middlewares, checkpointer, tool_registry, system_prompt=None
+):
   return create_agent(
     FailureModel(responses=[AIMessage(content=BODY)]),
     tools=[],

@@ -812,9 +812,7 @@ class OpenApiImportTests(unittest.IsolatedAsyncioTestCase):
     config.write_text('{"model":{},"mcp":{}}', encoding="utf-8")
     store = await ChatStore.open(Path(directory.name) / "test.db")
     self.addAsyncCleanup(store.close)
-    runtime = assemble_runtime(
-      config=load_app_config(config), agent=None, chat_store=store
-    )
+    runtime = assemble_runtime(config=load_app_config(config), chat_store=store)
     app = create_app(runtime=runtime)
     context = app.router.lifespan_context(app)
     await context.__aenter__()

@@ -1,9 +1,13 @@
-"""已保存智能体的只读管理入口；本阶段不改变日常 Graph 的所有权。"""
+"""智能体配置读写与单次运行装配；不替换共享 Runtime。"""
 
 from shikigen.app_config import AppConfig
 from shikigen.contracts.agents import (
   AgentCatalog,
   AgentConfiguration,
+  AgentConfigurationRead,
+  AgentDetail,
+  AgentEdit,
+  AgentLibraryConfig,
   AgentNotFound,
   AgentPreview,
   AgentToolPreview,
@@ -11,12 +15,11 @@ from shikigen.contracts.agents import (
   AgentUnavailable,
 )
 from shikigen.contracts.tool_definitions import AnyToolDefinition
-from shikigen.core.approval import APPROVAL_POLICY
+from shikigen.core.approval import APPROVAL_POLICY, build_approval_middleware
 from shikigen.core.tool_assembly import create_builtin_registry
 from shikigen.core.tool_registry import ToolRegistry
 from shikigen.middleware.goal_middleware import DEFAULT_MAX_CONTINUATIONS
 from shikigen.persistence.agent_store import AgentStore
-from shikigen.persistence.database import committed_query
 from shikigen.tools.tool_library import ToolLibrary, ToolLibraryError
 
 
@@ -28,15 +31,30 @@ class AgentService:
     tool_registry: ToolRegistry | None = None,
     *,
     tool_library: ToolLibrary | None = None,
+    graph_factory,
+    checkpointer=None,
   ):
     self._store = store
     self._config = config
     self._tool_library = tool_library
+    self._graph_factory = graph_factory
+    self._checkpointer = checkpointer
     self._runtime_tool_registry = (
       tool_registry if tool_registry is not None else create_builtin_registry()
     )
 
-  def _preview_tool(
+  @staticmethod
+  def _require_configuration(
+    library: AgentLibraryConfig, agent_id: str
+  ) -> AgentConfiguration:
+    configuration = next(
+      (agent for agent in library.agents if agent.id == agent_id), None
+    )
+    if configuration is None or configuration.is_deleted:
+      raise AgentNotFound("Agent not found")
+    return configuration
+
+  def _build_tool_preview(
     self,
     reference: AgentToolReference,
     tool_definitions: dict[str, AnyToolDefinition],
@@ -70,7 +88,7 @@ class AgentService:
       unavailable_reason=None if definition.enabled else "工具已停用",
     )
 
-  async def _preview_configurations(
+  async def _build_previews(
     self, configurations: list[AgentConfiguration]
   ) -> list[AgentPreview]:
     tool_definitions: dict[str, AnyToolDefinition] = {}
@@ -92,7 +110,7 @@ class AgentService:
       AgentPreview(
         **configuration.model_dump(exclude={"tools", "model_name"}),
         tools=[
-          self._preview_tool(reference, tool_definitions, library_error)
+          self._build_tool_preview(reference, tool_definitions, library_error)
           for reference in configuration.tools
         ],
         model_name=configuration.model_name or self._config.model.default,
@@ -106,27 +124,75 @@ class AgentService:
     ]
 
   async def list_agents(self) -> AgentCatalog:
-    with committed_query():
-      agents, default_agent_id = await self._store.list_agents()
-      return AgentCatalog(
-        data=await self._preview_configurations(
-          [agent for agent in agents if not agent.is_deleted]
-        ),
-        default_agent_id=default_agent_id,
-      )
+    snapshot = await self._store.read_snapshot()
+    return AgentCatalog(
+      data=await self._build_previews(
+        [agent for agent in snapshot.library.agents if not agent.is_deleted]
+      ),
+      default_agent_id=snapshot.library.default_agent_id,
+    )
 
-  async def get_agent(self, agent_id: str) -> AgentPreview:
-    with committed_query():
-      configuration = await self._store.get_agent(agent_id)
-      if configuration is None or configuration.is_deleted:
-        raise AgentNotFound("Agent not found")
-      return (await self._preview_configurations([configuration]))[0]
+  async def get_agent(self, agent_id: str) -> AgentDetail:
+    snapshot = await self._store.read_snapshot()
+    configuration = self._require_configuration(snapshot.library, agent_id)
+    preview = (await self._build_previews([configuration]))[0]
+    return AgentDetail(
+      configuration=configuration,
+      version=snapshot.version,
+      global_model_name=self._config.model.default,
+      preview=preview,
+    )
 
-  async def history_configurations(self) -> dict[str, AgentConfiguration]:
-    agents, _ = await self._store.list_agents()
-    return {agent.id: agent for agent in agents}
+  async def get_history_configurations(self) -> dict[str, AgentConfiguration]:
+    snapshot = await self._store.read_snapshot()
+    return {agent.id: agent for agent in snapshot.library.agents}
 
   async def require_available(self, agent_id: str) -> None:
-    configuration = await self._store.get_agent(agent_id)
-    if configuration is None or configuration.is_deleted:
-      raise AgentUnavailable("所属智能体已删除，无法继续执行")
+    snapshot = await self._store.read_snapshot()
+    try:
+      self._require_configuration(snapshot.library, agent_id)
+    except AgentNotFound:
+      raise AgentUnavailable("所属智能体已删除，无法继续执行") from None
+
+  async def save_agent(
+    self, agent_id: str, draft: AgentEdit, version: str
+  ) -> AgentConfigurationRead:
+    def replace_agent_configuration(library: AgentLibraryConfig) -> AgentLibraryConfig:
+      configuration = self._require_configuration(library, agent_id)
+      replacement = AgentConfiguration.model_validate(
+        {**configuration.model_dump(), **draft.model_dump()}
+      )
+      return library.model_copy(
+        update={
+          "agents": [
+            replacement if agent.id == agent_id else agent for agent in library.agents
+          ]
+        }
+      )
+
+    snapshot = await self._store.update_configuration(
+      version, replace_agent_configuration
+    )
+    return AgentConfigurationRead(
+      configuration=self._require_configuration(snapshot.library, agent_id),
+      version=snapshot.version,
+      global_model_name=self._config.model.default,
+    )
+
+  async def create_run_agent(self, agent_id: str):
+    snapshot = await self._store.read_snapshot()
+    configuration = self._require_configuration(snapshot.library, agent_id)
+    config = self._config.model_copy(
+      update={
+        "model": self._config.model.model_copy(
+          update={"default": configuration.model_name or self._config.model.default}
+        )
+      }
+    )
+    return await self._graph_factory(
+      config=config,
+      tool_registry=self._runtime_tool_registry,
+      middlewares=[build_approval_middleware(self._runtime_tool_registry.names)],
+      checkpointer=self._checkpointer,
+      system_prompt=configuration.system_prompt,
+    )

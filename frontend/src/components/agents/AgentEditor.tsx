@@ -1,0 +1,105 @@
+import {useImperativeHandle,useRef,useState,type Ref} from 'react';
+import * as stylex from '@stylexjs/stylex';
+import ReactMarkdown from 'react-markdown';
+import remarkGfm from 'remark-gfm';
+import {ArrowLeft,FloppyDisk} from '@phosphor-icons/react';
+import {BackendRequestError,type BackendSession} from '../../backend-client';
+import {editAgent,type AgentConfigurationRead,type AgentEdit,type AgentPreview} from '../../agent-management';
+import {theme} from '../../theme.stylex';
+import {Button} from '../ui/button';
+import {Input} from '../ui/input';
+import {Textarea} from '../ui/textarea';
+import {Overlay} from '../Overlay';
+
+const styles=stylex.create({
+  editor:{display:'flex',flexDirection:'column',flexGrow:1,minWidth:0,minHeight:0,backgroundColor:theme['--sidebar'],position:'relative'},
+  toolbar:{display:'flex',alignItems:'center',gap:12,flexShrink:0,minHeight:48,paddingInline:20,backgroundColor:theme['--canvas'],borderBottom:`1px solid ${theme['--border']}`},
+  spacer:{flexGrow:1},
+  editorTitle:{minWidth:0,overflow:'hidden',textOverflow:'ellipsis',whiteSpace:'nowrap'},
+  body:{display:'flex',flexDirection:'column',gap:24,width:'100%',maxWidth:1280,marginInline:'auto',padding:{default:24,'@media (max-width: 767px)':16},minHeight:0,flexGrow:1,overflow:{default:'hidden','@media (max-height: 700px)':'auto','@media (max-width: 767px)':'auto'}},
+  profile:{display:'flex',alignItems:'flex-start',gap:20,padding:20,backgroundColor:theme['--canvas'],border:`1px solid ${theme['--border']}`,borderRadius:theme['--radius'],flexShrink:0,flexWrap:{default:'nowrap','@media (max-width: 767px)':'wrap'}},
+  icon:{width:72},
+  fields:{display:'flex',flexDirection:'column',gap:12,flexGrow:1,minWidth:0},
+  label:{display:'flex',flexDirection:'column',gap:8,fontSize:12,fontWeight:500,minWidth:0},
+  grid:{display:'grid',gridTemplateColumns:{default:'minmax(0, 1fr) minmax(0, 1fr)','@media (max-width: 767px)':'minmax(0, 1fr)'},gap:24,minHeight:{default:0,'@media (max-height: 700px)':'auto','@media (max-width: 767px)':'auto'},flexGrow:1},
+  column:{display:'flex',flexDirection:'column',gap:16,minWidth:0,minHeight:0,overflowY:{default:'auto','@media (max-height: 700px)':'visible','@media (max-width: 767px)':'visible'}},
+  panel:{display:'flex',flexDirection:'column',gap:12,padding:20,backgroundColor:theme['--canvas'],border:`1px solid ${theme['--border']}`,borderRadius:theme['--radius'],minWidth:0},
+  promptPanel:{flexGrow:1,minHeight:320},
+  prompt:{flexGrow:1,minHeight:240,resize:'none',fontFamily:'monospace',lineHeight:1.7},
+  promptPreview:{overflowY:'auto',flexGrow:1,overflowWrap:'anywhere'},
+  heading:{display:'flex',alignItems:'center',justifyContent:'space-between',gap:8},
+  title:{fontSize:14,fontWeight:600,margin:0},
+  note:{fontSize:12,color:theme['--muted'],lineHeight:1.7,margin:0,overflowWrap:'anywhere'},
+  feedback:{fontSize:13,paddingInline:20,paddingBlock:8,margin:0,flexShrink:0},
+  actions:{display:'flex',gap:8,padding:16,flexWrap:'wrap'},
+  checkbox:{display:'flex',alignItems:'center',gap:8,fontSize:13},
+});
+export interface AgentEditorHandle {requestLeave:(action:()=>void)=>void}
+export type AgentEditorSession=Pick<BackendSession,'getAgent'|'saveAgent'>;
+
+export function AgentEditor({session,initial,preview,onSaved,onExit,ref}:{
+  session:AgentEditorSession;initial:AgentConfigurationRead;preview:AgentPreview;
+  onSaved:(configuration:AgentConfigurationRead)=>Promise<void>;onExit:()=>void;ref?:Ref<AgentEditorHandle>;
+}) {
+  const [draft,setDraft]=useState<AgentEdit>(()=>editAgent(initial.configuration));
+  const [savedDraft,setSavedDraft]=useState(()=>editAgent(initial.configuration));
+  const [version,setVersion]=useState(initial.version);
+  const [busy,setBusy]=useState(false);
+  const [isSaveResultUnknown,setSaveResultUnknown]=useState(false);
+  const [error,setError]=useState<string|null>(null);
+  const [notice,setNotice]=useState<string|null>(null);
+  const [isPromptPreview,setPromptPreview]=useState(false);
+  const [leaveFn,setLeaveFn]=useState<(()=>void)|null>(null);
+  const form=useRef<HTMLFormElement>(null);
+  const dirty=JSON.stringify(draft)!==JSON.stringify(savedDraft);
+  function requestLeave(action:()=>void) {if(busy)return;if(dirty||isSaveResultUnknown)setLeaveFn(()=>action);else action();}
+  useImperativeHandle(ref,()=>({requestLeave}));
+  function updateDraftField<K extends keyof AgentEdit>(field:K,value:AgentEdit[K]) {setDraft(current=>({...current,[field]:value}));setNotice(null);}
+  async function acceptSaved(result:AgentConfigurationRead) {
+    setSavedDraft(editAgent(result.configuration));setVersion(result.version);setSaveResultUnknown(false);setError(null);setNotice('智能体已保存。');
+    await onSaved(result);
+  }
+  async function saveAgentConfiguration():Promise<boolean> {
+    if(busy||isSaveResultUnknown||!form.current?.reportValidity())return false;
+    if(!draft.name.trim()||draft.model_name!==null&&!draft.model_name.trim()){setError('名称与指定模型名称不能为空白。');return false;}
+    setBusy(true);setError(null);setNotice(null);
+    try {await acceptSaved(await session.saveAgent(initial.configuration.id,draft,version));return true;}
+    catch(failure) {
+      const rejected=failure instanceof BackendRequestError && [400,404,409,422].includes(failure.status);
+      setSaveResultUnknown(!rejected);setError(`${rejected?'保存失败':'保存结果待核实'}：${failure instanceof Error?failure.message:String(failure)}`);return false;
+    } finally {setBusy(false);}
+  }
+  async function verifySaveResult() {
+    if(busy)return;setBusy(true);
+    try {
+      const result=await session.getAgent(initial.configuration.id);
+      if(JSON.stringify(editAgent(result.configuration))===JSON.stringify(draft))await acceptSaved(result);
+      else {setSavedDraft(editAgent(result.configuration));setSaveResultUnknown(false);setVersion(result.version);setError(null);setNotice('本次修改尚未保存，草稿已保留；请核对后再保存。');}
+    } catch(failure){setError(`核实失败：${String(failure)}`);} finally{setBusy(false);}
+  }
+  return <section {...stylex.props(styles.editor)} aria-label="智能体编辑器">
+    <header {...stylex.props(styles.toolbar)}><Button variant="ghost" disabled={busy} onClick={()=>requestLeave(onExit)}><ArrowLeft/>返回预览</Button><strong {...stylex.props(styles.editorTitle)} title={draft.name}>{draft.name}</strong><span {...stylex.props(styles.spacer)}/>{dirty&&<span {...stylex.props(styles.note)}>未保存</span>}<Button disabled={busy||isSaveResultUnknown} onClick={()=>void saveAgentConfiguration()}><FloppyDisk/>{busy?'正在保存…':'保存智能体'}</Button></header>
+    {error&&<p {...stylex.props(styles.feedback)} role="alert">{error}</p>}
+    {notice&&<p {...stylex.props(styles.feedback)} role="status">{notice}</p>}
+    {(isSaveResultUnknown||error)&&<div {...stylex.props(styles.feedback)}><Button disabled={busy} onClick={()=>void verifySaveResult()}>{isSaveResultUnknown?'核实保存结果':'读取最新配置'}</Button></div>}
+    <form ref={form} {...stylex.props(styles.body)} onSubmit={event=>{event.preventDefault();void saveAgentConfiguration();}}>
+      <section {...stylex.props(styles.profile)} aria-label="基础资料">
+        <label {...stylex.props(styles.label,styles.icon)}>图标<Input aria-label="图标" value={draft.icon??''} maxLength={32} placeholder="🤖" disabled={busy} onChange={event=>updateDraftField('icon',event.target.value||null)}/></label>
+        <div {...stylex.props(styles.fields)}><label {...stylex.props(styles.label)}>名称<Input aria-label="名称" required maxLength={120} value={draft.name} disabled={busy} onChange={event=>updateDraftField('name',event.target.value)}/></label><label {...stylex.props(styles.label)}>说明<Textarea aria-label="说明" rows={2} value={draft.description} disabled={busy} onChange={event=>updateDraftField('description',event.target.value)}/></label></div>
+      </section>
+      <div {...stylex.props(styles.grid)}>
+        <div {...stylex.props(styles.column)}><section {...stylex.props(styles.panel,styles.promptPanel)} aria-label="编辑系统指令"><div {...stylex.props(styles.heading)}><h2 {...stylex.props(styles.title)}>系统指令</h2><Button type="button" variant="ghost" size="sm" onClick={()=>setPromptPreview(value=>!value)}>{isPromptPreview?'编辑原文':'预览 Markdown'}</Button></div>
+          {isPromptPreview?<div {...stylex.props(styles.promptPreview)}><div className="message-text"><ReactMarkdown remarkPlugins={[remarkGfm]}>{draft.system_prompt||'未设置系统指令'}</ReactMarkdown></div></div>:<Textarea aria-label="系统指令" xstyle={styles.prompt} value={draft.system_prompt??''} disabled={busy} placeholder="可留空，不添加主系统指令" onChange={event=>updateDraftField('system_prompt',event.target.value)}/>}
+          <p {...stylex.props(styles.note)}>Markdown 原文 · 留空表示不添加主系统指令。</p>
+        </section></div>
+        <div {...stylex.props(styles.column)}>
+          <section {...stylex.props(styles.panel)} aria-label="编辑模型"><h2 {...stylex.props(styles.title)}>模型</h2><label {...stylex.props(styles.checkbox)}><input type="checkbox" checked={draft.model_name===null} disabled={busy} onChange={event=>updateDraftField('model_name',event.target.checked?null:preview.model_name)}/>继承全局模型</label>{draft.model_name!==null&&<label {...stylex.props(styles.label)}>模型名称<Input aria-label="模型名称" required value={draft.model_name} disabled={busy} onChange={event=>updateDraftField('model_name',event.target.value)}/></label>}<p {...stylex.props(styles.note)}>{preview.model_provider} / {draft.model_name??initial.global_model_name}</p></section>
+          <section {...stylex.props(styles.panel)}><h2 {...stylex.props(styles.title)}>普通工具 · {preview.tools.length}</h2><p {...stylex.props(styles.note)}>{preview.tools.map(tool=>tool.name).join('、')||'未选择普通工具'}</p></section>
+          <section {...stylex.props(styles.panel)}><h2 {...stylex.props(styles.title)}>固定子智能体委派</h2><p {...stylex.props(styles.note)}>general / bash · {preview.delegation_enabled?'已开启':'未开启'}</p></section>
+          <section {...stylex.props(styles.panel)}><h2 {...stylex.props(styles.title)}>全局运行信息</h2><p {...stylex.props(styles.note)}>{preview.approval_tools.join('、')||'无'}：沿用全局审批。/goal 最多自动续跑 {preview.goal_max_continuations} 次。</p></section>
+        </div>
+      </div>
+    </form>
+    {leaveFn&&<Overlay title="未保存的智能体配置" onClose={()=>setLeaveFn(null)}><p {...stylex.props(styles.feedback)}>保存或放弃本次修改后离开。</p><div {...stylex.props(styles.actions)}><Button disabled={busy||isSaveResultUnknown} onClick={()=>void saveAgentConfiguration().then(success=>{if(success){setLeaveFn(null);leaveFn();}})}>保存并离开</Button><Button variant="outline" disabled={busy} onClick={()=>{setLeaveFn(null);leaveFn();}}>放弃并离开</Button><Button variant="ghost" disabled={busy} onClick={()=>setLeaveFn(null)}>继续编辑</Button></div></Overlay>}
+  </section>;
+}

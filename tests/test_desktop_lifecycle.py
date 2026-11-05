@@ -9,6 +9,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 import aiosqlite
+from agent_fixtures import make_builtin_agent_library
 from aiosqlite.context import Result
 from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
 from runtime_fixtures import deterministic_agent
@@ -26,6 +27,7 @@ class DesktopLifecycleTests(unittest.IsolatedAsyncioTestCase):
     root = self.enterContext(tempfile.TemporaryDirectory(prefix="desktop lifecycle "))
     self.config = AppConfig.model_validate(
       {
+        "agent_library": make_builtin_agent_library(),
         "model": {},
         "mcp": {},
         "database": {"path": str(Path(root) / "chat.db")},
@@ -34,9 +36,8 @@ class DesktopLifecycleTests(unittest.IsolatedAsyncioTestCase):
     )
 
   async def test_cancel_at_each_initialization_boundary_unwinds_storage_and_locks(self):
-    # External I/O seams: chat schema, checkpoint setup, MCP discovery, Agent
-    # construction, and the recovery SELECT. No replacement runtime/lifecycle.
-    for phase in ("chat", "checkpoint", "mcp", "agent", "recovery"):
+    # 启动边界为聊天库、checkpoint、MCP、Runtime准备及恢复查询；Graph按需创建。
+    for phase in ("chat", "checkpoint", "mcp", "runtime", "recovery"):
       with self.subTest(phase=phase):
         await self.cancel_during(self.config, phase)
       # The owner process is still alive: a new runtime can reuse both stores.
@@ -85,7 +86,7 @@ class DesktopLifecycleTests(unittest.IsolatedAsyncioTestCase):
         target = (
           "shikigen.core.tool_assembly.load_mcp_tools"
           if phase == "mcp"
-          else "shikigen.runtime.composition.create_lead_agent"
+          else "shikigen.runtime.composition.Runtime.prepare_startup"
         )
         patches.enter_context(patch(target, new=blocked))
       control = ControlChannel(io.BytesIO(), io.BytesIO(), "initializing")

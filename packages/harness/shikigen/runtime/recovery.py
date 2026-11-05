@@ -3,8 +3,9 @@
 import asyncio
 import json
 import logging
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 
+from shikigen.contracts.agents import AgentUnavailable
 from shikigen.contracts.events import ApprovalRequired
 from shikigen.contracts.runs import (
   RecoveryUnavailable,
@@ -16,6 +17,7 @@ from shikigen.core.execution import ExecutionRegistry
 from shikigen.core.graph_pause import GraphPauseCollector, InvalidCheckpoint
 from shikigen.persistence import ChatStore
 from shikigen.persistence.database import temporary_storage_error
+from shikigen.runtime.agents import AgentService
 
 if TYPE_CHECKING:
   from shikigen.runtime.runs import RunTransitions
@@ -33,12 +35,12 @@ class RunRecoveryCoordinator:
   def __init__(
     self,
     *,
-    agent: Any,
+    agents: AgentService,
     store: ChatStore,
     executions: ExecutionRegistry,
     transitions: "RunTransitions",
   ) -> None:
-    self._agent = agent
+    self._agents = agents
     self._store = store
     self._executions = executions
     self._transitions = transitions
@@ -133,7 +135,11 @@ class RunRecoveryCoordinator:
         collector = GraphPauseCollector(thread_id)
         collector.checkpoint = required.checkpoint.model_dump(mode="json")
         try:
-          pause = await collector.read_pause(self._agent)
+          agent_id = await self._store.get_thread_agent_id(thread_id)
+          if agent_id is None:
+            raise AgentUnavailable("会话尚未关联智能体，无法装配执行")
+          agent = await self._agents.create_run_agent(agent_id)
+          pause = await collector.read_pause(agent)
         except (InvalidCheckpoint, json.JSONDecodeError):
           logger.warning(
             "approval_checkpoint_corrupt thread_id=%s run_id=%s",
