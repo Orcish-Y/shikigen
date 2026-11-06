@@ -182,6 +182,13 @@ class AgentEditingApiTests(AgentApiFixture):
           [message.content for message in captures[-1] if message.type == "system"],
           ["恢复后的新指令"],
         )
+        raw_configuration = self.read_configuration()
+        raw_configuration["agent_library"]["default_agent_id"] = None
+        raw_configuration["agent_library"]["agents"][0]["is_enabled"] = False
+        self.save_configuration(raw_configuration)
+        self.assertEqual(
+          (await client.get("/api/agents/builtin-assistant")).status_code, 200
+        )
         resumed = await client.post(
           f"/api/threads/{thread}/runs/{run_id}/approval-decisions",
           json={

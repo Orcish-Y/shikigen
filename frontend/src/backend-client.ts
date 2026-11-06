@@ -5,7 +5,7 @@ import type { AnyToolDefinition, ToolDraft, ToolLibraryRead, ToolNameValidation,
 import type {OpenApiPreview, OpenApiSelection} from './openapi-import';
 import type { RJSFSchema } from '@rjsf/utils';
 import type { McpConnectionDraft, McpConnection, McpTransport, McpObservation, McpDiscovery, McpSelection, McpImportedTool } from './mcp-connections';
-import {isAgentToolPreview, type AgentCatalog, type AgentConfigurationRead, type AgentDetail, type AgentEdit} from './agent-management';
+import {isAgentToolPreview, type AgentCatalog, type AgentConfigurationRead, type AgentCreate, type AgentDetail, type AgentEdit} from './agent-management';
 
 export interface Thread {
   id: string;
@@ -198,6 +198,11 @@ export class BackendSession {
   saveAgent(id:string,configuration:AgentEdit,version:string) {
     return this.json<AgentConfigurationRead>(`/api/agents/${encodeURIComponent(id)}`,{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({configuration,version})});
   }
+  async createAgent(draft:AgentCreate) {
+    const result=await this.json<{agent_id:string}>('/api/agents',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(draft)});
+    if(typeof result.agent_id!=='string'||!result.agent_id.trim())throw new Error('创建智能体未返回有效身份');
+    return result;
+  }
   getPythonToolManagementSchema(signal?: AbortSignal) {
     return this.json<{data:RJSFSchema}>('/api/tools/schema/python', {cache:'no-store'}, signal);
   }
@@ -347,8 +352,8 @@ export class BackendSession {
     return page;
   }
 
-  async createThread() {
-    const result = await this.json<{ thread_id: string }>("/api/threads", { method: "POST" });
+  async createThread(agentId?:string) {
+    const result = await this.json<{ thread_id: string }>("/api/threads", { method: "POST", ...(agentId?{headers:{'Content-Type':'application/json'},body:JSON.stringify({agent_id:agentId})}:{}) });
     if (typeof result.thread_id !== "string" || !result.thread_id.trim()) throw new Error("新建会话未返回有效身份");
     return result;
   }

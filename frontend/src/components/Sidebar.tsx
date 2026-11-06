@@ -149,6 +149,7 @@ export function History({
   onSelect,
   onCreate,
   creating = false,
+  newConversationAction,
   pagination,
   usageSummary,
   onInspect,
@@ -162,6 +163,7 @@ export function History({
   onSelect: (id: string) => void;
   onCreate: () => void;
   creating?: boolean;
+  newConversationAction?:ReactNode;
   pagination?: HistoryPagination;
   usageSummary?:ReactNode;
   onInspect:(id:string) => void;
@@ -227,10 +229,10 @@ export function History({
     <aside className="history" aria-label="会话列表">
       <div className="history-heading">
         <h2>会话列表</h2>
-        <button className="secondary-button" onClick={onCreate} disabled={creating}>
+        {newConversationAction??<button className="secondary-button" onClick={onCreate} disabled={creating}>
           <Plus size={14} />
           新建
-        </button>
+        </button>}
       </div>
       <label className="search">
         <MagnifyingGlass size={16} />

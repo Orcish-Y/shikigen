@@ -8,6 +8,7 @@ import { ApprovalDrafts, type ApprovalBackup } from './approval-drafts.ts';
 import { RunEventHistoryReader, emptyEventRead, type EventRead } from './run-event-history.ts';
 import { UsageVerificationCoordinator, emptyUsageVerification, createUsageTargetKey, type UsageVerification } from './usage-verification.ts';
 import { ConversationTitles } from './conversation-titles.ts';
+import type {ConversationAgent} from './agent-management';
 export type { ConversationMessage } from './run-projection.ts';
 
 const THREAD_PAGE_SIZE = 20;
@@ -466,18 +467,18 @@ export class ConversationStore {
     return Boolean(this.visible && this.session && !this.session.signal.aborted && !this.creation && !this.state.listing);
   }
 
-  async create(firstMessage?: MessageDraft) {
+  async create(firstMessage?: MessageDraft, agent?:ConversationAgent) {
     const session = this.session;
     if (!this.canCreate() || !session) return;
     const intent = ++this.intent;
     const creation = this.creation = {};
     this.publishState({ creating: true, notice: null });
     try {
-      const { thread_id } = await session.createThread();
+      const { thread_id } = await session.createThread(agent?.id);
       if (this.creation !== creation || this.session !== session || session.signal.aborted) return;
       if (!this.state.threads.some(thread => thread.id === thread_id)) {
         // 创建响应不提供时间，不制造本地时间冒充服务端事实。
-        this.publishState({ threads: [{ id: thread_id, user_id: null, title: null, created_at: "", updated_at: "", run_id: null, run_status: null }, ...this.state.threads] });
+        this.publishState({ threads: [{ id: thread_id, user_id: null, title: null, created_at: "", updated_at: "", run_id: null, run_status: null,...(agent?{agent_id:agent.id,agent_name:agent.name,agent_icon:agent.icon,agent_is_deleted:false}:{}) }, ...this.state.threads] });
       }
       if (intent === this.intent) {
         if (firstMessage) {
@@ -493,7 +494,8 @@ export class ConversationStore {
       return thread_id;
     } catch (error) {
       if (this.creation !== creation || this.session !== session || session.signal.aborted) return;
-      this.publishState({ notice: `创建结果待确认：${String(error)}。请核对会话列表；不会自动再次创建。` });
+      const rejected=error instanceof BackendRequestError&&[400,404,409,422].includes(error.status);
+      this.publishState({ notice: `${rejected?'创建会话失败':'创建结果待确认'}：${String(error)}。请核对会话列表；不会自动再次创建。` });
       await this.loadThreads();
     } finally {
       if (this.creation === creation) {

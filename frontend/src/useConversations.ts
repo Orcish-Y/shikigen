@@ -11,6 +11,7 @@ import { captureConversationExport, collectExportRunOutcomes } from './conversat
 import { appendTaskExample, displayConversationTitle } from './conversation-titles';
 import { presentConversationTime } from './conversation-time';
 import { useConversationTime } from './useConversationTime';
+import type {ConversationAgent} from './agent-management';
 
 /** 在 App 中挂载，工作台卸载或 BackendSession 换代不会重建会话所有者。 */
 export function useConversations(session: BackendSession | null, previewMode = false, visible = true) {
@@ -79,6 +80,7 @@ export function useConversations(session: BackendSession | null, previewMode = f
       setPreview(conversations => [conversation, ...conversations]);
       setPreviewId(conversation.id);
     },
+    createWithAgent:(agent:ConversationAgent)=>store.create(undefined,agent),
     send: (message: string) => store.send(message),
     submission: state.submissions[activeId],
     confirmSend: (seq:number, id:string) => store.confirmSend(seq, id),

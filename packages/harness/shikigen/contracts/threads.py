@@ -2,11 +2,18 @@
 
 from typing import TypedDict
 
+from pydantic import BaseModel, ConfigDict, Field
+
 from shikigen.contracts.runs import RunStatus
 
 
 class InvalidThreadCursor(ValueError):
   """游标无法解释为本版本的会话排序边界。"""
+
+
+class ThreadCreate(BaseModel):
+  model_config = ConfigDict(extra="forbid")
+  agent_id: str | None = Field(default=None, min_length=1)
 
 
 class ThreadSummary(TypedDict):

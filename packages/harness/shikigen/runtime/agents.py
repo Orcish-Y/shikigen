@@ -1,10 +1,14 @@
 """智能体配置读写与单次运行装配；不替换共享 Runtime。"""
 
+from typing import Literal
+from uuid import uuid4
+
 from shikigen.app_config import AppConfig
 from shikigen.contracts.agents import (
   AgentCatalog,
   AgentConfiguration,
   AgentConfigurationRead,
+  AgentCreate,
   AgentDetail,
   AgentEdit,
   AgentLibraryConfig,
@@ -45,13 +49,25 @@ class AgentService:
 
   @staticmethod
   def _require_configuration(
-    library: AgentLibraryConfig, agent_id: str
+    library: AgentLibraryConfig,
+    agent_id: str,
+    *,
+    purpose: Literal[
+      "configuration", "new_execution", "continuation"
+    ] = "configuration",
   ) -> AgentConfiguration:
+    """统一查找配置，并按用途检查存在、删除与启用状态。"""
     configuration = next(
       (agent for agent in library.agents if agent.id == agent_id), None
     )
     if configuration is None or configuration.is_deleted:
+      if purpose == "new_execution":
+        raise AgentUnavailable("所选智能体不存在或已删除")
+      if purpose == "continuation":
+        raise AgentUnavailable("所属智能体已删除，无法继续执行")
       raise AgentNotFound("Agent not found")
+    if purpose == "new_execution" and not configuration.is_enabled:
+      raise AgentUnavailable("所选智能体已停用")
     return configuration
 
   def _build_tool_preview(
@@ -147,12 +163,19 @@ class AgentService:
     snapshot = await self._store.read_snapshot()
     return {agent.id: agent for agent in snapshot.library.agents}
 
-  async def require_available(self, agent_id: str) -> None:
+  async def get_default_agent_id(self) -> str | None:
     snapshot = await self._store.read_snapshot()
-    try:
-      self._require_configuration(snapshot.library, agent_id)
-    except AgentNotFound:
-      raise AgentUnavailable("所属智能体已删除，无法继续执行") from None
+    return snapshot.library.default_agent_id
+
+  async def resolve_agent(
+    self,
+    agent_id: str,
+    *,
+    purpose: Literal["new_execution", "continuation"],
+  ) -> AgentConfiguration:
+    """按指定身份与执行用途解析配置，不选择默认智能体。"""
+    snapshot = await self._store.read_snapshot()
+    return self._require_configuration(snapshot.library, agent_id, purpose=purpose)
 
   async def save_agent(
     self, agent_id: str, draft: AgentEdit, version: str
@@ -179,6 +202,33 @@ class AgentService:
       global_model_name=self._config.model.default,
     )
 
+  async def create_agent(self, draft: AgentCreate) -> str:
+    agent_id = str(uuid4())
+
+    def append_agent_configuration(library: AgentLibraryConfig) -> AgentLibraryConfig:
+      if draft.source_agent_id is None:
+        configuration = AgentConfiguration(
+          id=agent_id,
+          is_builtin=False,
+          delegation_enabled=False,
+          **draft.configuration.model_dump(),
+        )
+      else:
+        source = self._require_configuration(library, draft.source_agent_id)
+        configuration = AgentConfiguration.model_validate(
+          {
+            **source.model_dump(),
+            **draft.configuration.model_dump(exclude_unset=True),
+            "id": agent_id,
+            "is_builtin": False,
+            "is_deleted": False,
+          }
+        )
+      return library.model_copy(update={"agents": [*library.agents, configuration]})
+
+    await self._store.update_configuration(draft.version, append_agent_configuration)
+    return agent_id
+
   async def create_run_agent(self, agent_id: str):
     snapshot = await self._store.read_snapshot()
     configuration = self._require_configuration(snapshot.library, agent_id)
@@ -189,10 +239,17 @@ class AgentService:
         )
       }
     )
+    # 非空集合的稳定引用装配由工具选择票接入；空集合必须直接生效。
+    tool_registry = (
+      self._runtime_tool_registry if configuration.tools else ToolRegistry()
+    )
     return await self._graph_factory(
       config=config,
-      tool_registry=self._runtime_tool_registry,
-      middlewares=[build_approval_middleware(self._runtime_tool_registry.names)],
+      tool_registry=tool_registry,
+      middlewares=[build_approval_middleware(tool_registry.names)]
+      if tool_registry.names
+      else [],
       checkpointer=self._checkpointer,
       system_prompt=configuration.system_prompt,
+      delegation_enabled=configuration.delegation_enabled,
     )

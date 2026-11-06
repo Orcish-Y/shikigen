@@ -482,7 +482,7 @@ class RunService:
     async def start() -> RunExecution:
       agent_id = await self._store.get_thread_agent_id(thread_id)
       if agent_id is not None:
-        await self._agents.require_available(agent_id)
+        await self._agents.resolve_agent(agent_id, purpose="new_execution")
       # 持久取消先释放产品槽位，但旧 Graph 必须退出后才能使用同一 checkpoint。
       for previous in self._executions.for_thread(thread_id):
         run = await self._read_run(thread_id, previous.run_id)
@@ -532,7 +532,7 @@ class RunService:
       run = await self._read_run(thread_id, run_id)
       agent_id = await self._store.get_thread_agent_id(thread_id)
       if agent_id is not None:
-        await self._agents.require_available(agent_id)
+        await self._agents.resolve_agent(agent_id, purpose="continuation")
       if run["status"] != "interrupted":
         raise ApprovalConflict("Run is not waiting for approval; read current facts")
       previous = self._executions.get(thread_id, run_id)

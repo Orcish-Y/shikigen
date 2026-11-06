@@ -44,6 +44,7 @@ export interface AgentEdit {name:string;icon:string|null;description:string;syst
 export interface AgentConfiguration extends Omit<AgentPreview,'model_name'|'tools'|'model_provider'|'approval_tools'|'goal_max_continuations'> {model_name:string|null;tools:AgentToolReference[]}
 export interface AgentConfigurationRead {configuration:AgentConfiguration;version:string;global_model_name:string}
 export interface AgentDetail extends AgentConfigurationRead {data:AgentPreview}
+export interface AgentCreate {configuration:AgentEdit;version:string;source_agent_id?:string}
 export function editAgent(configuration:AgentConfiguration):AgentEdit {
   const {name,icon,description,system_prompt,model_name}=configuration;
   return {name,icon,description,system_prompt,model_name};

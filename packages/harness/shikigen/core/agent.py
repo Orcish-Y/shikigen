@@ -32,6 +32,7 @@ async def create_lead_agent(
   *,
   task_tool_registry: ToolRegistry | None = None,
   config: AppConfig | None = None,
+  delegation_enabled: bool = True,
 ) -> CompiledStateGraph[Any, AgentRunContext, Any, Any]:
   """从配置创建模型和工具并组装 Agent。
 
@@ -54,10 +55,10 @@ async def create_lead_agent(
   )
 
   tools = _tool_registry.list()
-  task_tool = build_task_tool(
-    model, _task_tool_registry, subagents=resolved_config.subagents
-  )
-  tools.append(task_tool)  # 将 task 工具添加到工具列表中
+  if delegation_enabled:
+    tools.append(
+      build_task_tool(model, _task_tool_registry, subagents=resolved_config.subagents)
+    )
 
   agent_middlewares: list[AgentMiddleware[Any, AgentRunContext]] = [
     GoalMiddleware(evaluator=GoalEvaluator(model)),

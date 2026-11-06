@@ -2,7 +2,7 @@ from typing import Annotated
 
 from fastapi import APIRouter, HTTPException, Query, Request, Response
 from shikigen.contracts.runs import StorageConflict
-from shikigen.contracts.threads import InvalidThreadCursor, ThreadPage
+from shikigen.contracts.threads import InvalidThreadCursor, ThreadCreate, ThreadPage
 from shikigen.runtime import Runtime
 
 from app.routes.queries import query_response_policy
@@ -39,10 +39,14 @@ async def get_thread(
   response_description="新会话的 ID",
   tags=["Threads"],
 )
-async def create_thread(request: Request) -> dict[str, str]:
+async def create_thread(
+  request: Request, body: ThreadCreate | None = None
+) -> dict[str, str]:
   runtime: Runtime = request.app.state.runtime
   try:
-    thread_id = await runtime.threads.create_thread()
+    thread_id = await runtime.threads.create_thread(
+      agent_id=body.agent_id if body else None
+    )
   except StorageConflict as error:
     raise HTTPException(status_code=409, detail=str(error)) from error
   return {"thread_id": thread_id}

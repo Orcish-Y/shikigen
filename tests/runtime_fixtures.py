@@ -29,7 +29,13 @@ def add(a: int, b: int) -> int:
 
 
 async def deterministic_agent(
-  *, config, middlewares, checkpointer, tool_registry, system_prompt=None
+  *,
+  config,
+  middlewares,
+  checkpointer,
+  tool_registry,
+  system_prompt=None,
+  delegation_enabled=True,
 ):
   model = ToolModel(
     responses=[

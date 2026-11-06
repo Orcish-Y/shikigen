@@ -15,21 +15,24 @@ const {default:userEvent}=await import('@testing-library/user-event');
 const {useConversations}=await import('../src/useConversations.ts');
 const {Composer, Conversation}=await import('../src/components/Conversation.tsx');
 const {BackendClient}=await import('../src/backend-client.ts');
+const {NewConversationButton}=await import('../src/components/agents/NewConversationButton.tsx');
 
 beforeEach(() => browser.window.localStorage.clear());
 afterEach(cleanup);
 const instant='2026-10-24T00:00:00Z';
 const existing={id:'existing', title:'历史会话', user_id:null, created_at:instant, updated_at:instant, run_id:null, run_status:null};
 
-function Workspace({session, visible=true}) {
+function Workspace({session, visible=true, withAgentSelection=false}) {
   const conversations=useConversations(session, false, visible);
   return React.createElement(React.Fragment, null,
-    React.createElement('button', {onClick:()=>void conversations.create(), disabled:!conversations.canCreate}, '新建'),
+    withAgentSelection?React.createElement(NewConversationButton,{session,disabled:!conversations.canCreate,onCreate:agent=>void conversations.createWithAgent(agent),onManage:()=>{}}):React.createElement('button', {onClick:()=>void conversations.create(), disabled:!conversations.canCreate}, '新建'),
+    React.createElement('output',{'aria-label':'所属智能体'},conversations.active.agent?.name??''),
     conversations.sessions.map(conversation => React.createElement('button', {
       key:conversation.id, onClick:()=>conversations.select(conversation.id), 'aria-current':conversations.activeId===conversation.id,
     }, conversation.title)),
     React.createElement('output', {'aria-label':'当前会话'}, conversations.activeId),
     conversations.error && React.createElement('p', {role:'alert'}, conversations.error),
+    conversations.notice && React.createElement('p',{role:'status'},conversations.notice),
     React.createElement(Conversation, {session:conversations.active, readState:conversations.historyState,
       factsReady:conversations.readingFactsReady, visible, onView:()=>{},
       onSuggestion:text=>conversations.appendExample(conversations.activeId, text)}),
@@ -46,7 +49,7 @@ async function until(predicate) {
   }
   assert.fail('新会话页面未就绪');
 }
-function fixture(t, respond) {
+function fixture(t, respond, withAgentSelection=false) {
   const requests=[];
   const client=new BackendClient(async (url, init) => {
     const path=new URL(url).pathname;
@@ -56,7 +59,7 @@ function fixture(t, respond) {
     return path==='/api/threads' ? Response.json({data:[existing], next_cursor:null}) : Response.json({data:[]});
   });
   client.update({revision:1, startup_id:'dom', base_url:'http://127.0.0.1:45200', state:'ready', can_retry:false, error:null});
-  const workspace=render(React.createElement(Workspace, {session:client.session}));
+  const workspace=render(React.createElement(Workspace, {session:client.session,withAgentSelection}));
   t.after(() => act(() => {workspace.unmount(); client.update(null);}));
   return {client, requests, workspace, user:userEvent.setup({document:browser.window.document, delay:null})};
 }
@@ -75,6 +78,52 @@ test('带失效选中缓存启动仍展示欢迎页，示例只追加草稿且�
   assert.equal(screen.getByLabelText('当前会话').textContent, '');
   assert.deepEqual(requests.map(request=>request.path), ['/api/threads']);
   assert.equal(screen.queryByRole('alert'), null);
+});
+
+const agentDefault={id:'default',name:'日常助手',description:'处理日常问题',icon:'🤖',system_prompt:null,model_name:'fixture',model_provider:'openai',tools:[],delegation_enabled:false,is_builtin:false,is_enabled:true,is_deleted:false,approval_tools:[],goal_max_continuations:5};
+const agentOther={...agentDefault,id:'other',name:'翻译助手',description:'翻译文字',icon:'🌐'};
+
+test('下拉只显示启用项并创建固定归属会话，主按钮继续使用默认项',async t=>{
+  const threads=[];
+  const {requests,user}=fixture(t,(path,init)=>{
+    if(path==='/api/agents')return Response.json({data:[agentDefault,agentOther,{...agentOther,id:'disabled',name:'停用助手',is_enabled:false}],default_agent_id:'default'});
+    if(path==='/api/threads'&&init.method==='POST'){
+      const {agent_id}=JSON.parse(init.body),agent=agent_id==='other'?agentOther:agentDefault;
+      const id=`thread-${threads.length}`;threads.unshift({...existing,id,agent_id,agent_name:agent.name,agent_icon:agent.icon});
+      return Response.json({thread_id:id});
+    }
+    if(path==='/api/threads')return Response.json({data:threads,next_cursor:null});
+  },true);
+  await until(()=>requests.some(request=>request.path==='/api/threads')&&!screen.getByRole('button',{name:'选择智能体开聊'}).disabled);
+  await user.click(screen.getByRole('button',{name:'选择智能体开聊'}));
+  const option=await screen.findByRole('menuitem',{name:/翻译助手/});
+  assert.ok(screen.getByRole('menuitem',{name:/日常助手.*默认/}));
+  assert.equal(screen.queryByRole('menuitem',{name:/停用助手/}),null);
+  await user.click(option);
+  await until(()=>screen.getByLabelText('所属智能体').textContent==='翻译助手');
+  assert.equal(screen.getByLabelText('当前会话').textContent,'thread-0');
+  await user.click(screen.getByRole('button',{name:'新建'}));
+  await until(()=>screen.getByLabelText('所属智能体').textContent==='日常助手');
+  assert.deepEqual(requests.filter(request=>request.method==='POST').map(request=>request.body),[{agent_id:'other'},{agent_id:'default'}]);
+  assert.equal(requests.some(request=>request.method==='PUT'),false);
+});
+
+for(const isUnknown of [false,true])test(`创建会话${isUnknown?'响应丢失':'明确失败'}保留原会话，读取核对且不重复创建`,async t=>{
+  const {requests,user}=fixture(t,(path,init)=>{
+    if(path==='/api/agents')return Response.json({data:[agentDefault,agentOther],default_agent_id:'default'});
+    if(path==='/api/threads'&&init.method==='POST'){
+      if(isUnknown)throw new Error('响应丢失');
+      return Response.json({detail:'所选智能体已停用'},{status:409});
+    }
+  },true);
+  await user.click(await screen.findByRole('button',{name:'历史会话'}));
+  await until(()=>screen.getByLabelText('当前会话').textContent==='existing');
+  await user.click(screen.getByRole('button',{name:'选择智能体开聊'}));
+  await user.click(await screen.findByRole('menuitem',{name:/翻译助手/}));
+  await until(()=>requests.filter(request=>request.path==='/api/threads'&&request.method==='GET').length>=2&&!screen.getByRole('button',{name:'新建'}).disabled);
+  assert.equal(screen.getByLabelText('当前会话').textContent,'existing');
+  assert.equal(requests.filter(request=>request.method==='POST').length,1);
+  assert.ok(screen.getByText(isUnknown?/创建结果待确认：/:/创建会话失败：/));
 });
 
 test('侧栏列表慢或失败时欢迎页和草稿仍可使用', async t => {

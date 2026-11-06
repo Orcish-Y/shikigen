@@ -40,6 +40,8 @@ import { TitleBar } from './components/TitleBar';
 import {AgentsWorkspace} from './components/agents/AgentsWorkspace';
 import type {AgentEditorHandle} from './components/agents/AgentEditor';
 import {ConversationAgentBadge} from './components/agents/ConversationAgentBadge';
+import {NewConversationButton} from './components/agents/NewConversationButton';
+import type {AgentPreview} from './agent-management';
 
 export default function App() {
   const backend = useBackendState();
@@ -212,11 +214,11 @@ function Workspace({ session, conversations }: {
       else openSidebar('history');
     });
   }
-  function createSession() {
+  function createSession(agent?:AgentPreview) {
     if (!conversations.canCreate) return;
     leaveTools(() => {
       setPage('chat');timeline.current?.rememberReadingPosition();
-      void conversations.create();closeFileOpen(); setCancelTarget(null);
+      if(agent)void conversations.createWithAgent(agent);else void conversations.create();closeFileOpen(); setCancelTarget(null);
       setMobilePanel(null);setOverlay(null);
     });
   }
@@ -268,6 +270,7 @@ function Workspace({ session, conversations }: {
   const history = <History sessions={sessions} activeId={activeId} query={query} onQuery={setQuery}
     readingPosition={historyReadingPosition} isVisible={layout.isDesktop || mobilePanel === 'history'}
     onSelect={selectConversation} onCreate={createSession} creating={!conversations.canCreate}
+    newConversationAction={<NewConversationButton session={session} disabled={!conversations.canCreate} onCreate={createSession} onManage={()=>navigate('agents')}/>}
     pagination={conversations.pagination} onInspect={inspectConversation}
     usageSummary={<RunUsage isCompact run={conversations.run} snapshotRead={conversations.observationView.snapshotRead}
       verification={conversations.observationView.usageVerification} onContinue={conversations.continueUsageVerification} onReload={conversations.reload}

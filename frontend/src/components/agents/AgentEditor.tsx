@@ -35,23 +35,27 @@ const styles=stylex.create({
   checkbox:{display:'flex',alignItems:'center',gap:8,fontSize:13},
 });
 export interface AgentEditorHandle {requestLeave:(action:()=>void)=>void}
-export type AgentEditorSession=Pick<BackendSession,'getAgent'|'saveAgent'>;
+export type AgentEditorSession=Pick<BackendSession,'getAgent'|'saveAgent'> & Partial<Pick<BackendSession,'createAgent'>>;
 
-export function AgentEditor({session,initial,preview,onSaved,onExit,ref}:{
+export function AgentEditor({session,initial,preview,sourceAgentId,onCreated,onSaved,onExit,ref}:{
   session:AgentEditorSession;initial:AgentConfigurationRead;preview:AgentPreview;
+  sourceAgentId?:string;
   onSaved:(configuration:AgentConfigurationRead)=>Promise<void>;onExit:()=>void;ref?:Ref<AgentEditorHandle>;
+  onCreated:(agentId:string)=>void;
 }) {
   const [draft,setDraft]=useState<AgentEdit>(()=>editAgent(initial.configuration));
   const [savedDraft,setSavedDraft]=useState(()=>editAgent(initial.configuration));
   const [version,setVersion]=useState(initial.version);
+  const isNew=!initial.configuration.id;
   const [busy,setBusy]=useState(false);
   const [isSaveResultUnknown,setSaveResultUnknown]=useState(false);
   const [error,setError]=useState<string|null>(null);
+  const [creationError,setCreationError]=useState<string|null>(null);
   const [notice,setNotice]=useState<string|null>(null);
   const [isPromptPreview,setPromptPreview]=useState(false);
   const [leaveFn,setLeaveFn]=useState<(()=>void)|null>(null);
   const form=useRef<HTMLFormElement>(null);
-  const dirty=JSON.stringify(draft)!==JSON.stringify(savedDraft);
+  const dirty=isNew||JSON.stringify(draft)!==JSON.stringify(savedDraft);
   function requestLeave(action:()=>void) {if(busy)return;if(dirty||isSaveResultUnknown)setLeaveFn(()=>action);else action();}
   useImperativeHandle(ref,()=>({requestLeave}));
   function updateDraftField<K extends keyof AgentEdit>(field:K,value:AgentEdit[K]) {setDraft(current=>({...current,[field]:value}));setNotice(null);}
@@ -63,8 +67,19 @@ export function AgentEditor({session,initial,preview,onSaved,onExit,ref}:{
     if(busy||isSaveResultUnknown||!form.current?.reportValidity())return false;
     if(!draft.name.trim()||draft.model_name!==null&&!draft.model_name.trim()){setError('名称与指定模型名称不能为空白。');return false;}
     setBusy(true);setError(null);setNotice(null);
-    try {await acceptSaved(await session.saveAgent(initial.configuration.id,draft,version));return true;}
+    try {
+      if(isNew){
+        if(!session.createAgent)throw new Error('当前连接不支持创建智能体');
+        const {agent_id}=await session.createAgent({configuration:draft,version,source_agent_id:sourceAgentId});
+        onCreated(agent_id);
+      } else await acceptSaved(await session.saveAgent(initial.configuration.id,draft,version));
+      return true;
+    }
     catch(failure) {
+      if(isNew){
+        const message=`创建智能体失败：${failure instanceof Error?failure.message:String(failure)}`;
+        setError(message);setCreationError(message);setLeaveFn(null);return false;
+      }
       const rejected=failure instanceof BackendRequestError && [400,404,409,422].includes(failure.status);
       setSaveResultUnknown(!rejected);setError(`${rejected?'保存失败':'保存结果待核实'}：${failure instanceof Error?failure.message:String(failure)}`);return false;
     } finally {setBusy(false);}
@@ -72,14 +87,18 @@ export function AgentEditor({session,initial,preview,onSaved,onExit,ref}:{
   async function verifySaveResult() {
     if(busy)return;setBusy(true);
     try {
+      if(isNew){
+        const latest=await session.getAgent('builtin-assistant');setVersion(latest.version);setError(null);setNotice('最新配置已读取，草稿已保留；请核对列表后再保存。');
+        return;
+      }
       const result=await session.getAgent(initial.configuration.id);
       if(JSON.stringify(editAgent(result.configuration))===JSON.stringify(draft))await acceptSaved(result);
-      else {setSavedDraft(editAgent(result.configuration));setSaveResultUnknown(false);setVersion(result.version);setError(null);setNotice('本次修改尚未保存，草稿已保留；请核对后再保存。');}
+      else {setSavedDraft(editAgent(result.configuration));setSaveResultUnknown(false);setVersion(result.version);setError(null);setNotice('本次修改尚未保存，草稿已保留；请核对后再保存。');await onSaved(result);}
     } catch(failure){setError(`核实失败：${String(failure)}`);} finally{setBusy(false);}
   }
   return <section {...stylex.props(styles.editor)} aria-label="智能体编辑器">
-    <header {...stylex.props(styles.toolbar)}><Button variant="ghost" disabled={busy} onClick={()=>requestLeave(onExit)}><ArrowLeft/>返回预览</Button><strong {...stylex.props(styles.editorTitle)} title={draft.name}>{draft.name}</strong><span {...stylex.props(styles.spacer)}/>{dirty&&<span {...stylex.props(styles.note)}>未保存</span>}<Button disabled={busy||isSaveResultUnknown} onClick={()=>void saveAgentConfiguration()}><FloppyDisk/>{busy?'正在保存…':'保存智能体'}</Button></header>
-    {error&&<p {...stylex.props(styles.feedback)} role="alert">{error}</p>}
+    <header {...stylex.props(styles.toolbar)}><Button variant="ghost" disabled={busy} onClick={()=>requestLeave(onExit)}><ArrowLeft/>{isNew?'取消新建':'返回预览'}</Button><strong {...stylex.props(styles.editorTitle)} title={draft.name}>{draft.name}</strong><span {...stylex.props(styles.spacer)}/>{dirty&&<span {...stylex.props(styles.note)}>未保存</span>}<Button disabled={busy||isSaveResultUnknown} onClick={()=>void saveAgentConfiguration()}><FloppyDisk/>{busy?'正在保存…':'保存智能体'}</Button></header>
+    {error&&!creationError&&<p {...stylex.props(styles.feedback)} role="alert">{error}</p>}
     {notice&&<p {...stylex.props(styles.feedback)} role="status">{notice}</p>}
     {(isSaveResultUnknown||error)&&<div {...stylex.props(styles.feedback)}><Button disabled={busy} onClick={()=>void verifySaveResult()}>{isSaveResultUnknown?'核实保存结果':'读取最新配置'}</Button></div>}
     <form ref={form} {...stylex.props(styles.body)} onSubmit={event=>{event.preventDefault();void saveAgentConfiguration();}}>
@@ -100,6 +119,7 @@ export function AgentEditor({session,initial,preview,onSaved,onExit,ref}:{
         </div>
       </div>
     </form>
+    {creationError&&<Overlay title="创建智能体失败" onClose={()=>setCreationError(null)}><p {...stylex.props(styles.feedback)} role="alert">{creationError}</p><div {...stylex.props(styles.actions)}><Button onClick={()=>setCreationError(null)}>继续编辑</Button></div></Overlay>}
     {leaveFn&&<Overlay title="未保存的智能体配置" onClose={()=>setLeaveFn(null)}><p {...stylex.props(styles.feedback)}>保存或放弃本次修改后离开。</p><div {...stylex.props(styles.actions)}><Button disabled={busy||isSaveResultUnknown} onClick={()=>void saveAgentConfiguration().then(success=>{if(success){setLeaveFn(null);leaveFn();}})}>保存并离开</Button><Button variant="outline" disabled={busy} onClick={()=>{setLeaveFn(null);leaveFn();}}>放弃并离开</Button><Button variant="ghost" disabled={busy} onClick={()=>setLeaveFn(null)}>继续编辑</Button></div></Overlay>}
   </section>;
 }

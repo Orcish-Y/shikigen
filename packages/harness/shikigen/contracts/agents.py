@@ -123,6 +123,10 @@ class AgentWrite(BaseModel):
   version: str
 
 
+class AgentCreate(AgentWrite):
+  source_agent_id: str | None = None
+
+
 class AgentConfigurationRead(BaseModel):
   configuration: AgentConfiguration
   version: str

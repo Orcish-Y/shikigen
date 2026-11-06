@@ -1,12 +1,19 @@
 """已保存智能体的列表、详情与配置保存。"""
 
 from fastapi import APIRouter, Request, Response
-from shikigen.contracts.agents import AgentCatalog, AgentDetail, AgentWrite
+from shikigen.contracts.agents import AgentCatalog, AgentCreate, AgentDetail, AgentWrite
 from shikigen.runtime import Runtime
 
 from app.routes.queries import query_response_policy
 
 router = APIRouter(prefix="/api/agents", tags=["Agents"])
+
+
+@router.post("")
+async def create_agent(body: AgentCreate, request: Request) -> dict[str, str]:
+  runtime: Runtime = request.app.state.runtime
+  agent_id = await runtime.lifecycle.accept(runtime.agents.create_agent(body))
+  return {"agent_id": agent_id}
 
 
 @router.put("/{agent_id}")
