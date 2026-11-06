@@ -83,7 +83,7 @@ class AgentLibraryConfig(BaseModel):
         or default_agent.is_deleted
         or not default_agent.is_enabled
       ):
-        raise ValueError("The default agent must exist and be available")
+        raise ValueError("默认智能体必须存在、已启用且未删除，请检查配置")
     return self
 
 
@@ -98,6 +98,7 @@ class AgentPreview(AgentConfiguration):
 class AgentCatalog(BaseModel):
   data: list[AgentPreview]
   default_agent_id: str | None
+  version: str
 
 
 class AgentEdit(BaseModel):
@@ -108,6 +109,7 @@ class AgentEdit(BaseModel):
   description: str = ""
   system_prompt: str | None = None
   model_name: str | None = None
+  is_enabled: bool = True
 
   @field_validator("name", "model_name")
   @classmethod
@@ -127,10 +129,23 @@ class AgentCreate(AgentWrite):
   source_agent_id: str | None = None
 
 
+class AgentDefaultWrite(BaseModel):
+  model_config = ConfigDict(extra="forbid")
+  agent_id: str
+  version: str
+
+
+class AgentAvailabilityWrite(BaseModel):
+  model_config = ConfigDict(extra="forbid")
+  is_enabled: bool
+  version: str
+
+
 class AgentConfigurationRead(BaseModel):
   configuration: AgentConfiguration
   version: str
   global_model_name: str
+  default_agent_id: str | None
 
 
 class AgentDetail(AgentConfigurationRead):

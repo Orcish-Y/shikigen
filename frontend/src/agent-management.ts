@@ -37,15 +37,15 @@ export interface AgentPreview {
   goal_max_continuations:number;
 }
 
-export interface AgentCatalog {data:AgentPreview[]; default_agent_id:string | null}
+export interface AgentCatalog {data:AgentPreview[]; default_agent_id:string | null;version:string}
 export interface ConversationAgent {id:string; name:string; icon:string | null; is_deleted?:boolean}
 
-export interface AgentEdit {name:string;icon:string|null;description:string;system_prompt:string|null;model_name:string|null}
+export interface AgentEdit {name:string;icon:string|null;description:string;system_prompt:string|null;model_name:string|null;is_enabled:boolean}
 export interface AgentConfiguration extends Omit<AgentPreview,'model_name'|'tools'|'model_provider'|'approval_tools'|'goal_max_continuations'> {model_name:string|null;tools:AgentToolReference[]}
-export interface AgentConfigurationRead {configuration:AgentConfiguration;version:string;global_model_name:string}
+export interface AgentConfigurationRead {configuration:AgentConfiguration;version:string;global_model_name:string;default_agent_id:string|null}
 export interface AgentDetail extends AgentConfigurationRead {data:AgentPreview}
 export interface AgentCreate {configuration:AgentEdit;version:string;source_agent_id?:string}
 export function editAgent(configuration:AgentConfiguration):AgentEdit {
-  const {name,icon,description,system_prompt,model_name}=configuration;
-  return {name,icon,description,system_prompt,model_name};
+  const {name,icon,description,system_prompt,model_name,is_enabled}=configuration;
+  return {name,icon,description,system_prompt,model_name,is_enabled};
 }

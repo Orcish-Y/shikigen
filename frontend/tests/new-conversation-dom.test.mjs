@@ -83,10 +83,31 @@ test('带失效选中缓存启动仍展示欢迎页，示例只追加草稿且�
 const agentDefault={id:'default',name:'日常助手',description:'处理日常问题',icon:'🤖',system_prompt:null,model_name:'fixture',model_provider:'openai',tools:[],delegation_enabled:false,is_builtin:false,is_enabled:true,is_deleted:false,approval_tools:[],goal_max_continuations:5};
 const agentOther={...agentDefault,id:'other',name:'翻译助手',description:'翻译文字',icon:'🌐'};
 
+for(const isEnabled of [true,false])test(`没有默认且${isEnabled?'有启用项':'全部停用'}时入口提示和管理导航正确`,async()=>{
+  let managed=0,created=0;
+  const session={listAgents:async()=>({data:[{...agentDefault,is_enabled:isEnabled}],default_agent_id:null,version:'v1'})};
+  render(React.createElement(NewConversationButton,{session,disabled:false,onCreate:()=>created++,onManage:()=>managed++}));
+  const button=await screen.findByRole('button',{name:isEnabled?'选择智能体':'暂无可用智能体'});
+  fireEvent.click(button);
+  await screen.findByRole('menuitem',{name:'管理智能体'});
+  assert.equal(Boolean(screen.queryByRole('menuitem',{name:/日常助手/})),isEnabled);
+  assert.equal(created,0);
+  fireEvent.click(screen.getByRole('menuitem',{name:'管理智能体'}));
+  assert.equal(managed,1);
+});
+
+test('默认配置错误显示原因并阻止自动使用其他智能体',async t=>{
+  const {user,requests}=fixture(t,path=>path==='/api/agents'?Response.json({version:'v1',data:[agentOther],default_agent_id:'missing'}):undefined,true);
+  assert.match((await screen.findByRole('alert')).textContent,/默认智能体不存在/);
+  await user.click(screen.getByRole('button',{name:'新建'}));
+  await screen.findByRole('menuitem',{name:'管理智能体'});
+  assert.equal(requests.filter(request=>request.method==='POST').length,0);
+});
+
 test('下拉只显示启用项并创建固定归属会话，主按钮继续使用默认项',async t=>{
   const threads=[];
   const {requests,user}=fixture(t,(path,init)=>{
-    if(path==='/api/agents')return Response.json({data:[agentDefault,agentOther,{...agentOther,id:'disabled',name:'停用助手',is_enabled:false}],default_agent_id:'default'});
+    if(path==='/api/agents')return Response.json({version:'v1',data:[agentDefault,agentOther,{...agentOther,id:'disabled',name:'停用助手',is_enabled:false}],default_agent_id:'default'});
     if(path==='/api/threads'&&init.method==='POST'){
       const {agent_id}=JSON.parse(init.body),agent=agent_id==='other'?agentOther:agentDefault;
       const id=`thread-${threads.length}`;threads.unshift({...existing,id,agent_id,agent_name:agent.name,agent_icon:agent.icon});
@@ -110,7 +131,7 @@ test('下拉只显示启用项并创建固定归属会话，主按钮继续使�
 
 for(const isUnknown of [false,true])test(`创建会话${isUnknown?'响应丢失':'明确失败'}保留原会话，读取核对且不重复创建`,async t=>{
   const {requests,user}=fixture(t,(path,init)=>{
-    if(path==='/api/agents')return Response.json({data:[agentDefault,agentOther],default_agent_id:'default'});
+    if(path==='/api/agents')return Response.json({version:'v1',data:[agentDefault,agentOther],default_agent_id:'default'});
     if(path==='/api/threads'&&init.method==='POST'){
       if(isUnknown)throw new Error('响应丢失');
       return Response.json({detail:'所选智能体已停用'},{status:409});

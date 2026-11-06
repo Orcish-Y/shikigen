@@ -27,19 +27,22 @@ class ThreadService:
     agent_id: str | None = None,
   ) -> str:
     async def create() -> str:
-      resolved_agent_id = (
-        agent_id if agent_id is not None else await self._agents.get_default_agent_id()
-      )
-      if resolved_agent_id is None:
-        raise AgentUnavailable("未指定默认智能体，请选择智能体")
-      configuration = await self._agents.resolve_agent(
-        resolved_agent_id, purpose="new_execution"
-      )
-      thread_id = uuid.uuid4().hex
-      await self._store.create_thread(
-        thread_id, user_id=user_id, title=title, agent_id=configuration.id
-      )
-      return thread_id
+      async with self._agents.coordinate_execution():
+        resolved_agent_id = (
+          agent_id
+          if agent_id is not None
+          else await self._agents.get_default_agent_id()
+        )
+        if resolved_agent_id is None:
+          raise AgentUnavailable("未指定默认智能体，请选择智能体")
+        configuration = await self._agents.resolve_agent(
+          resolved_agent_id, purpose="new_execution"
+        )
+        thread_id = uuid.uuid4().hex
+        await self._store.create_thread(
+          thread_id, user_id=user_id, title=title, agent_id=configuration.id
+        )
+        return thread_id
 
     return await self._lifecycle.accept(create())
 

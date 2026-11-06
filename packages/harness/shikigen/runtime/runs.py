@@ -481,8 +481,6 @@ class RunService:
   async def start_run(self, thread_id: str, message: str) -> RunExecution:
     async def start() -> RunExecution:
       agent_id = await self._store.get_thread_agent_id(thread_id)
-      if agent_id is not None:
-        await self._agents.resolve_agent(agent_id, purpose="new_execution")
       # 持久取消先释放产品槽位，但旧 Graph 必须退出后才能使用同一 checkpoint。
       for previous in self._executions.for_thread(thread_id):
         run = await self._read_run(thread_id, previous.run_id)
@@ -490,11 +488,14 @@ class RunService:
           await self._coordinator.drain(previous)
       run_id = uuid.uuid4().hex
       entry = HumanMessage(id=uuid.uuid4().hex, content=replace_surrogates(message))
-      created = await self._transitions.create_run(
-        run_id=run_id,
-        thread_id=thread_id,
-        entry_message=entry,
-      )
+      async with self._agents.coordinate_execution():
+        if agent_id is not None:
+          await self._agents.resolve_agent(agent_id, purpose="new_execution")
+        created = await self._transitions.create_run(
+          run_id=run_id,
+          thread_id=thread_id,
+          entry_message=entry,
+        )
       try:
         if agent_id is None:
           raise AgentUnavailable("会话尚未关联智能体，无法装配执行")

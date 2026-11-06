@@ -6,6 +6,8 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from threading import RLock
 
+from pydantic import ValidationError
+
 from shikigen.app_config import AppConfig
 from shikigen.contracts.agents import (
   AgentConfigurationUnavailable,
@@ -50,6 +52,11 @@ class AgentStore:
         if configuration is None:
           raise AgentConfigurationUnavailable("智能体配置尚未初始化")
         library = AgentLibraryConfig.model_validate(configuration)
+      except ValidationError as error:
+        reasons = "；".join(
+          failure["msg"].removeprefix("Value error, ") for failure in error.errors()
+        )
+        raise AgentConfigurationUnavailable(f"智能体配置无效：{reasons}") from None
       except (OSError, ValueError, UnicodeError):
         raise AgentConfigurationUnavailable(
           "无法读取有效的智能体配置，请修复配置文件后重试"

@@ -175,7 +175,7 @@ export class BackendSession {
   }
   async listAgents(signal?:AbortSignal) {
     const catalog=await this.json<AgentCatalog>('/api/agents',{cache:'no-store'},signal);
-    if (!catalog || !Array.isArray(catalog.data) || !(catalog.default_agent_id===null || typeof catalog.default_agent_id==='string')) throw new Error('智能体列表格式无效');
+    if (!catalog || !Array.isArray(catalog.data) || typeof catalog.version!=='string' || !catalog.version || !(catalog.default_agent_id===null || typeof catalog.default_agent_id==='string')) throw new Error('智能体列表格式无效');
     const identities=new Set<string>();
     for (const agent of catalog.data) {
       if (!agent || typeof agent.id!=='string' || !agent.id.trim() || identities.has(agent.id)
@@ -189,8 +189,18 @@ export class BackendSession {
         || !Number.isSafeInteger(agent.goal_max_continuations) || agent.goal_max_continuations<0) throw new Error('智能体配置格式无效');
       identities.add(agent.id);
     }
-    if (catalog.default_agent_id!==null && !identities.has(catalog.default_agent_id)) throw new Error('默认智能体关联无效');
+    if (catalog.default_agent_id!==null) {
+      const defaultAgent=catalog.data.find(agent=>agent.id===catalog.default_agent_id);
+      if(!defaultAgent||defaultAgent.is_deleted)throw new Error('默认智能体不存在或已删除，请检查配置');
+      if(!defaultAgent.is_enabled)throw new Error('默认智能体已停用，请检查配置');
+    }
     return catalog;
+  }
+  setDefaultAgent(agentId:string,version:string) {
+    return this.json<AgentCatalog>('/api/agents/default',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({agent_id:agentId,version})});
+  }
+  setAgentEnabled(agentId:string,isEnabled:boolean,version:string) {
+    return this.json<AgentCatalog>(`/api/agents/${encodeURIComponent(agentId)}`,{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({is_enabled:isEnabled,version})});
   }
   getAgent(id:string,signal?:AbortSignal) {
     return this.json<AgentDetail>(`/api/agents/${encodeURIComponent(id)}`,{cache:'no-store'},signal);

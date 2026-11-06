@@ -64,7 +64,8 @@ class AgentApiFixture(unittest.IsolatedAsyncioTestCase):
     draft = {
       key: value
       for key, value in configuration_snapshot["configuration"].items()
-      if key in {"name", "icon", "description", "system_prompt", "model_name"}
+      if key
+      in {"name", "icon", "description", "system_prompt", "model_name", "is_enabled"}
     }
     draft.update(changes)
     response = await client.put(

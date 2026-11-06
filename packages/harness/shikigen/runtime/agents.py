@@ -1,5 +1,7 @@
 """智能体配置读写与单次运行装配；不替换共享 Runtime。"""
 
+import asyncio
+from contextlib import asynccontextmanager
 from typing import Literal
 from uuid import uuid4
 
@@ -23,7 +25,7 @@ from shikigen.core.approval import APPROVAL_POLICY, build_approval_middleware
 from shikigen.core.tool_assembly import create_builtin_registry
 from shikigen.core.tool_registry import ToolRegistry
 from shikigen.middleware.goal_middleware import DEFAULT_MAX_CONTINUATIONS
-from shikigen.persistence.agent_store import AgentStore
+from shikigen.persistence.agent_store import AgentLibrarySnapshot, AgentStore
 from shikigen.tools.tool_library import ToolLibrary, ToolLibraryError
 
 
@@ -39,6 +41,7 @@ class AgentService:
     checkpointer=None,
   ):
     self._store = store
+    self._admission_lock = asyncio.Lock()
     self._config = config
     self._tool_library = tool_library
     self._graph_factory = graph_factory
@@ -46,6 +49,12 @@ class AgentService:
     self._runtime_tool_registry = (
       tool_registry if tool_registry is not None else create_builtin_registry()
     )
+
+  @asynccontextmanager
+  async def coordinate_execution(self):
+    """配置变化与新执行的校验、接收提交互斥；不覆盖后台执行。"""
+    async with self._admission_lock:
+      yield
 
   @staticmethod
   def _require_configuration(
@@ -139,14 +148,17 @@ class AgentService:
       for configuration in configurations
     ]
 
-  async def list_agents(self) -> AgentCatalog:
-    snapshot = await self._store.read_snapshot()
+  async def _build_catalog(self, snapshot: AgentLibrarySnapshot) -> AgentCatalog:
     return AgentCatalog(
       data=await self._build_previews(
         [agent for agent in snapshot.library.agents if not agent.is_deleted]
       ),
       default_agent_id=snapshot.library.default_agent_id,
+      version=snapshot.version,
     )
+
+  async def list_agents(self) -> AgentCatalog:
+    return await self._build_catalog(await self._store.read_snapshot())
 
   async def get_agent(self, agent_id: str) -> AgentDetail:
     snapshot = await self._store.read_snapshot()
@@ -156,6 +168,7 @@ class AgentService:
       configuration=configuration,
       version=snapshot.version,
       global_model_name=self._config.model.default,
+      default_agent_id=snapshot.library.default_agent_id,
       preview=preview,
     )
 
@@ -185,6 +198,7 @@ class AgentService:
       replacement = AgentConfiguration.model_validate(
         {**configuration.model_dump(), **draft.model_dump()}
       )
+      self._require_nondefault_for_disable(library, replacement)
       return library.model_copy(
         update={
           "agents": [
@@ -193,14 +207,51 @@ class AgentService:
         }
       )
 
-    snapshot = await self._store.update_configuration(
-      version, replace_agent_configuration
-    )
+    async with self.coordinate_execution():
+      snapshot = await self._store.update_configuration(
+        version, replace_agent_configuration
+      )
     return AgentConfigurationRead(
       configuration=self._require_configuration(snapshot.library, agent_id),
       version=snapshot.version,
       global_model_name=self._config.model.default,
+      default_agent_id=snapshot.library.default_agent_id,
     )
+
+  @staticmethod
+  def _require_nondefault_for_disable(
+    library: AgentLibraryConfig, configuration: AgentConfiguration
+  ) -> None:
+    if library.default_agent_id == configuration.id and not configuration.is_enabled:
+      raise AgentUnavailable("默认智能体不能停用，请先切换默认智能体")
+
+  async def set_default_agent(self, agent_id: str, version: str) -> AgentCatalog:
+    def change_default(library: AgentLibraryConfig) -> AgentLibraryConfig:
+      self._require_configuration(library, agent_id, purpose="new_execution")
+      return library.model_copy(update={"default_agent_id": agent_id})
+
+    async with self.coordinate_execution():
+      snapshot = await self._store.update_configuration(version, change_default)
+    return await self._build_catalog(snapshot)
+
+  async def set_agent_enabled(
+    self, agent_id: str, is_enabled: bool, version: str
+  ) -> AgentCatalog:
+    def change_availability(library: AgentLibraryConfig) -> AgentLibraryConfig:
+      configuration = self._require_configuration(library, agent_id)
+      replacement = configuration.model_copy(update={"is_enabled": is_enabled})
+      self._require_nondefault_for_disable(library, replacement)
+      return library.model_copy(
+        update={
+          "agents": [
+            replacement if agent.id == agent_id else agent for agent in library.agents
+          ]
+        }
+      )
+
+    async with self.coordinate_execution():
+      snapshot = await self._store.update_configuration(version, change_availability)
+    return await self._build_catalog(snapshot)
 
   async def create_agent(self, draft: AgentCreate) -> str:
     agent_id = str(uuid4())

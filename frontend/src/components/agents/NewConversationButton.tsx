@@ -27,7 +27,15 @@ export function NewConversationButton({session,disabled,onCreate,onManage}:{
   const root=useRef<HTMLDivElement>(null),toggle=useRef<HTMLButtonElement>(null);
   const requestController=useRef<AbortController|null>(null);
   const currentSession=useRef(session);currentSession.current=session;
-  useEffect(()=>{setCatalog(null);setIsOpen(false);setError(null);setIsLoading(false);return()=>requestController.current?.abort();},[session]);
+  useEffect(()=>{
+    setCatalog(null);setIsOpen(false);setError(null);setIsLoading(Boolean(session));
+    const controller=new AbortController();requestController.current=controller;
+    if(session)void session.listAgents(controller.signal).then(result=>{
+      if(!controller.signal.aborted)setCatalog(result);
+    }).catch(failure=>{if(!controller.signal.aborted)setError(`读取智能体失败：${String(failure)}`);})
+      .finally(()=>{if(!controller.signal.aborted)setIsLoading(false);});
+    return()=>requestController.current?.abort();
+  },[session]);
   useEffect(()=>{
     if(!isOpen)return;
     root.current?.querySelector<HTMLButtonElement>('[role="menuitem"]')?.focus();
@@ -43,6 +51,7 @@ export function NewConversationButton({session,disabled,onCreate,onManage}:{
       if(controller.signal.aborted||currentSession.current!==selectedSession)return;
       setCatalog(result);
       const defaultAgent=result.data.find(agent=>agent.id===result.default_agent_id&&agent.is_enabled);
+      if(result.default_agent_id!==null&&!defaultAgent)throw new Error('默认智能体不存在、已停用或已删除，请检查配置');
       if(shouldCreateDefault&&defaultAgent){setIsOpen(false);onCreate(defaultAgent);}
       else setIsOpen(true);
     }catch(failure){if(!controller.signal.aborted&&currentSession.current===selectedSession){setError(`读取智能体失败：${String(failure)}`);setIsOpen(true);}}
@@ -57,7 +66,8 @@ export function NewConversationButton({session,disabled,onCreate,onManage}:{
       choices[next]?.focus();
     }
   }}>
-    <div {...stylex.props(styles.buttons)}><Button variant="outline" size="sm" disabled={disabled||isLoading||!session} onClick={()=>void readAgents(true)}><Plus/>{isLoading?'读取中…':catalog?.default_agent_id===null?'选择智能体':'新建'}</Button><Button ref={toggle} variant="outline" size="icon-sm" aria-label="选择智能体开聊" aria-haspopup="menu" aria-expanded={isOpen} disabled={disabled||isLoading||!session} onClick={()=>isOpen?setIsOpen(false):void readAgents(false)}><CaretDown/></Button></div>
+    <div {...stylex.props(styles.buttons)}><Button variant="outline" size="sm" disabled={disabled||isLoading||!session} onClick={()=>void readAgents(true)}><Plus/>{isLoading?'读取中…':catalog&&!available.length?'暂无可用智能体':catalog?.default_agent_id===null?'选择智能体':'新建'}</Button><Button ref={toggle} variant="outline" size="icon-sm" aria-label="选择智能体开聊" aria-haspopup="menu" aria-expanded={isOpen} disabled={disabled||isLoading||!session} onClick={()=>isOpen?setIsOpen(false):void readAgents(false)}><CaretDown/></Button></div>
+    {error&&!isOpen&&<p role="alert" {...stylex.props(styles.feedback)}>{error}</p>}
     {isOpen&&<div role="menu" aria-label="选择新会话智能体" {...stylex.props(styles.menu)}>
       {error&&<div {...stylex.props(styles.feedback)}><p role="alert">{error}</p><Button variant="ghost" onClick={()=>void readAgents(false)}>重试读取智能体</Button></div>}
       {available.map(agent=><Button key={agent.id} role="menuitem" variant="ghost" xstyle={styles.choice} onClick={()=>{setIsOpen(false);onCreate(agent);}}><span aria-hidden="true">{agent.icon||'🤖'}</span><span {...stylex.props(styles.details)}><strong>{agent.name}</strong>{agent.description&&<span {...stylex.props(styles.description)}>{agent.description}</span>}{agent.id===catalog?.default_agent_id&&<span {...stylex.props(styles.defaultTag)}>默认</span>}</span></Button>)}

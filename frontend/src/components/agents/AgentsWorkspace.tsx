@@ -10,6 +10,7 @@ import {Button} from '../ui/button';
 import {Input} from '../ui/input';
 import {controlStyles} from '../ui/control-styles';
 import {CopyContent} from '../ContentViewer';
+import {useAgentActions} from './useAgentActions';
 import {AgentEditor,type AgentEditorHandle,type AgentEditorSession} from './AgentEditor';
 
 const styles = stylex.create({
@@ -140,6 +141,8 @@ export function AgentsWorkspace({session,onNavigation,ref}:{session:ManagementSe
   const [isPreviewLoading,setIsPreviewLoading]=useState(false);
   const [reload,setReload]=useState(0);
   const [isListVisible,setIsListVisible]=useState(true);
+  const actions=useAgentActions(session,catalog=>setCatalog(catalog));
+  const isActionBlocked=actions.isPending||actions.isResultUnknown;
   useEffect(()=>{
     const controller=new AbortController();
     editorRequestId.current++;
@@ -161,13 +164,13 @@ export function AgentsWorkspace({session,onNavigation,ref}:{session:ManagementSe
     .sort((left,right)=>Number(right.id===catalog?.default_agent_id)-Number(left.id===catalog?.default_agent_id));
   const selectedAgent=catalog?.data.find(agent=>agent.id===selectedId);
   async function openEditor() {
-    if(!session?.getAgent||!selectedAgent)return;
+    if(isActionBlocked||!session?.getAgent||!selectedAgent)return;
     const selectedSession=session,agentId=selectedAgent.id,requestId=++editorRequestId.current;
     try {const result=await session.getAgent(agentId);if(editorRequestId.current===requestId&&currentSession.current===selectedSession&&selectedIdRef.current===agentId){setEditorError(null);setEditor({...result,preview:result.data??selectedAgent});}}
     catch(failure){if(editorRequestId.current===requestId&&currentSession.current===selectedSession)setEditorError(`读取配置失败：${String(failure)}`);}
   }
   async function openNewEditor(source?:AgentPreview) {
-    if(!session?.getAgent||!session.createAgent)return;
+    if(isActionBlocked||!session?.getAgent||!session.createAgent)return;
     const selectedSession=session,previousId=selectedIdRef.current,requestId=++editorRequestId.current;
     setIsPreviewLoading(false);
     try {
@@ -184,8 +187,8 @@ export function AgentsWorkspace({session,onNavigation,ref}:{session:ManagementSe
   function exitEditor() {
     setEditor(null);setIsListVisible(false);
     if(!session)return;
-    const selectedSession=session;
-    void session.listAgents().then(result=>{if(currentSession.current===selectedSession){setCatalog(result);setEditorError(null);}}).catch(failure=>{if(currentSession.current===selectedSession)setEditorError(`预览读取失败，现有内容可能已过期：${String(failure)}`);});
+    const selectedSession=session,requestId=++editorRequestId.current;
+    void session.listAgents().then(result=>{if(currentSession.current===selectedSession&&editorRequestId.current===requestId){setCatalog(result);setEditorError(null);}}).catch(failure=>{if(currentSession.current===selectedSession&&editorRequestId.current===requestId)setEditorError(`预览读取失败，现有内容可能已过期：${String(failure)}`);});
   }
   async function openCreatedPreview(agentId:string) {
     if(!session?.getAgent||currentSession.current!==session)return;
@@ -194,21 +197,21 @@ export function AgentsWorkspace({session,onNavigation,ref}:{session:ManagementSe
     try {
       const result=await session.getAgent(agentId);
       if(currentSession.current!==selectedSession||editorRequestId.current!==requestId)return;
-      setCatalog(current=>current?{...current,data:current.data.some(agent=>agent.id===agentId)?current.data.map(agent=>agent.id===agentId?result.data:agent):[...current.data,result.data]}:current);
+      setCatalog(current=>current?{...current,version:result.version,default_agent_id:result.default_agent_id,data:current.data.some(agent=>agent.id===agentId)?current.data.map(agent=>agent.id===agentId?result.data:agent):[...current.data,result.data]}:current);
     } catch(failure){if(currentSession.current===selectedSession&&editorRequestId.current===requestId)setEditorError(`读取智能体详情失败：${String(failure)}`);}
     finally{if(currentSession.current===selectedSession&&editorRequestId.current===requestId)setIsPreviewLoading(false);}
   }
-  if(editor&&session?.getAgent&&session.saveAgent)return <AgentEditor ref={editorRef} session={session as AgentEditorSession} initial={editor} preview={editor.preview} sourceAgentId={editor.sourceAgentId} onExit={exitEditor} onCreated={agentId=>void openCreatedPreview(agentId)} onSaved={async result=>{
+  if(editor&&session?.getAgent&&session.saveAgent)return <AgentEditor ref={editorRef} session={session as AgentEditorSession} initial={editor} preview={editor.preview} sourceAgentId={editor.sourceAgentId} defaultAgentId={catalog?.default_agent_id??null} onCatalogChanged={catalog=>{if(currentSession.current===session)setCatalog(catalog);}} onExit={exitEditor} onCreated={agentId=>void openCreatedPreview(agentId)} onSaved={async result=>{
     if(currentSession.current!==session)return;
     const preview={...editor.preview,...result.configuration,tools:editor.preview.tools,model_name:result.configuration.model_name??result.global_model_name};
     setEditor(current=>current?{...current,...result,preview}:current);setSelectedId(result.configuration.id);
-    setCatalog(current=>current?{...current,data:current.data.some(agent=>agent.id===result.configuration.id)?current.data.map(agent=>agent.id===result.configuration.id?preview:agent):[...current.data,preview]}:current);
+    setCatalog(current=>current?{...current,version:result.version,default_agent_id:result.default_agent_id??current.default_agent_id,data:current.data.some(agent=>agent.id===result.configuration.id)?current.data.map(agent=>agent.id===result.configuration.id?preview:agent):[...current.data,preview]}:current);
   }}/>;
   return <div {...stylex.props(styles.workspace)}>
     <aside {...stylex.props(styles.library,!isListVisible && styles.mobileHidden)} aria-label="智能体列表">
       <header {...stylex.props(styles.libraryHeader)}>
         <h2 {...stylex.props(styles.heading)}>{onNavigation && <Button variant="ghost" size="icon-sm" xstyle={styles.mobileOnly} aria-label="打开菜单" onClick={onNavigation}><List/></Button>}智能体</h2>
-        {session?.createAgent&&<Button disabled={isLoading||!catalog} onClick={()=>void openNewEditor()}>新建智能体</Button>}
+        {session?.createAgent&&<Button disabled={isLoading||!catalog||isActionBlocked} onClick={()=>void openNewEditor()}>新建智能体</Button>}
         <Input type="search" aria-label="搜索智能体" placeholder="搜索名称或说明…" value={query} onChange={event=>setQuery(event.target.value)}/>
         <label {...stylex.props(styles.filter)}>启用状态<select aria-label="启用状态" {...stylex.props(controlStyles.field,styles.select)} value={enabledFilter} onChange={event=>setEnabledFilter(event.target.value)}>
           <option value="all">全部</option><option value="enabled">已启用</option><option value="disabled">已停用</option>
@@ -223,15 +226,26 @@ export function AgentsWorkspace({session,onNavigation,ref}:{session:ManagementSe
           <span {...stylex.props(styles.description)}>{agent.description || '未设置说明'}</span>
           <AgentTags agent={agent} isDefault={agent.id===catalog?.default_agent_id}/>
         </Button>
+        {session?.setAgentEnabled&&<Button variant="ghost" size="sm" aria-label={`${agent.is_enabled?'停用':'启用'}${agent.name}`} disabled={isActionBlocked||agent.id===catalog?.default_agent_id} title={agent.id===catalog?.default_agent_id?'请先切换默认智能体':undefined} onClick={()=>void actions.performAction(()=>session.setAgentEnabled!(agent.id,!agent.is_enabled,catalog!.version),agent.is_enabled?'智能体已停用。':'智能体已启用。')}>{agent.is_enabled?'停用':'启用'}</Button>}
       </li>)}</ul>
       {catalog && !catalog.data.length && <p {...stylex.props(styles.message)} role="status">暂无智能体。</p>}
       {catalog && catalog.data.length>0 && !matches.length && <p {...stylex.props(styles.message)} role="status">没有匹配的智能体。</p>}
       <footer {...stylex.props(styles.footer)}><span>{catalog ? `${catalog.data.filter(agent=>agent.is_enabled).length} / ${catalog.data.length} 项已启用` : '已保存配置'}</span>
-        <Button variant="ghost" size="sm" disabled={isLoading || !session} onClick={()=>setReload(value=>value+1)}>刷新</Button></footer>
+        <Button variant="ghost" size="sm" disabled={isLoading || !session || isActionBlocked} onClick={()=>setReload(value=>value+1)}>刷新</Button></footer>
     </aside>
     <section {...stylex.props(styles.preview,isListVisible && styles.mobileHidden)} aria-label="智能体预览">
-      <header {...stylex.props(styles.toolbar)}><Button variant="ghost" size="icon-sm" xstyle={styles.mobileOnly} aria-label="返回智能体列表" onClick={()=>setIsListVisible(true)}><ArrowLeft/></Button><span>智能体 / {selectedAgent?.name || '选择智能体'}</span>{selectedAgent&&session?.getAgent&&session.saveAgent&&<Button variant="outline" onClick={()=>void openEditor()}>编辑智能体</Button>}{selectedAgent&&session?.createAgent&&<Button variant="outline" onClick={()=>void openNewEditor(selectedAgent)}>复制智能体</Button>}</header>
+      <header {...stylex.props(styles.toolbar)}><Button variant="ghost" size="icon-sm" xstyle={styles.mobileOnly} aria-label="返回智能体列表" onClick={()=>setIsListVisible(true)}><ArrowLeft/></Button><span>智能体 / {selectedAgent?.name || '选择智能体'}</span>{selectedAgent&&session?.getAgent&&session.saveAgent&&<Button variant="outline" disabled={isActionBlocked} onClick={()=>void openEditor()}>编辑智能体</Button>}{selectedAgent&&session?.createAgent&&<Button variant="outline" disabled={isActionBlocked} onClick={()=>void openNewEditor(selectedAgent)}>复制智能体</Button>}</header>
       {editorError&&<p {...stylex.props(styles.message)} role="alert">{editorError}</p>}
+      {actions.error&&<p {...stylex.props(styles.message)} role="alert">{actions.error}</p>}
+      {actions.notice&&<p {...stylex.props(styles.message)} role="status">{actions.notice}</p>}
+      {actions.error&&<Button disabled={actions.isPending} onClick={()=>void actions.verifyResult()}>{actions.isResultUnknown?'核实操作结果':'读取最新状态'}</Button>}
+      {selectedAgent&&catalog&&<div {...stylex.props(styles.tags)}>
+        {session?.setDefaultAgent&&<Button variant="outline" disabled={isActionBlocked||!selectedAgent.is_enabled||selectedAgent.id===catalog.default_agent_id} title={!selectedAgent.is_enabled?'已停用的智能体不能设为默认':undefined} onClick={()=>void actions.performAction(()=>session.setDefaultAgent!(selectedAgent.id,catalog.version),'已设置默认智能体。')}>{selectedAgent.id===catalog.default_agent_id?'默认智能体':'设为默认智能体'}</Button>}
+        {session?.setAgentEnabled&&<Button variant="outline" disabled={isActionBlocked||selectedAgent.id===catalog.default_agent_id} onClick={()=>void actions.performAction(()=>session.setAgentEnabled!(selectedAgent.id,!selectedAgent.is_enabled,catalog.version),selectedAgent.is_enabled?'智能体已停用。':'智能体已启用。')}>{selectedAgent.is_enabled?'停用智能体':'启用智能体'}</Button>}
+        {selectedAgent.id===catalog.default_agent_id&&<p {...stylex.props(styles.note)}>默认智能体不能停用或删除，请先切换默认智能体。</p>}
+        {!selectedAgent.is_enabled&&<p {...stylex.props(styles.note)}>已停用的智能体不能设为默认。</p>}
+        {actions.isPending&&<p role="status">正在提交…</p>}
+      </div>}
       {editorError&&selectedId&&!selectedAgent&&<Button variant="outline" onClick={()=>void openCreatedPreview(selectedId)}>重试读取智能体详情</Button>}
       {isPreviewLoading ? <p {...stylex.props(styles.message)} role="status">正在读取智能体详情…</p> : selectedAgent ? <AgentDetails agent={selectedAgent} isDefault={selectedAgent.id===catalog?.default_agent_id}/>
         : <p {...stylex.props(styles.message)}>{catalog?.default_agent_id===null ? '未指定默认智能体，请从列表选择。' : '选择智能体，查看已保存配置。'}</p>}

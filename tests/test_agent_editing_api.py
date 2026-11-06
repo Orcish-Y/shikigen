@@ -386,7 +386,12 @@ class AgentEditingApiTests(AgentApiFixture):
         field: configuration_snapshot["configuration"][field]
         for field in ("name", "icon", "description", "system_prompt", "model_name")
       }
-      for changes in ({"name": "  "}, {"model_name": " "}, {"is_enabled": False}):
+      for changes, expected_status in (
+        ({"name": "  "}, 422),
+        ({"model_name": " "}, 422),
+        ({"is_builtin": False}, 422),
+        ({"is_enabled": False}, 409),
+      ):
         response = await client.put(
           "/api/agents/builtin-assistant",
           json={
@@ -394,7 +399,7 @@ class AgentEditingApiTests(AgentApiFixture):
             "version": configuration_snapshot["version"],
           },
         )
-        self.assertEqual(response.status_code, 422, response.text)
+        self.assertEqual(response.status_code, expected_status, response.text)
         self.assertEqual(self.config_path.read_bytes(), original)
       await self.update_agent(client, description="已保存说明")
       response = await client.put(
