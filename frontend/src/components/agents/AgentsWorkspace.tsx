@@ -4,7 +4,8 @@ import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import {ArrowLeft, List, Robot} from '@phosphor-icons/react';
 import type {BackendSession} from '../../backend-client';
-import type {AgentCatalog, AgentConfigurationRead, AgentPreview, AgentToolPreview} from '../../agent-management';
+import {hasSameToolIdentity,type ToolPreview} from '../../tool-catalog';
+import type {AgentCatalog, AgentConfigurationRead, AgentPreview} from '../../agent-management';
 import {theme} from '../../theme.stylex';
 import {Button} from '../ui/button';
 import {Input} from '../ui/input';
@@ -54,7 +55,7 @@ const styles = stylex.create({
   mobileOnly:{display:{default:'none','@media (max-width: 767px)':'inline-flex'}},
 });
 
-const toolKindLabels:Record<NonNullable<AgentToolPreview['kind']>,string>={native:'本地函数',http:'HTTP',python:'Python 脚本',mcp:'MCP'};
+const toolKindLabels:Record<NonNullable<ToolPreview['kind']>,string>={native:'本地函数',http:'HTTP',python:'Python 脚本',mcp:'MCP'};
 
 function AgentTags({agent,isDefault}:{agent:AgentPreview;isDefault:boolean}) {
   return <div {...stylex.props(styles.tags)}>
@@ -64,7 +65,7 @@ function AgentTags({agent,isDefault}:{agent:AgentPreview;isDefault:boolean}) {
   </div>;
 }
 
-function AgentDetails({agent,isDefault}:{agent:AgentPreview;isDefault:boolean}) {
+function AgentDetails({agent,isDefault,onOpenToolLibrary}:{agent:AgentPreview;isDefault:boolean;onOpenToolLibrary?:()=>void}) {
   const hasPrompt=Boolean(agent.system_prompt?.trim());
   return <div {...stylex.props(styles.body)}>
     <section {...stylex.props(styles.summary)} aria-label="智能体概览">
@@ -96,6 +97,7 @@ function AgentDetails({agent,isDefault}:{agent:AgentPreview;isDefault:boolean}) 
           <div {...stylex.props(styles.panelBody)}>{agent.tools.length
             ? <ul {...stylex.props(styles.toolList)}>{agent.tools.map(tool=><li key={`${tool.catalog}:${tool.id}`} {...stylex.props(styles.toolEntry)}>
               <code {...stylex.props(styles.toolName)}>{tool.name}</code>
+              {tool.display_name&&tool.display_name!==tool.name&&<span>{tool.display_name}</span>}
               <div {...stylex.props(styles.tags)} aria-label={`${tool.name} 的分类`}>
                 <span {...stylex.props(styles.tag)}>{tool.catalog==='runtime' ? '运行时目录' : '工具库'}</span>
                 {tool.kind && <span {...stylex.props(styles.tag)}>{toolKindLabels[tool.kind]}</span>}
@@ -103,7 +105,8 @@ function AgentDetails({agent,isDefault}:{agent:AgentPreview;isDefault:boolean}) 
               </div>
               {tool.unavailable_reason && <p {...stylex.props(styles.note)}>{tool.unavailable_reason}</p>}
             </li>)}</ul>
-            : <p {...stylex.props(styles.description)}>未选择普通工具</p>}</div>
+            : <p {...stylex.props(styles.description)}>未选择普通工具</p>}
+            {agent.tools.some(tool=>tool.unavailable_reason)&&onOpenToolLibrary&&<Button variant="outline" onClick={onOpenToolLibrary}>前往工具库处理</Button>}</div>
         </section>
         <section {...stylex.props(styles.panel)} aria-label="固定子智能体委派">
           <header {...stylex.props(styles.panelHeading)}><h2 {...stylex.props(styles.panelTitle)}>固定子智能体委派</h2></header>
@@ -123,7 +126,7 @@ function AgentDetails({agent,isDefault}:{agent:AgentPreview;isDefault:boolean}) 
 
 type ManagementSession=Pick<BackendSession,'listAgents'> & Partial<AgentEditorSession>;
 type EditorState=AgentConfigurationRead & {preview:AgentPreview;sourceAgentId?:string};
-export function AgentsWorkspace({session,onNavigation,ref}:{session:ManagementSession | null;onNavigation?:()=>void;ref?:Ref<AgentEditorHandle>}) {
+export function AgentsWorkspace({session,onNavigation,onOpenToolLibrary,ref}:{session:ManagementSession | null;onNavigation?:()=>void;onOpenToolLibrary?:()=>void;ref?:Ref<AgentEditorHandle>}) {
   const editorRef=useRef<AgentEditorHandle>(null);
   const editorRequestId=useRef(0);
   const [editor,setEditor]=useState<EditorState|null>(null);
@@ -201,9 +204,10 @@ export function AgentsWorkspace({session,onNavigation,ref}:{session:ManagementSe
     } catch(failure){if(currentSession.current===selectedSession&&editorRequestId.current===requestId)setEditorError(`读取智能体详情失败：${String(failure)}`);}
     finally{if(currentSession.current===selectedSession&&editorRequestId.current===requestId)setIsPreviewLoading(false);}
   }
-  if(editor&&session?.getAgent&&session.saveAgent)return <AgentEditor ref={editorRef} session={session as AgentEditorSession} initial={editor} preview={editor.preview} sourceAgentId={editor.sourceAgentId} defaultAgentId={catalog?.default_agent_id??null} onCatalogChanged={catalog=>{if(currentSession.current===session)setCatalog(catalog);}} onExit={exitEditor} onCreated={agentId=>void openCreatedPreview(agentId)} onSaved={async result=>{
+  if(editor&&session?.getAgent&&session.saveAgent)return <AgentEditor ref={editorRef} session={session as AgentEditorSession} initial={editor} preview={editor.preview} sourceAgentId={editor.sourceAgentId} defaultAgentId={catalog?.default_agent_id??null} onCatalogChanged={catalog=>{if(currentSession.current===session)setCatalog(catalog);}} onOpenToolLibrary={onOpenToolLibrary} onExit={exitEditor} onCreated={agentId=>void openCreatedPreview(agentId)} onSaved={async result=>{
     if(currentSession.current!==session)return;
-    const preview={...editor.preview,...result.configuration,tools:editor.preview.tools,model_name:result.configuration.model_name??result.global_model_name};
+    const tools=result.configuration.tools.map(reference=>editor.preview.tools.find(tool=>hasSameToolIdentity(tool,reference))??{...reference,kind:null,tags:[],unavailable_reason:null});
+    const preview={...editor.preview,...result.configuration,tools,model_name:result.configuration.model_name??result.global_model_name};
     setEditor(current=>current?{...current,...result,preview}:current);setSelectedId(result.configuration.id);
     setCatalog(current=>current?{...current,version:result.version,default_agent_id:result.default_agent_id??current.default_agent_id,data:current.data.some(agent=>agent.id===result.configuration.id)?current.data.map(agent=>agent.id===result.configuration.id?preview:agent):[...current.data,preview]}:current);
   }}/>;
@@ -247,7 +251,7 @@ export function AgentsWorkspace({session,onNavigation,ref}:{session:ManagementSe
         {actions.isPending&&<p role="status">正在提交…</p>}
       </div>}
       {editorError&&selectedId&&!selectedAgent&&<Button variant="outline" onClick={()=>void openCreatedPreview(selectedId)}>重试读取智能体详情</Button>}
-      {isPreviewLoading ? <p {...stylex.props(styles.message)} role="status">正在读取智能体详情…</p> : selectedAgent ? <AgentDetails agent={selectedAgent} isDefault={selectedAgent.id===catalog?.default_agent_id}/>
+      {isPreviewLoading ? <p {...stylex.props(styles.message)} role="status">正在读取智能体详情…</p> : selectedAgent ? <AgentDetails agent={selectedAgent} isDefault={selectedAgent.id===catalog?.default_agent_id} onOpenToolLibrary={onOpenToolLibrary}/>
         : <p {...stylex.props(styles.message)}>{catalog?.default_agent_id===null ? '未指定默认智能体，请从列表选择。' : '选择智能体，查看已保存配置。'}</p>}
     </section>
   </div>;

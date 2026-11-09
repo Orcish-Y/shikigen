@@ -298,7 +298,7 @@ function Workspace({ session, conversations }: {
             <ExtensionsWorkspace ref={extensionsWorkspace} session={session} onView={openContent}/>
           </main>}
           {page === 'agents' && <main className="tools-workspace" tabIndex={-1}>
-            <AgentsWorkspace ref={agentsWorkspace} session={session} onNavigation={()=>openSidebar('navigation')}/>
+            <AgentsWorkspace ref={agentsWorkspace} session={session} onNavigation={()=>openSidebar('navigation')} onOpenToolLibrary={()=>navigate('extensions')}/>
           </main>}
           <main className="chat-workspace" tabIndex={-1} hidden={page !== 'chat'}>
             <div className="chat-toolbar">

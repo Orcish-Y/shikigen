@@ -90,7 +90,7 @@ const schema={type:'object',required:['display_name','command'],properties:{disp
 function sessionFixture() {
   return {
     getToolManagementSchema:async()=>({data:{type:'object',properties:{display_name:{type:'string',title:'工具名称'},name:{type:'string',title:'调用名称'},url:{type:'string',title:'URL'}}}}),
-    listTools:async()=>({data:[],version:'v1',reserved_names:[]}),getMcpConnectionSchema:async()=>({data:schema}),
+    listLibraryTools:async()=>({data:[],version:'v1',reserved_names:[]}),getMcpConnectionSchema:async()=>({data:schema}),
     listMcpConnections:async()=>({data:[connection],version:'v1'}),getMcpConnection:async()=>({data:connection,version:'v1'}),validateToolName:async()=>({data:{valid:true}}),
   };
 }
@@ -134,7 +134,7 @@ test('从 MCP 详情经工具接入菜单跳转 MCP 不被工具激活覆盖', a
 test('从 MCP 切回工具重新读取工具库，发现入库后的新工具立即可见', async () => {
   const session=sessionFixture();
   let library=[];
-  session.listTools=async()=>({data:library,version:'v2',reserved_names:[]});
+  session.listLibraryTools=async()=>({data:library,version:'v2',reserved_names:[]});
   workspace({session});
   await waitForCreation('新建 HTTP 工具');
   fireEvent.click(tab('MCP'));
@@ -232,11 +232,11 @@ for (const [creationLabel,categoryLabel,detailLabel] of [
 
 test('切换扩展分类时保留已加载数量和列表，不重新显示加载占位',async () => {
   const session=sessionFixture();
-  const readTools=session.listTools;
+  const readTools=session.listLibraryTools;
   const readConnections=session.listMcpConnections;
   let shouldDelayReads=false;
   const pendingLibraryReads=new Promise(()=>{});
-  session.listTools=()=>shouldDelayReads ? pendingLibraryReads : readTools();
+  session.listLibraryTools=()=>shouldDelayReads ? pendingLibraryReads : readTools();
   session.listMcpConnections=()=>shouldDelayReads ? pendingLibraryReads : readConnections();
   workspace({session});
   await waitForCreation('新建 HTTP 工具');
@@ -277,10 +277,10 @@ test('在 MCP、工具和 SKILL 间切换不重复加载 schema，也不清空�
 
 test('切回工具时静默更新列表，不插入加载提示',async () => {
   const session=sessionFixture();
-  const readTools=session.listTools;
+  const readTools=session.listLibraryTools;
   let shouldDelayReads=false;
   const pendingLibraryReads=new Promise(()=>{});
-  session.listTools=()=>shouldDelayReads ? pendingLibraryReads : readTools();
+  session.listLibraryTools=()=>shouldDelayReads ? pendingLibraryReads : readTools();
   workspace({session});
   await waitForCreation('新建 HTTP 工具');
   fireEvent.click(tab('MCP'));
@@ -312,11 +312,11 @@ test('首次 MCP schema 尚未读取完成时切换分类，不中断初始读�
 
 test('手动刷新保留分类数量并继续显示明确读取反馈',async () => {
   const session=sessionFixture();
-  const readTools=session.listTools;
+  const readTools=session.listLibraryTools;
   const readConnections=session.listMcpConnections;
   let shouldDelayReads=false;
   const pendingLibraryReads=new Promise(()=>{});
-  session.listTools=()=>shouldDelayReads ? pendingLibraryReads : readTools();
+  session.listLibraryTools=()=>shouldDelayReads ? pendingLibraryReads : readTools();
   session.listMcpConnections=()=>shouldDelayReads ? pendingLibraryReads : readConnections();
   workspace({session});
   await waitForCreation('新建 HTTP 工具');

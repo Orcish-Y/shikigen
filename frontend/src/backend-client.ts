@@ -5,7 +5,8 @@ import type { AnyToolDefinition, ToolDraft, ToolLibraryRead, ToolNameValidation,
 import type {OpenApiPreview, OpenApiSelection} from './openapi-import';
 import type { RJSFSchema } from '@rjsf/utils';
 import type { McpConnectionDraft, McpConnection, McpTransport, McpObservation, McpDiscovery, McpSelection, McpImportedTool } from './mcp-connections';
-import {isAgentToolPreview, type AgentCatalog, type AgentConfigurationRead, type AgentCreate, type AgentDetail, type AgentEdit} from './agent-management';
+import {isToolPreview,type ToolCatalogRead} from './tool-catalog';
+import {type AgentCatalog, type AgentConfigurationRead, type AgentCreate, type AgentDetail, type AgentEdit} from './agent-management';
 
 export interface Thread {
   id: string;
@@ -184,7 +185,7 @@ export class BackendSession {
         || !(agent.system_prompt===null || typeof agent.system_prompt==='string')
         || typeof agent.model_name!=='string' || !agent.model_name.trim() || typeof agent.model_provider!=='string'
         || typeof agent.is_enabled!=='boolean' || typeof agent.is_builtin!=='boolean' || typeof agent.is_deleted!=='boolean' || typeof agent.delegation_enabled!=='boolean'
-        || !Array.isArray(agent.tools) || !agent.tools.every(isAgentToolPreview)
+        || !Array.isArray(agent.tools) || !agent.tools.every(isToolPreview)
         || !Array.isArray(agent.approval_tools) || agent.approval_tools.some(name=>typeof name!=='string')
         || !Number.isSafeInteger(agent.goal_max_continuations) || agent.goal_max_continuations<0) throw new Error('智能体配置格式无效');
       identities.add(agent.id);
@@ -255,8 +256,13 @@ export class BackendSession {
       method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({discovery_id:discoveryId,tools}),
     });
   }
-  listTools(signal?: AbortSignal) {
-    return this.json<ToolLibraryRead>('/api/tools', {cache:'no-store'}, signal);
+  async listTools(signal?:AbortSignal) {
+    const catalog=await this.json<ToolCatalogRead>('/api/tools',{cache:'no-store'},signal);
+    if(!catalog||!Array.isArray(catalog.data)||!catalog.data.every(isToolPreview)||!(catalog.unavailable_reason===null||typeof catalog.unavailable_reason==='string'))throw new Error('工具目录格式无效');
+    return catalog;
+  }
+  listLibraryTools(signal?: AbortSignal) {
+    return this.json<ToolLibraryRead>('/api/tools/library', {cache:'no-store'}, signal);
   }
   previewOpenApi(document:string, signal?:AbortSignal) {
     return this.json<ToolRead<OpenApiPreview>>('/api/tools/openapi/preview',{

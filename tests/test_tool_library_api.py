@@ -205,7 +205,7 @@ class ToolLibraryApiTests(unittest.IsolatedAsyncioTestCase):
     stored_tool = load_app_config(self.path).tool_library.tools[0]
     assert isinstance(stored_tool, HttpToolDefinition)
     self.assertEqual(stored_tool.auth[1].value, "$LITERAL_KEY")
-    listed = await self.client.get("/api/tools")
+    listed = await self.client.get("/api/tools/library")
     self.assertEqual(listed.json()["data"][0]["auth"], saved["data"]["auth"])
     management = (await self.client.get("/api/tools/schema/http")).json()["data"]
     self.assertNotIn("Credential", management["$defs"])
@@ -368,7 +368,7 @@ class ToolLibraryApiTests(unittest.IsolatedAsyncioTestCase):
       async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=other_app), base_url="http://test"
       ) as client:
-        listed = await client.get("/api/tools")
+        listed = await client.get("/api/tools/library")
         self.assertEqual(listed.json()["data"], [saved])
 
   async def test_writes_return_id_or_empty_success_and_details_are_read_separately(
@@ -436,7 +436,9 @@ class ToolLibraryApiTests(unittest.IsolatedAsyncioTestCase):
     self.assertEqual(
       [tool["name"] for tool in saved], ["tool_http", "tool_python", "tool_mcp"]
     )
-    self.assertEqual((await self.client.get("/api/tools")).json()["data"], saved)
+    self.assertEqual(
+      (await self.client.get("/api/tools/library")).json()["data"], saved
+    )
 
     config = load_app_config(self.path)
     for tool, (definition_type, _) in zip(
@@ -451,7 +453,7 @@ class ToolLibraryApiTests(unittest.IsolatedAsyncioTestCase):
       async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=reloaded), base_url="http://test"
       ) as client:
-        self.assertEqual((await client.get("/api/tools")).json()["data"], saved)
+        self.assertEqual((await client.get("/api/tools/library")).json()["data"], saved)
 
     python = saved[1]
     edited = {
@@ -460,7 +462,7 @@ class ToolLibraryApiTests(unittest.IsolatedAsyncioTestCase):
       if key not in ("id", "created_at", "updated_at", "code_path")
     }
     edited["source"] = "def main(): return 2\n"
-    version = (await self.client.get("/api/tools")).json()["version"]
+    version = (await self.client.get("/api/tools/library")).json()["version"]
     updated = await self.client.put(
       f"/api/tools/{python['id']}", json={"definition": edited, "version": version}
     )
@@ -702,7 +704,7 @@ class ToolLibraryApiTests(unittest.IsolatedAsyncioTestCase):
     )
     saved = (await self.read_created_tool(created))["data"]
     before = self.path.read_bytes()
-    listed = (await self.client.get("/api/tools")).json()
+    listed = (await self.client.get("/api/tools/library")).json()
     self.assertIn("add", listed["reserved_names"])
     self.assertIn("task", listed["reserved_names"])
     for name in ("occupied", "add", "task"):
@@ -788,7 +790,7 @@ class ToolLibraryApiTests(unittest.IsolatedAsyncioTestCase):
 
   async def test_draft_test_uses_current_definition_without_saving(self):
     base, requests = self.http_service()
-    original = (await self.client.get("/api/tools")).json()
+    original = (await self.client.get("/api/tools/library")).json()
     definition = {
       "kind": "http",
       "display_name": "未保存草稿",
@@ -810,7 +812,7 @@ class ToolLibraryApiTests(unittest.IsolatedAsyncioTestCase):
     self.assertEqual(observed["result"]["data"], "  精确文本\n")
     self.assertEqual(requests, ["/text"])
 
-    self.assertEqual((await self.client.get("/api/tools")).json(), original)
+    self.assertEqual((await self.client.get("/api/tools/library")).json(), original)
 
     invalid = await self.client.post(
       "/api/tools/tests", json={"definition": definition, "inputs": {"extra": 1}}
@@ -881,7 +883,7 @@ class ToolLibraryApiTests(unittest.IsolatedAsyncioTestCase):
       "DELETE", f"/api/tools/{tool_id}", json={"version": saved["version"]}
     )
     self.assertEqual(deleted.status_code, 204, deleted.text)
-    self.assertEqual((await self.client.get("/api/tools")).json()["data"], [])
+    self.assertEqual((await self.client.get("/api/tools/library")).json()["data"], [])
     self.assertEqual((await self.client.get(f"/api/tools/{tool_id}")).status_code, 404)
     missing = (
       await self.client.post(f"/api/tools/{tool_id}/execute", json={"inputs": {}})
@@ -1144,11 +1146,12 @@ class ToolLibraryApiTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(json.loads(actual["body"]), inputs["body"])
 
   async def execute_http(self, url, **options):
+    library = (await self.client.get("/api/tools/library")).json()
     saved = await self.client.post(
       "/api/tools",
       json={
         "display_name": "HTTP 行为",
-        "name": f"http_{len((await self.client.get('/api/tools')).json()['data'])}",
+        "name": f"http_{len(library['data'])}",
         "url": url,
         **options,
       },
@@ -1529,7 +1532,7 @@ class ToolLibraryApiTests(unittest.IsolatedAsyncioTestCase):
       self.assertEqual(response.status_code, 422, response.text)
       self.assertEqual(self.path.read_bytes(), before)
     self.path.write_text("{broken", encoding="utf-8")
-    listed = await self.client.get("/api/tools")
+    listed = await self.client.get("/api/tools/library")
     self.assertEqual(listed.status_code, 503)
     executed = await self.client.post(
       f"/api/tools/{saved['id']}/execute", json={"inputs": {}}
@@ -1589,4 +1592,4 @@ class ToolLibraryApiTests(unittest.IsolatedAsyncioTestCase):
       )
     self.assertEqual(saved.status_code, 201, saved.text)
     self.assertTrue(saved.json()["data"]["id"])
-    self.assertEqual((await self.client.get("/api/tools")).status_code, 503)
+    self.assertEqual((await self.client.get("/api/tools/library")).status_code, 503)

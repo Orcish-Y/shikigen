@@ -13,7 +13,7 @@ from shikigen.checkpoint import make_checkpointer
 from shikigen.contracts.agents import BUILTIN_AGENT_ID, AgentConfigurationUnavailable
 from shikigen.core.agent import create_lead_agent
 from shikigen.core.execution import ExecutionRegistry
-from shikigen.core.tool_assembly import create_agent_tool_registry
+from shikigen.core.tool_assembly import create_builtin_registry
 from shikigen.core.tool_registry import ToolRegistry
 from shikigen.persistence.agent_store import AgentStore
 from shikigen.persistence.chat_store import ChatStore, open_chat_store
@@ -25,6 +25,7 @@ from shikigen.runtime.run_execution import RunExecutionCoordinator
 from shikigen.runtime.runs import RunService, RunTransitions
 from shikigen.runtime.threads import ThreadService
 from shikigen.runtime.workspace_resources import WorkspaceResources
+from shikigen.tools.catalog import ToolCatalog
 from shikigen.tools.tool_library import ToolLibrary
 
 logger = logging.getLogger(__name__)
@@ -43,6 +44,7 @@ class Runtime:
   runs: RunService
   resources: WorkspaceResources
   tools: ToolLibrary
+  tool_catalog: ToolCatalog
   agents: AgentService
 
   async def prepare_startup(self) -> None:
@@ -70,12 +72,19 @@ def assemble_runtime(
   ingestor = RunEventIngestor(chat_store, executions)
   coordinator = RunExecutionCoordinator(executions, transitions, ingestor)
   tools = ToolLibrary(config.source_path)
+  tool_registry = (
+    tool_registry
+    if tool_registry is not None
+    else create_builtin_registry(config.workspace_root)
+  )
+  tool_catalog = ToolCatalog(tool_registry, tools)
   lifecycle = ApplicationLifecycle(coordinator, background_shutdown=tools.shutdown)
   agents = AgentService(
     AgentStore(config),
     config,
     tool_registry=tool_registry,
     tool_library=tools,
+    tool_catalog=tool_catalog,
     graph_factory=create_lead_agent,
     checkpointer=checkpointer,
   )
@@ -86,6 +95,7 @@ def assemble_runtime(
     executions=executions,
     lifecycle=lifecycle,
     tools=tools,
+    tool_catalog=tool_catalog,
     agents=agents,
     resources=resources
     if resources is not None
@@ -116,7 +126,7 @@ async def open_runtime(
       open_chat_store(Path(app_config.database.path).expanduser())
     )
     checkpointer = await stack.enter_async_context(make_checkpointer(app_config))
-    tool_registry = await create_agent_tool_registry(app_config)
+    tool_registry = create_builtin_registry(app_config.workspace_root)
     runtime = assemble_runtime(
       config=app_config,
       chat_store=store,

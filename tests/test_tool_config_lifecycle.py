@@ -208,7 +208,7 @@ class ToolConfigLifecycleTests(unittest.IsolatedAsyncioTestCase):
     )
     self.assertEqual(stale.status_code, 409, stale.text)
     self.assertEqual(self.path.read_bytes(), before)
-    current = (await self.client.get("/api/tools")).json()["version"]
+    current = (await self.client.get("/api/tools/library")).json()["version"]
     selections[1]["definition"]["name"] = "one"
     invalid = await self.client.post(
       "/api/tools/openapi/imports",
@@ -327,7 +327,7 @@ class ToolConfigLifecycleTests(unittest.IsolatedAsyncioTestCase):
         self.path.unlink()
       else:
         self.path.write_bytes(invalid)
-      self.assertEqual((await self.client.get("/api/tools")).status_code, 503)
+      self.assertEqual((await self.client.get("/api/tools/library")).status_code, 503)
       result = await self.execute(saved, {"value": 1})
       self.assertEqual(result["error"]["code"], "config_read")
       self.path.write_bytes(content)
@@ -493,7 +493,7 @@ class ToolConfigLifecycleTests(unittest.IsolatedAsyncioTestCase):
         async with httpx.AsyncClient(
           transport=httpx.ASGITransport(app=app), base_url="http://test"
         ) as client:
-          self.assertEqual((await client.get("/api/tools")).status_code, 503)
+          self.assertEqual((await client.get("/api/tools/library")).status_code, 503)
           self.assertEqual((await client.get("/api/agents")).status_code, 503)
           self.assertEqual((await client.post("/api/threads")).status_code, 503)
           self.assertEqual(self.path.read_text(encoding="utf-8"), "broken JSON")

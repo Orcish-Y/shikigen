@@ -1,42 +1,12 @@
 """已保存智能体配置；不含全局连接凭据或运行时对象。"""
 
-from typing import Literal
-
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from shikigen.contracts.runs import QueryUnavailable, StorageConflict
-from shikigen.contracts.tool_classification import ToolKind, ToolTags
+from shikigen.contracts.tool_catalog import ToolPreview, ToolReference
 
 BUILTIN_AGENT_ID = "builtin-assistant"
 LEGACY_SYSTEM_PROMPT = "You are a helpful assistant."
-
-
-class AgentToolReference(BaseModel):
-  model_config = ConfigDict(extra="forbid", frozen=True)
-
-  catalog: Literal["runtime", "tool_library"]
-  id: str
-  name: str
-
-  @model_validator(mode="before")
-  @classmethod
-  def convert_legacy_source(cls, reference):
-    if (
-      isinstance(reference, dict)
-      and "catalog" not in reference
-      and reference.get("source") in ("builtin", "configured_mcp")
-    ):
-      return {
-        **{key: value for key, value in reference.items() if key != "source"},
-        "catalog": "runtime",
-      }
-    return reference
-
-
-class AgentToolPreview(AgentToolReference):
-  kind: ToolKind | None = None
-  tags: ToolTags = Field(default_factory=list)
-  unavailable_reason: str | None = None
 
 
 class AgentConfiguration(BaseModel):
@@ -48,7 +18,7 @@ class AgentConfiguration(BaseModel):
   description: str = "沿用现有聊天配置的通用助手。"
   system_prompt: str | None = LEGACY_SYSTEM_PROMPT
   model_name: str | None = None
-  tools: list[AgentToolReference] = Field(default_factory=list)
+  tools: list[ToolReference] = Field(default_factory=list)
   delegation_enabled: bool = True
   is_enabled: bool = True
   is_builtin: bool = True
@@ -88,7 +58,7 @@ class AgentLibraryConfig(BaseModel):
 
 
 class AgentPreview(AgentConfiguration):
-  tools: list[AgentToolPreview] = Field(default_factory=list)
+  tools: list[ToolPreview] = Field(default_factory=list)
   model_name: str
   model_provider: str
   approval_tools: list[str]
@@ -110,6 +80,15 @@ class AgentEdit(BaseModel):
   system_prompt: str | None = None
   model_name: str | None = None
   is_enabled: bool = True
+  tools: list[ToolReference] = Field(default_factory=list)
+
+  @field_validator("tools")
+  @classmethod
+  def require_unique_tools(cls, references: list[ToolReference]):
+    identities = {(reference.catalog, reference.id) for reference in references}
+    if len(identities) != len(references):
+      raise ValueError("不能重复选择同一个工具")
+    return references
 
   @field_validator("name", "model_name")
   @classmethod

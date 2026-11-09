@@ -1,10 +1,11 @@
-import {useImperativeHandle,useRef,useState,type Ref} from 'react';
+import {useEffect,useImperativeHandle,useRef,useState,type Ref} from 'react';
 import * as stylex from '@stylexjs/stylex';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import {ArrowLeft,FloppyDisk} from '@phosphor-icons/react';
 import {BackendRequestError,type BackendSession} from '../../backend-client';
 import {editAgent,type AgentCatalog,type AgentConfigurationRead,type AgentEdit,type AgentPreview} from '../../agent-management';
+import {hasSameToolIdentity,type ToolCatalogRead,type ToolPreview} from '../../tool-catalog';
 import {useAgentActions} from './useAgentActions';
 import {theme} from '../../theme.stylex';
 import {Button} from '../ui/button';
@@ -34,20 +35,50 @@ const styles=stylex.create({
   feedback:{fontSize:13,paddingInline:20,paddingBlock:8,margin:0,flexShrink:0},
   actions:{display:'flex',gap:8,padding:16,flexWrap:'wrap'},
   checkbox:{display:'flex',alignItems:'center',gap:8,fontSize:13},
+  toolList:{display:'flex',flexDirection:'column',gap:12,padding:0,margin:0,listStyleType:'none'},
+  toolEntry:{display:'flex',alignItems:'flex-start',justifyContent:'space-between',gap:8,minWidth:0},
+  toolDetails:{display:'flex',flexDirection:'column',gap:4,minWidth:0,overflowWrap:'anywhere'},
+  picker:{display:'flex',flexDirection:'column',gap:16,padding:20},
+  pickerList:{maxHeight:'55vh',overflowY:'auto'},
 });
 export interface AgentEditorHandle {requestLeave:(action:()=>void)=>void}
-export type AgentEditorSession=Pick<BackendSession,'getAgent'|'saveAgent'|'listAgents'> & Partial<Pick<BackendSession,'createAgent'|'setDefaultAgent'|'setAgentEnabled'>>;
+export type AgentEditorSession=Pick<BackendSession,'getAgent'|'saveAgent'|'listAgents'> & Partial<Pick<BackendSession,'createAgent'|'setDefaultAgent'|'setAgentEnabled'|'listTools'>>;
 
-export function AgentEditor({session,initial,preview,sourceAgentId,defaultAgentId,onCatalogChanged,onCreated,onSaved,onExit,ref}:{
+export function AgentEditor({session,initial,preview,sourceAgentId,defaultAgentId,onCatalogChanged,onCreated,onSaved,onExit,onOpenToolLibrary,ref}:{
   session:AgentEditorSession;initial:AgentConfigurationRead;preview:AgentPreview;
   sourceAgentId?:string;
   onSaved:(configuration:AgentConfigurationRead)=>Promise<void>;onExit:()=>void;ref?:Ref<AgentEditorHandle>;
   onCreated:(agentId:string)=>void;
   defaultAgentId:string|null;onCatalogChanged:(catalog:AgentCatalog)=>void;
+  onOpenToolLibrary?:()=>void;
 }) {
   const [draft,setDraft]=useState<AgentEdit>(()=>editAgent(initial.configuration));
   const [savedDraft,setSavedDraft]=useState(()=>editAgent(initial.configuration));
   const [version,setVersion]=useState(initial.version);
+  const [toolCatalog,setToolCatalog]=useState<ToolCatalogRead|null>(null);
+  const [toolError,setToolError]=useState<string|null>(null);
+  const [isToolPickerOpen,setToolPickerOpen]=useState(false);
+  const [isToolLoading,setToolLoading]=useState(false);
+  const [toolReload,setToolReload]=useState(0);
+  const [toolQuery,setToolQuery]=useState('');
+  useEffect(()=>{
+    if(!session.listTools)return;
+    const controller=new AbortController();setToolLoading(true);setToolError(null);
+    void session.listTools(controller.signal).then(catalog=>{
+      if(!controller.signal.aborted){setToolCatalog(catalog);setToolLoading(false);}
+    }).catch(failure=>{if(!controller.signal.aborted){setToolError(`读取工具目录失败：${String(failure)}`);setToolLoading(false);}});
+    return()=>controller.abort();
+  },[session,isToolPickerOpen,toolReload]);
+  function describeTool(reference:AgentEdit['tools'][number]):ToolPreview {
+    const matchesToolReferenceFn=(tool:ToolPreview)=>hasSameToolIdentity(tool,reference);
+    const option=toolCatalog?.data.find(matchesToolReferenceFn);
+    if(option)return option;
+    const previousToolPreview=preview.tools.find(matchesToolReferenceFn);
+    if(!toolCatalog)return previousToolPreview??{...reference,kind:null,tags:[],unavailable_reason:'工具状态尚未读取'};
+    return {...reference,kind:previousToolPreview?.kind??null,tags:previousToolPreview?.tags??[],unavailable_reason:reference.catalog==='tool_library'?(toolCatalog.unavailable_reason??'工具已删除'):'内置工具不存在'};
+  }
+  const selectedTools=draft.tools.map(describeTool);
+  const selectableTools=[...(toolCatalog?.data??[]),...selectedTools.filter(selectedToolPreview=>!toolCatalog?.data.some(tool=>hasSameToolIdentity(tool,selectedToolPreview)))];
   const actions=useAgentActions(session,async(catalog,isVerification)=>{
     if(isVerification){
       const latest=await session.getAgent(initial.configuration.id);
@@ -140,12 +171,29 @@ export function AgentEditor({session,initial,preview,sourceAgentId,defaultAgentI
         </section></div>
         <div {...stylex.props(styles.column)}>
           <section {...stylex.props(styles.panel)} aria-label="编辑模型"><h2 {...stylex.props(styles.title)}>模型</h2><label {...stylex.props(styles.checkbox)}><input type="checkbox" checked={draft.model_name===null} disabled={isBusy} onChange={event=>updateDraftField('model_name',event.target.checked?null:preview.model_name)}/>继承全局模型</label>{draft.model_name!==null&&<label {...stylex.props(styles.label)}>模型名称<Input aria-label="模型名称" required value={draft.model_name} disabled={isBusy} onChange={event=>updateDraftField('model_name',event.target.value)}/></label>}<p {...stylex.props(styles.note)}>{preview.model_provider} / {draft.model_name??initial.global_model_name}</p></section>
-          <section {...stylex.props(styles.panel)}><h2 {...stylex.props(styles.title)}>普通工具 · {preview.tools.length}</h2><p {...stylex.props(styles.note)}>{preview.tools.map(tool=>tool.name).join('、')||'未选择普通工具'}</p></section>
+          <section {...stylex.props(styles.panel)} aria-label="已选工具"><div {...stylex.props(styles.heading)}><h2 {...stylex.props(styles.title)}>普通工具 · {draft.tools.length}</h2><Button type="button" variant="outline" disabled={isBusy||!session.listTools} onClick={()=>setToolPickerOpen(true)}>选择工具</Button></div>
+            {selectedTools.length?<ul {...stylex.props(styles.toolList)}>{selectedTools.map(tool=><li key={`${tool.catalog}:${tool.id}`} {...stylex.props(styles.toolEntry)}><div {...stylex.props(styles.toolDetails)}><strong>{tool.display_name??tool.name}</strong><code>{tool.name}</code>{tool.unavailable_reason&&<p {...stylex.props(styles.note)}>{tool.unavailable_reason}</p>}</div><Button type="button" variant="ghost" size="sm" aria-label={`移除 ${tool.name}`} disabled={isBusy} onClick={()=>updateDraftField('tools',draft.tools.filter(reference=>!hasSameToolIdentity(reference,tool)))}>移除</Button></li>)}</ul>:<p {...stylex.props(styles.note)}>未选择普通工具</p>}
+            <p {...stylex.props(styles.note)}>从内置工具和工具库中选择。失效引用可保存，执行前需修复。</p>
+            {selectedTools.some(tool=>tool.unavailable_reason)&&onOpenToolLibrary&&<Button type="button" variant="outline" disabled={isBusy} onClick={onOpenToolLibrary}>前往工具库处理</Button>}
+            {toolError&&<p role="alert">{toolError}</p>}
+          </section>
           <section {...stylex.props(styles.panel)}><h2 {...stylex.props(styles.title)}>固定子智能体委派</h2><p {...stylex.props(styles.note)}>general / bash · {preview.delegation_enabled?'已开启':'未开启'}</p></section>
           <section {...stylex.props(styles.panel)}><h2 {...stylex.props(styles.title)}>全局运行信息</h2><p {...stylex.props(styles.note)}>{preview.approval_tools.join('、')||'无'}：沿用全局审批。/goal 最多自动续跑 {preview.goal_max_continuations} 次。</p></section>
         </div>
       </div>
     </form>
+    {isToolPickerOpen&&<Overlay title="选择工具" onClose={()=>setToolPickerOpen(false)}><div {...stylex.props(styles.picker)}>
+      <Input type="search" aria-label="搜索工具" placeholder="搜索名称、调用名或标签…" value={toolQuery} onChange={event=>setToolQuery(event.target.value)}/>
+      {isToolLoading&&<p role="status">正在读取工具目录…</p>}
+      {toolCatalog?.unavailable_reason&&<p role="alert">{toolCatalog.unavailable_reason}</p>}
+      {toolError&&<p role="alert">{toolError}</p>}
+      <Button type="button" variant="ghost" disabled={isToolLoading} onClick={()=>setToolReload(value=>value+1)}>刷新工具目录</Button>
+      <ul {...stylex.props(styles.toolList,styles.pickerList)} aria-label="可选工具">{selectableTools.filter(tool=>`${tool.name} ${tool.display_name??''} ${tool.tags.join(' ')}`.toLocaleLowerCase().includes(toolQuery.trim().toLocaleLowerCase())).map(tool=>{
+        const isSelected=draft.tools.some(reference=>hasSameToolIdentity(reference,tool));
+        return <li key={`${tool.catalog}:${tool.id}`}><label {...stylex.props(styles.checkbox)}><input type="checkbox" checked={isSelected} disabled={isBusy||!isSelected&&Boolean(tool.unavailable_reason)} onChange={event=>updateDraftField('tools',event.target.checked?[...draft.tools,{catalog:tool.catalog,id:tool.id,name:tool.name}]:draft.tools.filter(reference=>!hasSameToolIdentity(reference,tool)))}/><span {...stylex.props(styles.toolDetails)}><strong>{tool.display_name??tool.name}</strong><code>{tool.name}</code><span>{tool.catalog==='runtime'?'内置工具':'工具库'} · {tool.kind??'未知类型'}</span>{tool.connection_id&&<span>MCP 来源：{tool.connection_id} / {tool.remote_name}</span>}{tool.unavailable_reason&&<span>{tool.unavailable_reason}</span>}</span></label></li>;
+      })}</ul>
+      <Button type="button" onClick={()=>setToolPickerOpen(false)}>完成选择</Button>
+    </div></Overlay>}
     {creationError&&<Overlay title="创建智能体失败" onClose={()=>setCreationError(null)}><p {...stylex.props(styles.feedback)} role="alert">{creationError}</p><div {...stylex.props(styles.actions)}><Button onClick={()=>setCreationError(null)}>继续编辑</Button></div></Overlay>}
     {leaveFn&&<Overlay title="未保存的智能体配置" onClose={()=>setLeaveFn(null)}><p {...stylex.props(styles.feedback)}>保存或放弃本次修改后离开。</p><div {...stylex.props(styles.actions)}><Button disabled={isBusy||isSaveResultUnknown||actions.isResultUnknown} onClick={()=>void saveAgentConfiguration().then(success=>{if(success){setLeaveFn(null);leaveFn();}})}>保存并离开</Button><Button variant="outline" disabled={isBusy} onClick={()=>{setLeaveFn(null);leaveFn();}}>放弃并离开</Button><Button variant="ghost" disabled={isBusy} onClick={()=>setLeaveFn(null)}>继续编辑</Button></div></Overlay>}
   </section>;

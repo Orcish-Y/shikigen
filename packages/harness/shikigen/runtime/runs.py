@@ -554,7 +554,7 @@ class RunService:
       validate_responses(required, submission)
       if agent_id is None:
         raise AgentUnavailable("会话尚未关联智能体，无法装配执行")
-      agent = await self._agents.create_run_agent(agent_id)
+      agent = await self._agents.create_run_agent(agent_id, pending_approval=required)
       accepted = await self._transitions.accept_approval_decisions(
         thread_id=thread_id, run_id=run_id, submission=submission
       )

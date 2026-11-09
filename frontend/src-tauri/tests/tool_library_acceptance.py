@@ -255,7 +255,9 @@ class ToolLibraryAcceptance(WindowAcceptance):
     self.click("放弃草稿并重读工具库")
     wait_until(lambda: "此前保存结果仍不确定" in self.body())
     self.assertEqual(self.evaluate("window.__lostSaveRequests"), 1)
-    self.assertEqual(len(self.client.get(base + "/api/tools").json()["data"]), 1)
+    self.assertEqual(
+      len(self.client.get(base + "/api/tools/library").json()["data"]), 1
+    )
     self.quit(host)
     self.assertEqual(host.wait(timeout=10), 0)
 
@@ -750,7 +752,7 @@ class ToolLibraryAcceptance(WindowAcceptance):
     self.evaluate("document.querySelector('.openapi-source').parentElement.open = true")
     self.assertIn("#/components/parameters/Message", self.body())
     self.assertEqual(requests, [])
-    self.assertEqual(self.client.get(base + "/api/tools").json()["data"], [])
+    self.assertEqual(self.client.get(base + "/api/tools/library").json()["data"], [])
     for width, height in ((1440, 900), (390, 844)):
       self.call(
         "Emulation.setDeviceMetricsOverride",
@@ -812,7 +814,7 @@ class ToolLibraryAcceptance(WindowAcceptance):
     self.call("Emulation.clearDeviceMetricsOverride")
     self.click("保存所选工具")
     wait_until(lambda: "可打开详情编辑和测试" in self.body())
-    first = self.client.get(base + "/api/tools").json()["data"][0]
+    first = self.client.get(base + "/api/tools/library").json()["data"][0]
     self.assertEqual(first["kind"], "http")
     self.assertEqual(
       [binding["value"] for binding in first["auth"]],
@@ -863,7 +865,7 @@ paths:
     )
     self.click("保存所选工具")
     wait_until(lambda: "可打开详情编辑和测试" in self.body())
-    final = self.client.get(base + "/api/tools").json()["data"]
+    final = self.client.get(base + "/api/tools/library").json()["data"]
     self.assertEqual(len(final), 2)
     self.assertEqual(final[0], edited)
     self.assertNotEqual(final[0]["id"], final[1]["id"])
@@ -902,14 +904,14 @@ paths:
     )
     self.click("测试连接")
     wait_until(lambda: "连接测试成功" in self.body())
-    self.assertEqual(self.client.get(base + "/api/tools").json()["data"], [])
+    self.assertEqual(self.client.get(base + "/api/tools/library").json()["data"], [])
     self.click("发现工具")
     wait_until(lambda: "发现工具预览" in self.body())
     for name in ("search", "blocks"):
       self.evaluate(f"document.querySelector('[aria-label=\"选择 {name}\"]').click()")
     self.click("导入所选工具")
     wait_until(lambda: "所选工具已入库" in self.body())
-    tools = self.client.get(base + "/api/tools").json()["data"]
+    tools = self.client.get(base + "/api/tools/library").json()["data"]
     self.assertEqual({tool["remote_name"] for tool in tools}, {"search", "blocks"})
     selected = next(tool for tool in tools if tool["remote_name"] == "search")
     wait_until(
@@ -967,7 +969,9 @@ paths:
     )
     self.assertIn('"vendor"', self.body())
     self.assertIn('"complete": true', self.body())
-    self.assertEqual(len(self.client.get(base + "/api/tools").json()["data"]), 2)
+    self.assertEqual(
+      len(self.client.get(base + "/api/tools/library").json()["data"]), 2
+    )
     for width, height in ((1440, 900), (390, 844)):
       self.call(
         "Emulation.setDeviceMetricsOverride",
@@ -1061,7 +1065,9 @@ paths:
     updated = self.client.get(base + f"/api/tools/{selected['id']}").json()["data"]
     self.assertEqual(updated["input_schema"], changed["inputSchema"])
     self.assertEqual(updated["name"], selected["name"])
-    self.assertEqual(len(self.client.get(base + "/api/tools").json()["data"]), 2)
+    self.assertEqual(
+      len(self.client.get(base + "/api/tools/library").json()["data"]), 2
+    )
     wait_until(
       lambda: self.evaluate(
         "!document.querySelector('[aria-label=\"删除连接\"]').disabled"
@@ -1071,12 +1077,14 @@ paths:
     wait_until(lambda: "删除 MCP 连接" in self.body())
     self.assertIn("2 个工具", self.body())
     self.assertIn("本地 blocks", self.body())
-    self.assertEqual(len(self.client.get(base + "/api/tools").json()["data"]), 2)
+    self.assertEqual(
+      len(self.client.get(base + "/api/tools/library").json()["data"]), 2
+    )
     data = self.call("Page.captureScreenshot", format="png")["data"]
     (self.artifacts / "mcp-delete-impact-390.png").write_bytes(base64.b64decode(data))
     self.click("确认删除连接及工具")
     wait_until(lambda: "连接及所属工具已删除" in self.body())
-    self.assertEqual(self.client.get(base + "/api/tools").json()["data"], [])
+    self.assertEqual(self.client.get(base + "/api/tools/library").json()["data"], [])
     self.assertEqual(self.client.get(base + "/api/mcp/connections").json()["data"], [])
     self.quit(host)
     self.assertEqual(host.wait(timeout=10), 0)
@@ -1174,7 +1182,9 @@ paths:
     self.click("执行测试")
     wait_until(lambda: "测试成功" in self.body())
     self.assertIn('"query": "native HTTP MCP"', self.body())
-    self.assertEqual(len(self.client.get(base + "/api/tools").json()["data"]), 1)
+    self.assertEqual(
+      len(self.client.get(base + "/api/tools/library").json()["data"]), 1
+    )
     self.assertEqual(server.sessions, set())
     self.quit(host)
     self.assertEqual(host.wait(timeout=10), 0)
@@ -1231,10 +1241,10 @@ paths:
     self.assertIn("native stdout", self.body())
     self.assertIn("native stderr", self.body())
     self.assertIn("退出码：0", self.body())
-    self.assertEqual(self.client.get(base + "/api/tools").json()["data"], [])
+    self.assertEqual(self.client.get(base + "/api/tools/library").json()["data"], [])
     self.click("保存工具")
     wait_until(lambda: "工具已保存" in self.body())
-    saved = self.client.get(base + "/api/tools").json()["data"][0]
+    saved = self.client.get(base + "/api/tools/library").json()["data"][0]
     self.assertEqual(saved["kind"], "python")
     self.assertNotIn("source", saved)
     detail = self.client.get(base + f"/api/tools/{saved['id']}").json()["data"]
@@ -1356,7 +1366,7 @@ paths:
     self.click("执行测试")
     wait_until(lambda: "测试成功" in self.body())
     self.assertIn('"value": 3', self.body())
-    self.assertEqual(self.client.get(base + "/api/tools").json()["data"], [])
+    self.assertEqual(self.client.get(base + "/api/tools/library").json()["data"], [])
     self.replace(
       "tool-config_source", source.replace("return {", "# body changed\n    return {")
     )
@@ -1369,7 +1379,7 @@ paths:
     )
     self.click("保存工具")
     wait_until(lambda: "工具已保存" in self.body())
-    saved = self.client.get(base + "/api/tools").json()["data"][0]
+    saved = self.client.get(base + "/api/tools/library").json()["data"][0]
     self.assertEqual(saved["input_schema"], schema)
     for width, height in ((1440, 900), (390, 844)):
       self.call(
@@ -1456,10 +1466,12 @@ paths:
     self.click("执行测试")
     wait_until(lambda: "测试成功" in self.body())
     self.assertEqual(requests, ["Bearer " + token])
-    self.assertEqual(self.client.get(base + "/api/tools").json()["data"], [])
+    self.assertEqual(self.client.get(base + "/api/tools/library").json()["data"], [])
     self.click("保存工具")
-    wait_until(lambda: len(self.client.get(base + "/api/tools").json()["data"]) == 1)
-    tool = self.client.get(base + "/api/tools").json()["data"][0]
+    wait_until(
+      lambda: len(self.client.get(base + "/api/tools/library").json()["data"]) == 1
+    )
+    tool = self.client.get(base + "/api/tools/library").json()["data"][0]
     tool_id = tool["id"]
     self.assertEqual(tool["auth"][0]["value"], token)
     self.assertNotIn("credential", tool["auth"][0])
@@ -1748,7 +1760,7 @@ paths:
     self.fill("tool-config_url", "http://localhost/example")
     self.click("保存工具")
     wait_until(lambda: "已保存，详情读取失败" in self.body())
-    saved = self.client.get(base + "/api/tools").json()["data"]
+    saved = self.client.get(base + "/api/tools/library").json()["data"]
     self.assertEqual(len(saved), 1)
     self.assertNotIn("保存结果不确定", self.body())
     self.assertTrue(
@@ -1767,7 +1779,9 @@ paths:
     self.assertIn(saved[0]["id"], self.body())
     self.assertNotIn("详情读取失败", self.body())
     self.assertEqual(self.evaluate("window.toolCreateRequests"), 1)
-    self.assertEqual(len(self.client.get(base + "/api/tools").json()["data"]), 1)
+    self.assertEqual(
+      len(self.client.get(base + "/api/tools/library").json()["data"]), 1
+    )
     self.record(
       tool_id=saved[0]["id"], creates=self.evaluate("window.toolCreateRequests")
     )
@@ -1807,21 +1821,21 @@ paths:
     self.fill("tool-config_url", f"http://127.0.0.1:{server.server_port}/draft")
     self.click("执行测试")
     wait_until(lambda: "测试成功" in self.body())
-    self.assertEqual(self.client.get(base + "/api/tools").json()["data"], [])
+    self.assertEqual(self.client.get(base + "/api/tools/library").json()["data"], [])
     self.assertEqual(requests, ["/draft"])
     self.replace("tool-config_url", f"http://127.0.0.1:{server.server_port}/changed")
     wait_until(lambda: "修改前的测试结果" in self.body())
     self.evaluate("document.querySelector('[aria-label=\"会话与对话\"]').click()")
     wait_until(lambda: "未保存的工具修改" in self.body())
     self.click("继续编辑")
-    self.assertEqual(self.client.get(base + "/api/tools").json()["data"], [])
+    self.assertEqual(self.client.get(base + "/api/tools/library").json()["data"], [])
     self.evaluate("document.querySelector('[aria-label=\"会话与对话\"]').click()")
     wait_until(lambda: "未保存的工具修改" in self.body())
     self.click("保存并离开")
     wait_until(
       lambda: "新建会话开始对话" in self.body() and "工具配置" not in self.body()
     )
-    saved = self.client.get(base + "/api/tools").json()["data"][0]
+    saved = self.client.get(base + "/api/tools/library").json()["data"][0]
     tool_id = saved["id"]
     self.assertTrue(saved["url"].endswith("/changed"))
     self.evaluate("document.querySelector('[aria-label=工具]').click()")
@@ -1842,7 +1856,7 @@ paths:
     )
     self.click("保存工具")
     wait_until(lambda: "工具已保存" in self.body())
-    saved = self.client.get(base + "/api/tools").json()["data"][0]
+    saved = self.client.get(base + "/api/tools/library").json()["data"][0]
     self.assertEqual(saved["id"], tool_id)
     self.assertEqual(saved["name"], "renamed_lifecycle")
     self.assertFalse(saved["enabled"])
@@ -1872,10 +1886,12 @@ paths:
     self.call("Emulation.clearDeviceMetricsOverride")
     self.evaluate("document.querySelector('[aria-label=\"删除工具\"]').click()")
     wait_until(lambda: "未来引用此 ID" in self.body())
-    self.assertEqual(len(self.client.get(base + "/api/tools").json()["data"]), 1)
+    self.assertEqual(
+      len(self.client.get(base + "/api/tools/library").json()["data"]), 1
+    )
     self.click("确认删除")
     wait_until(lambda: "工具已删除" in self.body())
-    self.assertEqual(self.client.get(base + "/api/tools").json()["data"], [])
+    self.assertEqual(self.client.get(base + "/api/tools/library").json()["data"], [])
     missing = self.client.post(
       base + f"/api/tools/{tool_id}/execute", json={"inputs": {}}
     ).json()["data"]
@@ -1961,7 +1977,7 @@ paths:
     self.replace("tool-config_output_schema", '{"type":"integer"}')
     self.click("保存工具")
     wait_until(lambda: "工具已保存" in self.body())
-    saved = self.client.get(ready["base_url"] + "/api/tools").json()["data"][0]
+    saved = self.client.get(ready["base_url"] + "/api/tools/library").json()["data"][0]
     self.assertEqual(saved["method"], "POST")
     self.assertEqual(len(saved["parameters"]), 2)
     self.assertIn(
@@ -2138,7 +2154,7 @@ paths:
       self.screenshot()
       self.record(body=self.body(), theme=theme)
       raise
-    saved = self.client.get(ready["base_url"] + "/api/tools").json()["data"]
+    saved = self.client.get(ready["base_url"] + "/api/tools/library").json()["data"]
     self.assertEqual(len(saved), 1)
     tool_id = saved[0]["id"]
     self.assertEqual(saved[0]["display_name"], "桌面 HTTP 验收")

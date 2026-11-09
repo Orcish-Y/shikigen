@@ -175,21 +175,21 @@ class OpenApiImportTests(unittest.IsolatedAsyncioTestCase):
         "auth": [],
       },
     }
-    before = (await self.client.get("/api/tools")).json()
+    before = (await self.client.get("/api/tools/library")).json()
     rejected = await self.client.post(
       "/api/tools/openapi/imports",
       json={
-        "version": (await self.client.get("/api/tools")).json()["version"],
+        "version": (await self.client.get("/api/tools/library")).json()["version"],
         "document": text,
         "tools": [{**selection, "security_option": "security_0"}],
       },
     )
     self.assertEqual(rejected.status_code, 422, rejected.text)
-    self.assertEqual((await self.client.get("/api/tools")).json(), before)
+    self.assertEqual((await self.client.get("/api/tools/library")).json(), before)
     accepted = await self.client.post(
       "/api/tools/openapi/imports",
       json={
-        "version": (await self.client.get("/api/tools")).json()["version"],
+        "version": (await self.client.get("/api/tools/library")).json()["version"],
         "document": text,
         "tools": [{**selection, "security_option": "security_2"}],
       },
@@ -338,10 +338,10 @@ class OpenApiImportTests(unittest.IsolatedAsyncioTestCase):
       "api_key",
       secure["definition"]["input_schema"]["properties"]["query"]["properties"],
     )
-    before = (await self.client.get("/api/tools")).json()
+    before = (await self.client.get("/api/tools/library")).json()
     missing = await self.import_selection(document, [public, secure])
     self.assertEqual(missing.status_code, 422, missing.text)
-    self.assertEqual((await self.client.get("/api/tools")).json(), before)
+    self.assertEqual((await self.client.get("/api/tools/library")).json(), before)
     for binding, secret in zip(
       secure["definition"]["auth"], ["Bearer token", "key value"], strict=True
     ):
@@ -435,7 +435,9 @@ class OpenApiImportTests(unittest.IsolatedAsyncioTestCase):
           self.assertIn(bad_schemas[candidate["path"][1:]][1], diagnostic)
         rejected = await self.import_selection(document, [good, candidate])
         self.assertEqual(rejected.status_code, 422, rejected.text)
-        self.assertEqual((await self.client.get("/api/tools")).json()["data"], [])
+        self.assertEqual(
+          (await self.client.get("/api/tools/library")).json()["data"], []
+        )
     accepted = await self.import_selection(document, [good])
     self.assertEqual(accepted.status_code, 201, accepted.text)
 
@@ -558,7 +560,7 @@ class OpenApiImportTests(unittest.IsolatedAsyncioTestCase):
     rejected = await self.import_selection(document, [candidate])
     self.assertEqual(rejected.status_code, 422, rejected.text)
     self.assertIn("服务器变量", rejected.text)
-    self.assertEqual((await self.client.get("/api/tools")).json()["data"], [])
+    self.assertEqual((await self.client.get("/api/tools/library")).json()["data"], [])
     candidate["definition"]["url"] = "https://example.test/resolved/items/{id}"
     accepted = await self.import_selection(document, [candidate])
     self.assertEqual(accepted.status_code, 201, accepted.text)
@@ -604,7 +606,7 @@ class OpenApiImportTests(unittest.IsolatedAsyncioTestCase):
     return await self.client.post(
       "/api/tools/openapi/imports",
       json={
-        "version": (await self.client.get("/api/tools")).json()["version"],
+        "version": (await self.client.get("/api/tools/library")).json()["version"],
         "document": document,
         "tools": [
           {
@@ -683,11 +685,11 @@ class OpenApiImportTests(unittest.IsolatedAsyncioTestCase):
       self.assertEqual(query["properties"]["limit"]["type"], ["string", "null"])
       first = await self.import_selection(document, [selected], f"_{index}")
       self.assertEqual(first.status_code, 201, first.text)
-      before = (await self.client.get("/api/tools")).json()["data"]
+      before = (await self.client.get("/api/tools/library")).json()["data"]
       again = await self.import_selection(document, [selected], f"_{index}_again")
       self.assertEqual(again.status_code, 201, again.text)
       self.assertNotEqual(first.json()["data"][0]["id"], again.json()["data"][0]["id"])
-      after = (await self.client.get("/api/tools")).json()["data"]
+      after = (await self.client.get("/api/tools/library")).json()["data"]
       self.assertEqual(after[:-1], before)
       executed = await self.client.post(
         f"/api/tools/{first.json()['data'][0]['id']}/execute",
@@ -746,11 +748,11 @@ class OpenApiImportTests(unittest.IsolatedAsyncioTestCase):
     self.assertEqual(candidates[0]["errors"], [])
     for item in candidates[1:]:
       self.assertTrue(item["errors"], item)
-    before = (await self.client.get("/api/tools")).json()
+    before = (await self.client.get("/api/tools/library")).json()
     for invalid in candidates[1:]:
       response = await self.import_selection(document, [candidates[0], invalid])
       self.assertEqual(response.status_code, 422, response.text)
-      self.assertEqual((await self.client.get("/api/tools")).json(), before)
+      self.assertEqual((await self.client.get("/api/tools/library")).json(), before)
     # 后一个工具违反名称约束时，前一个也不能写入。
     selections = [
       {
@@ -763,16 +765,18 @@ class OpenApiImportTests(unittest.IsolatedAsyncioTestCase):
     response = await self.client.post(
       "/api/tools/openapi/imports",
       json={
-        "version": (await self.client.get("/api/tools")).json()["version"],
+        "version": (await self.client.get("/api/tools/library")).json()["version"],
         "document": json.dumps(other),
         "tools": selections + [{**selections[0], "operation_key": "GET /second"}],
       },
     )
     self.assertEqual(response.status_code, 409, response.text)
-    self.assertEqual((await self.client.get("/api/tools")).json(), before)
+    self.assertEqual((await self.client.get("/api/tools/library")).json(), before)
     response = await self.import_selection(document, [candidates[0]])
     self.assertEqual(response.status_code, 201, response.text)
-    self.assertEqual(len((await self.client.get("/api/tools")).json()["data"]), 1)
+    self.assertEqual(
+      len((await self.client.get("/api/tools/library")).json()["data"]), 1
+    )
 
   async def test_document_errors_and_address_completion(self):
     for document in (
@@ -931,13 +935,13 @@ class OpenApiImportTests(unittest.IsolatedAsyncioTestCase):
     self.assertEqual(candidate["name_hint"], "create-order")
     self.assertEqual(candidate["errors"], [])
     self.assertEqual(candidate["definition"]["url"], origin + "/orders/{id}")
-    self.assertEqual((await self.client.get("/api/tools")).json()["data"], [])
+    self.assertEqual((await self.client.get("/api/tools/library")).json()["data"], [])
     self.assertEqual(requests, [])
     definition = {**candidate["definition"], "name": "create_order"}
     response = await self.client.post(
       "/api/tools/openapi/imports",
       json={
-        "version": (await self.client.get("/api/tools")).json()["version"],
+        "version": (await self.client.get("/api/tools/library")).json()["version"],
         "document": document,
         "tools": [{"operation_key": candidate["key"], "definition": definition}],
       },

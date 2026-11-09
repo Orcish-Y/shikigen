@@ -69,7 +69,7 @@ class McpToolApiTests(unittest.IsolatedAsyncioTestCase):
     self.assertEqual(connection["discovery_timeout_seconds"], 4)
     listed = (await self.client.get("/api/mcp/connections")).json()
     self.assertEqual(listed["data"], [connection])
-    self.assertEqual((await self.client.get("/api/tools")).json()["data"], [])
+    self.assertEqual((await self.client.get("/api/tools/library")).json()["data"], [])
     definition = {
       k: v for k, v in connection.items() if k not in ("id", "created_at", "updated_at")
     }
@@ -108,7 +108,7 @@ class McpToolApiTests(unittest.IsolatedAsyncioTestCase):
     preview = await self.discover(saved)
     self.assertEqual(len(preview["tools"]), 7)
     self.assertTrue(all(tool["x-discovery-calls"] == 0 for tool in preview["tools"]))
-    self.assertEqual((await self.client.get("/api/tools")).json()["data"], [])
+    self.assertEqual((await self.client.get("/api/tools/library")).json()["data"], [])
     response = await self.client.post(
       f"/api/mcp/connections/{connection_id}/imports",
       json={
@@ -124,7 +124,9 @@ class McpToolApiTests(unittest.IsolatedAsyncioTestCase):
     self.assertEqual(tool["connection_id"], connection_id)
     self.assertEqual(tool["source_tool"], preview["tools"][0])
     self.assertEqual(tool["input_schema"], preview["tools"][0]["inputSchema"])
-    self.assertEqual(len((await self.client.get("/api/tools")).json()["data"]), 1)
+    self.assertEqual(
+      len((await self.client.get("/api/tools/library")).json()["data"]), 1
+    )
     result = (
       await self.client.post(
         f"/api/tools/{tool_id}/execute", json={"inputs": {"query": "hello"}}
@@ -145,7 +147,7 @@ class McpToolApiTests(unittest.IsolatedAsyncioTestCase):
     )
     connection_id = saved["data"]["id"]
     preview = await self.discover(saved)
-    before = (await self.client.get("/api/tools")).json()
+    before = (await self.client.get("/api/tools/library")).json()
     for selections in (
       [
         {"remote_name": "search", "name": "search"},
@@ -167,7 +169,7 @@ class McpToolApiTests(unittest.IsolatedAsyncioTestCase):
           },
         )
         self.assertIn(response.status_code, (409, 422), response.text)
-        self.assertEqual((await self.client.get("/api/tools")).json(), before)
+        self.assertEqual((await self.client.get("/api/tools/library")).json(), before)
     forged = await self.client.post(
       "/api/tools",
       json={
@@ -252,7 +254,7 @@ class McpToolApiTests(unittest.IsolatedAsyncioTestCase):
       saved,
       env={"MCP_FIXTURE_TOOLS": json.dumps([changed, {**source, "name": "added"}])},
     )
-    before = (await self.client.get("/api/tools")).json()
+    before = (await self.client.get("/api/tools/library")).json()
     for changes in (
       {"input_schema": changed["inputSchema"]},
       {"output_schema": changed["outputSchema"]},
@@ -276,7 +278,7 @@ class McpToolApiTests(unittest.IsolatedAsyncioTestCase):
       {item["remote_name"]: item["status"] for item in preview["changes"]},
       {"search": "changed", "added": "new", "gone": "missing"},
     )
-    self.assertEqual((await self.client.get("/api/tools")).json(), before)
+    self.assertEqual((await self.client.get("/api/tools/library")).json(), before)
     response = await self.client.post(
       f"/api/mcp/connections/{saved['data']['id']}/imports",
       json={
@@ -293,7 +295,7 @@ class McpToolApiTests(unittest.IsolatedAsyncioTestCase):
     self.assertEqual(updated["input_schema"], changed["inputSchema"])
     self.assertEqual(updated["output_schema"], changed["outputSchema"])
     self.assertEqual(updated["source_tool"], changed)
-    tools = (await self.client.get("/api/tools")).json()["data"]
+    tools = (await self.client.get("/api/tools/library")).json()["data"]
     self.assertEqual(len(tools), 2)
     self.assertEqual(
       next(t for t in tools if t["remote_name"] == "gone"),
@@ -317,7 +319,7 @@ class McpToolApiTests(unittest.IsolatedAsyncioTestCase):
     await self.update_connection(
       saved, env={"MCP_FIXTURE_TOOLS": json.dumps([changed, invalid])}
     )
-    before = (await self.client.get("/api/tools")).json()
+    before = (await self.client.get("/api/tools/library")).json()
     preview = await self.discover(saved)
     base = f"/api/mcp/connections/{saved['data']['id']}"
     rejected = await self.client.post(
@@ -332,7 +334,7 @@ class McpToolApiTests(unittest.IsolatedAsyncioTestCase):
     )
     self.assertEqual(rejected.status_code, 422, rejected.text)
     self.assertIn("invalid", rejected.json()["detail"]["message"])
-    self.assertEqual((await self.client.get("/api/tools")).json(), before)
+    self.assertEqual((await self.client.get("/api/tools/library")).json(), before)
     await self.update_connection(saved, command="unavailable-mcp-fixture")
     stale = await self.client.post(
       base + "/imports",
@@ -342,11 +344,11 @@ class McpToolApiTests(unittest.IsolatedAsyncioTestCase):
       },
     )
     self.assertEqual(stale.status_code, 409, stale.text)
-    current = (await self.client.get("/api/tools")).json()
+    current = (await self.client.get("/api/tools/library")).json()
     failed = (await self.client.post(base + "/discover")).json()["data"]
     self.assertEqual(failed["status"], "error")
     self.assertNotIn("changes", failed)
-    self.assertEqual((await self.client.get("/api/tools")).json(), current)
+    self.assertEqual((await self.client.get("/api/tools/library")).json(), current)
     self.assertEqual(current["data"], before["data"])
     self.assertEqual(current["data"][0]["id"], imported[0]["id"])
 
@@ -363,18 +365,18 @@ class McpToolApiTests(unittest.IsolatedAsyncioTestCase):
     )
     self.assertEqual(started.status_code, 202, started.text)
     base = "/api/mcp/connections/" + first["data"]["id"]
-    before = (await self.client.get("/api/tools")).json()
+    before = (await self.client.get("/api/tools/library")).json()
     stale = await self.client.request(
       "DELETE", base, json={"version": first["version"]}
     )
     self.assertEqual(stale.status_code, 409, stale.text)
-    self.assertEqual((await self.client.get("/api/tools")).json(), before)
+    self.assertEqual((await self.client.get("/api/tools/library")).json(), before)
     response = await self.client.request(
       "DELETE", base, json={"version": before["version"]}
     )
     self.assertEqual(response.status_code, 204, response.text)
     self.assertEqual((await self.client.get(base)).status_code, 404)
-    remaining = (await self.client.get("/api/tools")).json()["data"]
+    remaining = (await self.client.get("/api/tools/library")).json()["data"]
     self.assertEqual([tool["id"] for tool in remaining], [other[0]["id"]])
     for tool in owned:
       result = await self.execute(tool["id"], {"query": "after delete"})
@@ -429,7 +431,9 @@ class McpToolApiTests(unittest.IsolatedAsyncioTestCase):
     self.assertEqual(
       reread[0], {"id": tool_id, "remote_name": "search", "existing": True}
     )
-    self.assertEqual(len((await self.client.get("/api/tools")).json()["data"]), 2)
+    self.assertEqual(
+      len((await self.client.get("/api/tools/library")).json()["data"]), 2
+    )
     first = await self.execute(tool_id, {"query": "one"})
     second = await self.execute(tool_id, {"query": "two"})
     self.assertEqual(first["data"]["calls"], 1)

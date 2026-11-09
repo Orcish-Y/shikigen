@@ -91,7 +91,7 @@ export function ToolsWorkspace({ session, onView, onNavigation, onOpenMcp, initi
     if (!session) {setBusy(null); return;}
     const controller = new AbortController();
     setBusy('loading'); setError(null);
-    Promise.all([session.getToolManagementSchema(controller.signal), session.listTools(controller.signal)])
+    Promise.all([session.getToolManagementSchema(controller.signal), session.listLibraryTools(controller.signal)])
       .then(([management, library]) => {setLibraryVersion(library.version);setSchema(management.data); setTools(library.data); setReservedNames(library.reserved_names ?? []); setVerified(true);})
       .catch(failure => {if (!controller.signal.aborted) setError(`工具库读取失败：${message(failure)}`);})
       .finally(() => {if (!controller.signal.aborted) setBusy(null);});
@@ -172,7 +172,7 @@ export function ToolsWorkspace({ session, onView, onNavigation, onOpenMcp, initi
     const request = ++selection.current;
     setBusy(isBackgroundRefresh ? 'refreshing' : 'loading'); setError(null); setVerified(false);
     try {
-      const result = await session.listTools();
+      const result = await session.listLibraryTools();
       if (request !== selection.current) return;
       setTools(result.data);
       setLibraryVersion(result.version);
@@ -267,7 +267,7 @@ export function ToolsWorkspace({ session, onView, onNavigation, onOpenMcp, initi
     const request = ++selection.current;
     setBusy('loading');
     try {
-      const loaded = await session.listTools();
+      const loaded = await session.listLibraryTools();
       if (request !== selection.current) return;
       setTools(loaded.data);
       setLibraryVersion(loaded.version);
@@ -282,7 +282,7 @@ export function ToolsWorkspace({ session, onView, onNavigation, onOpenMcp, initi
     if (!session || !editor || busy) return;
     const request=++selection.current;setBusy('loading');setError(null);
     try {
-      const library=await session.listTools();
+      const library=await session.listLibraryTools();
       if (request !== selection.current) return;
       setTools(library.data);setLibraryVersion(library.version);setReservedNames(library.reserved_names ?? []);
       if (editor.tool && library.data.some(tool => tool.id === editor.tool!.id)) await open(editor.tool);

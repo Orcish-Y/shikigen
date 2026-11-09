@@ -4,8 +4,8 @@ from shikigen.contracts.agents import (
   BUILTIN_AGENT_ID,
   AgentConfiguration,
   AgentLibraryConfig,
-  AgentToolReference,
 )
+from shikigen.contracts.tool_catalog import ToolReference
 from shikigen.core.tool_assembly import create_builtin_registry
 
 
@@ -14,7 +14,7 @@ def make_builtin_agent_library() -> AgentLibraryConfig:
     agents=[
       AgentConfiguration(
         tools=[
-          AgentToolReference(catalog="runtime", id=name, name=name)
+          ToolReference(catalog="runtime", id=name, name=name)
           for name in create_builtin_registry().names
         ]
       )

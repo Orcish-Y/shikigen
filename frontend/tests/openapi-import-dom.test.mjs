@@ -41,7 +41,7 @@ test('认证方案切换、补齐组合密钥后可保存；移除要求会阻�
     const path=new URL(url).pathname;
     if (path.endsWith('/schema/http')) return json({data:authSchema});
     if (path.endsWith('/validate-name')) return json({data:{valid:true}});
-    if (path === '/api/tools') return json({data:[],version:'v1',reserved_names:[]});
+    if (path === '/api/tools/library') return json({data:[],version:'v1',reserved_names:[]});
     if (path.endsWith('/openapi/preview')) return json({data:{openapi:'3.1.0',title:'Auth',operations:[secure,incomplete]}});
     if (path.endsWith('/openapi/imports')) {writes.push(JSON.parse(init.body));return json({detail:{message:'fixture rejection'}},422);}
     throw new Error(path);
@@ -88,7 +88,7 @@ test('粘贴文档、补齐所选接口，保存失败保留草稿，保存后�
     const path=new URL(url).pathname;
     if (path.endsWith('/schema/http')) return json({data:schema});
     if (path.endsWith('/validate-name')) return json({data:{valid:true}});
-    if (path === '/api/tools') {
+    if (path === '/api/tools/library') {
       if (failRead) throw new Error('read lost');
       return json({data:tools,version:'v1',reserved_names:['list_items']});
     }
@@ -139,7 +139,7 @@ test('上传 YAML、阻止未支持接口，离开时保留草稿；保存响应
     const path=new URL(url).pathname;
     if (path.endsWith('/schema/http')) return json({data:schema});
     if (path.endsWith('/validate-name')) return json({data:{valid:true}});
-    if (path === '/api/tools') return json({data:[],version:'v1',reserved_names:[]});
+    if (path === '/api/tools/library') return json({data:[],version:'v1',reserved_names:[]});
     if (path.endsWith('/openapi/preview')) {
       previews++;assert.equal(JSON.parse(init.body).document,documentText);
       return json({data:{openapi:'3.0.3',title:'Uploaded',operations:[valid,{...valid,key:'GET /blocked',path:'/blocked',errors:['引用尚未支持']}]}});
@@ -180,7 +180,7 @@ test('预览配置在接口切换时保留，保存并离开等待成功读取',
     const path=new URL(url).pathname;
     if (path.endsWith('/schema/http')) return json({data:schema});
     if (path.endsWith('/validate-name')) return json({data:{valid:true}});
-    if (path === '/api/tools') return json({data:[],version:'v1',reserved_names:[]});
+    if (path === '/api/tools/library') return json({data:[],version:'v1',reserved_names:[]});
     if (path.endsWith('/openapi/preview')) return json({data:{openapi:'3.1.0',title:'Store',operations:[operation,{...operation,key:'GET /other',path:'/other',name_hint:'other'}]}});
     if (path.endsWith('/openapi/imports')) {written=JSON.parse(init.body).tools;return json({data:[{id:'saved'}]},201);}
     if (path === '/api/tools/saved') return json({data:{...written[0].definition,id:'saved'},version:'v1'});
@@ -214,7 +214,7 @@ test('服务器变量与业务路径参数同名时仍要求补齐服务器',asy
     const path=new URL(url).pathname;
     if (path.endsWith('/schema/http')) return json({data:schema});
     if (path.endsWith('/validate-name')) return json({data:{valid:true}});
-    if (path === '/api/tools') return json({data:[],version:'v1',reserved_names:[]});
+    if (path === '/api/tools/library') return json({data:[],version:'v1',reserved_names:[]});
     if (path.endsWith('/openapi/preview')) return json({data:{openapi:'3.1.0',title:'Variables',operations:[candidate]}});
     throw new Error(path);
   });

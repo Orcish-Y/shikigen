@@ -44,6 +44,7 @@ class SyncToolTests(unittest.TestCase):
         "kind": "python",
         "name": "calculate",
         "display_name": "同步计算",
+        "tags": ["同步"],
         "source": (
           "def main(count: int):\n"
           "    print('calculated')\n"
@@ -53,6 +54,9 @@ class SyncToolTests(unittest.TestCase):
     )
     with open_sync_tool_library(self.path) as library:
       tool = library.build_tools([tool_id, tool_id])[0]
+      self.assertEqual(tool.tool_id, tool_id)
+      self.assertEqual(tool.classification.kind, "python")
+      self.assertEqual(tool.classification.tags, ["同步"])
       result = tool.invoke({"count": 3})
       self.assertEqual(result["status"], "success")
       self.assertEqual(result["data"], {"total": 6, "optional": None})

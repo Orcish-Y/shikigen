@@ -78,7 +78,7 @@ test('MCP 工具页面来源只读，动态输入直接发送并呈现完整原�
     if (url.endsWith('/schema/http')) return response({data:schema});
     if (url.endsWith('/schema/mcp')) return response({data:management});
     if (url.includes('/validate-name?')) return response({data:{valid:true,code:null,message:null}});
-    if (url.endsWith('/api/tools')) return response({data:[tool],version:'v1',reserved_names:[]});
+    if (url.endsWith('/api/tools/library')) return response({data:[tool],version:'v1',reserved_names:[]});
     if (url.endsWith('/api/tools/tests')) return response({data:{test_id:'t1',tool_id:'mcp-1',status:'success',created_at:'2026-10-18T00:00:00Z',result}});
     return response({data:tool,version:'v1'});
   });
@@ -115,7 +115,7 @@ test('刷新自动重读未编辑详情，外部变化保留脏草稿并阻止�
     if(url.endsWith('/schema/http')) return response({data:schema});
     if(url.includes('/validate-name?')) return response({data:{valid:true}});
     if(init?.method === 'PUT') {writes++;return new Response(null,{status:204});}
-    return response({data:url.endsWith('/api/tools') ? [tool] : tool,version,reserved_names:[]});
+    return response({data:url.endsWith('/api/tools/library') ? [tool] : tool,version,reserved_names:[]});
   });
   const user=userEvent.setup({document:browser.window.document,delay:null});
   render(React.createElement(ToolsWorkspace,{session,onView:() => {}}));
@@ -145,7 +145,7 @@ test('保存与删除的空 204 响应直接显示成功',async () => {
     if(url.includes('/validate-name?')) return response({data:{valid:true}});
     if(init?.method === 'PUT') {writes++;return new Response(null,{status:204});}
     if(init?.method === 'DELETE') {tool=null;return new Response(null,{status:204});}
-    return response({data:url.endsWith('/api/tools') ? (tool ? [tool] : []) : tool,version:'v1',reserved_names:[]});
+    return response({data:url.endsWith('/api/tools/library') ? (tool ? [tool] : []) : tool,version:'v1',reserved_names:[]});
   });
   const user=userEvent.setup({document:browser.window.document,delay:null});
   render(React.createElement(ToolsWorkspace,{session,onView:() => {}}));
@@ -600,7 +600,7 @@ test('运行中锁定草稿，先取消测试再选择保存或放弃，继续�
       return response({data:observed});
     }
     if (url.includes('/tests/')) return response({data:observed});
-    return response({data:url.endsWith('/api/tools') ? [tool] : tool,version:'v1'});
+    return response({data:url.endsWith('/api/tools/library') ? [tool] : tool,version:'v1'});
   });
   render(React.createElement(ToolsWorkspace,{session,onView:() => {}}));
   await user.click(await screen.findByRole('button',{name:/阻塞工具/}));
@@ -648,7 +648,7 @@ test('取消结果不会被迟到查询覆盖，取消失败保留测试并可�
       return new Promise(resolve => {resolveCancel=resolve;});
     }
     if (url.includes('/tests/')) return new Promise(resolve => {resolveQuery=resolve;});
-    return response({data:url.endsWith('/api/tools') ? [tool] : tool,version:'v1'});
+    return response({data:url.endsWith('/api/tools/library') ? [tool] : tool,version:'v1'});
   },'old-test-host');
   const workspace=render(React.createElement(ToolsWorkspace,{session,onView:() => {}}));
   await user.click(await screen.findByRole('button',{name:/竞态工具/}));
@@ -711,7 +711,7 @@ test('单次开始响应丢失显示结果不确定，不重试或伪造取消�
     }
     if (url.endsWith('/cancel')) {cancels++;throw new Error('unknown identity');}
     if (url.includes('/tests/')) {queries++;throw new Error('unknown identity');}
-    return response({data:url.endsWith('/api/tools') ? [tool] : tool,version:'v1'});
+    return response({data:url.endsWith('/api/tools/library') ? [tool] : tool,version:'v1'});
   });
   render(React.createElement(ToolsWorkspace,{session,onView:() => {}}));
   await user.click(await screen.findByRole('button',{name:/失联测试/}));
@@ -757,7 +757,7 @@ test('停止等待不会声明测试已取消，迟到启动响应不恢复测�
     }
     if (url.endsWith('/cancel')) {cancels++;throw new Error('unknown identity');}
     if (url.includes('/tests/')) {queries++;throw new Error('must not observe abandoned start');}
-    return response({data:url.endsWith('/api/tools') ? [tool] : tool,version:'v1'});
+    return response({data:url.endsWith('/api/tools/library') ? [tool] : tool,version:'v1'});
   });
   render(React.createElement(ToolsWorkspace,{session,onView:() => {}}));
   await user.click(await screen.findByRole('button',{name:/启动工具/}));
@@ -811,7 +811,7 @@ test('Python 工作区更新测试表单并提交最终 schema，保存与重读
       saved={...saved,...payload.definition};failDetail=true;
       return new Response(null,{status:204});
     }
-    if (url.endsWith('/api/tools')) return response({data:[saved],version:'read-version'});
+    if (url.endsWith('/api/tools/library')) return response({data:[saved],version:'read-version'});
     assert.ok(url.endsWith('/api/tools/local-python'),url);
     if (failDetail) {failDetail=false;throw new Error('details unavailable');}
     return response({data:saved,version:'saved-version'});
@@ -870,8 +870,8 @@ test('认证保存响应丢失保留不确定状态，明确放弃后只重读�
       tool={...writes.at(-1),id:'auth-tool',created_at:'2026-10-14T00:00:00Z',updated_at:'2026-10-14T00:00:00Z'};
       throw new TypeError('write response lost');
     }
-    if (tool && url.endsWith('/api/tools') && ++reloads === 1) throw new TypeError('read failed');
-    return response({data:url.endsWith('/api/tools') ? (tool ? [tool] : []) : tool,version:'version'});
+    if (tool && url.endsWith('/api/tools/library') && ++reloads === 1) throw new TypeError('read failed');
+    return response({data:url.endsWith('/api/tools/library') ? (tool ? [tool] : []) : tool,version:'version'});
   });
   render(React.createElement(ToolsWorkspace,{session,onView:() => {}}));
   await waitFor(() => assert.equal(screen.getByRole('button',{name:'创建 HTTP 工具'}).disabled,false));
@@ -950,7 +950,7 @@ test('更新 204 后详情读取失败保留已保存状态，重读后完成离
       return new Response(null,{status:204});
     }
     if (url.endsWith('/api/tools/updated-id') && ++reads === 2) throw new TypeError('details temporarily unavailable');
-    return response({data:url.endsWith('/api/tools') ? [tool] : tool,version});
+    return response({data:url.endsWith('/api/tools/library') ? [tool] : tool,version});
   });
   render(React.createElement(ToolsWorkspace,{session,onView:() => {}}));
   await user.click(await screen.findByRole('button',{name:/updated_tool.*更新工具/}));
@@ -1024,7 +1024,7 @@ test('离开保存成功后才切换工具，未保存内容不会进入浏览�
     if (url.endsWith('/schema/http')) return response({data:schema});
     if (url.includes('/validate-name?')) return response({data:{valid:true,code:null,message:null}});
     if (init?.method === 'PUT') {update=JSON.parse(init.body);return new Promise(resolve => {resolveSave=resolve;});}
-    return response({data:url.endsWith('/api/tools') ? [currentA,b] : url.endsWith('/a') ? currentA : b,version});
+    return response({data:url.endsWith('/api/tools/library') ? [currentA,b] : url.endsWith('/a') ? currentA : b,version});
   });
   render(React.createElement(ToolsWorkspace,{session,onView:() => {}}));
   await user.click(await screen.findByRole('button',{name:/tool_a.*工具甲/}));
@@ -1052,7 +1052,7 @@ test('工具删除要求确认和读取版本，失败保留编辑，成功移�
       if (deletes.length === 1) return new Response(JSON.stringify({detail:{code:'config_write',message:'不可写'}}),{status:503});
       return new Response(null,{status:204});
     }
-    return response({data:url.endsWith('/api/tools') ? [tool] : tool,version:'read-version'});
+    return response({data:url.endsWith('/api/tools/library') ? [tool] : tool,version:'read-version'});
   });
   render(React.createElement(ToolsWorkspace,{session,onView:() => {}}));
   await user.click(await screen.findByRole('button',{name:/delete_tool.*待删工具/}));
@@ -1082,7 +1082,7 @@ test('保存相同草稿保留有效测试，修改保存后列表和详情标�
       const definition=JSON.parse(init.body).definition;
       tool={...tool,...definition,parameters:definition.parameters.map(mapping => ({...mapping,style:null,explode:null}))};version='saved-version';return new Response(null,{status:204});
     }
-    return response({data:url.endsWith('/api/tools') ? [tool] : tool,version});
+    return response({data:url.endsWith('/api/tools/library') ? [tool] : tool,version});
   });
   render(React.createElement(ToolsWorkspace,{session,onView:() => {}}));
   await user.click(await screen.findByRole('button',{name:/tested_tool.*测试记录工具/}));
@@ -1143,7 +1143,7 @@ test('保存响应丢失后锁定重复创建，明确放弃草稿后重读工�
       saved = {...JSON.parse(init.body), id:'saved-id',created_at:'2026-10-13T00:00:00Z',updated_at:'2026-10-13T00:00:00Z'};
       throw new TypeError('response lost after commit');
     }
-    return response({data:url.endsWith('/api/tools') ? (saved ? [saved] : []) : saved,version:'saved-version'});
+    return response({data:url.endsWith('/api/tools/library') ? (saved ? [saved] : []) : saved,version:'saved-version'});
   });
   render(React.createElement(ToolsWorkspace, {session,onView:() => {}}));
   await waitFor(() => assert.equal(screen.getByRole('button',{name:'创建 HTTP 工具'}).disabled,false));
@@ -1228,7 +1228,7 @@ test('旧宿主手动查询的迟到错误不会覆盖新宿主页面', async ()
       if (++queries === 1) throw new TypeError('observation failed');
       return new Promise((resolve,reject) => {rejectQuery = reject;});
     }
-    return response({data:url.endsWith('/api/tools') ? [tool] : tool,version:'version'});
+    return response({data:url.endsWith('/api/tools/library') ? [tool] : tool,version:'version'});
   },'old-query');
   const workspace = render(React.createElement(ToolsWorkspace,{session:oldSession,onView:() => {}}));
   await user.click(await screen.findByRole('button',{name:/旧宿主工具/}));
@@ -1247,7 +1247,7 @@ test('工具侧栏在编辑时保留，并按真实工具名称和启用状态�
   const weather = {...initial,kind:'http',method:'GET',name:'weather',description:'读取天气',id:'weather-id',display_name:'天气查询',url:'http://localhost/weather',created_at:'2026-10-13T00:00:00Z',updated_at:'2026-10-13T00:00:00Z'};
   const stock = {...weather,id:'stock-id',name:'stock',display_name:'库存查询',description:'读取库存',enabled:false};
   const session = toolSession(async url => response(url.endsWith('/schema/http')
-    ? {data:schema} : {data:url.endsWith('/api/tools') ? [weather,stock] : weather,version:'version'}));
+    ? {data:schema} : {data:url.endsWith('/api/tools/library') ? [weather,stock] : weather,version:'version'}));
   render(React.createElement(ToolsWorkspace,{session,onView:() => {}}));
   const sidebar = await screen.findByRole('complementary',{name:'工具库'});
   await user.click(await within(sidebar).findByRole('button',{name:/天气查询/}));
@@ -1312,7 +1312,7 @@ test('操作栏启用开关同步配置草稿，保存后隐藏禁用工具且�
       const payload=JSON.parse(init.body);writes.push(payload);tool={...tool,...payload.definition};
       return new Response(null,{status:204});
     }
-    return response({data:url.endsWith('/api/tools') ? [tool] : tool,version:writes.length ? 'new-version' : 'version'});
+    return response({data:url.endsWith('/api/tools/library') ? [tool] : tool,version:writes.length ? 'new-version' : 'version'});
   });
   render(React.createElement(ToolsWorkspace,{session,onView:() => {}}));
   const sidebar=screen.getByRole('complementary',{name:'工具库'});
@@ -1342,7 +1342,7 @@ test('新建工具在前端建议名称并避开列表和内置名称，手动�
     urls.push(url);
     if (url.endsWith('/schema/http')) return response({data:schema});
     if (url.includes('/validate-name?')) return response({data:{valid:true,code:null,message:null}});
-    assert.ok(url.endsWith('/api/tools'), url);
+    assert.ok(url.endsWith('/api/tools/library'), url);
     return response({data:[existing],version:'version',reserved_names:['tool','add']});
   });
   render(React.createElement(ToolsWorkspace,{session,onView:() => {}}));
@@ -1398,7 +1398,7 @@ test('编辑工具的名称校验排除自身，修改页面名称保留调用�
       checks.push(new URL(url).searchParams);
       return response({data:{valid:true,code:null,message:null}});
     }
-    return response({data:url.endsWith('/api/tools') ? [tool] : tool,version:'version',reserved_names:[]});
+    return response({data:url.endsWith('/api/tools/library') ? [tool] : tool,version:'version',reserved_names:[]});
   });
   render(React.createElement(ToolsWorkspace,{session,onView:() => {}}));
   await user.click(await screen.findByRole('button',{name:/已有工具/}));

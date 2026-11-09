@@ -448,7 +448,7 @@ class AgentManagementApiTests(unittest.IsolatedAsyncioTestCase):
     raw = self.read_configuration()
     raw["agent_library"]["agents"][0]["system_prompt"] = "$LITERAL_PROMPT"
     self.save_configuration(raw)
-    _, version = await library.list_tools()
+    _, version = await library.list_library_tools()
     await library.save_tool(payload, tool_id=tool.id, version=version)
     saved_configuration = self.read_configuration()
     self.assertEqual(saved_configuration["agent_library"], raw["agent_library"])
@@ -544,18 +544,7 @@ class AgentManagementApiTests(unittest.IsolatedAsyncioTestCase):
         "工具库暂不可读，请重试",
       )
 
-  async def test_startup_mcp_and_legacy_references_have_explicit_execution_kind(self):
-    from langchain_core.tools import StructuredTool
-
-    invocations = []
-
-    def invoke_remote():
-      invocations.append("called")
-      return "result"
-
-    remote_tool = StructuredTool.from_function(
-      func=invoke_remote, name="remote_search", description="Remote fixture"
-    )
+  async def test_legacy_runtime_mcp_reference_requires_tool_library_selection(self):
     raw = self.read_configuration()
     raw["agent_library"]["agents"][0]["tools"].append(
       {
@@ -565,23 +554,21 @@ class AgentManagementApiTests(unittest.IsolatedAsyncioTestCase):
       }
     )
     self.save_configuration(raw)
-    with patch(
-      "shikigen.core.tool_assembly.load_mcp_tools", return_value=[remote_tool]
-    ):
-      async with self.client() as client:
-        assistant = (await client.get("/api/agents")).json()["data"][0]
-        remote_reference = next(
-          tool for tool in assistant["tools"] if tool["name"] == "remote_search"
-        )
-        self.assertEqual(remote_reference["catalog"], "runtime")
-        self.assertEqual(remote_reference["kind"], "mcp")
-        raw = self.read_configuration()
-        raw["agent_library"]["agents"][0]["tools"] = [
-          {"source": "configured_mcp", "id": "remote_search", "name": "remote_search"}
-        ]
-        self.save_configuration(raw)
-        current = (await client.get("/api/agents")).json()["data"][0]["tools"][0]
-        self.assertEqual(current["catalog"], "runtime")
-        self.assertEqual(current["kind"], "mcp")
-        self.assertNotIn("source", current)
-        self.assertEqual(invocations, [])
+    async with self.client() as client:
+      assistant = (await client.get("/api/agents")).json()["data"][0]
+      remote_reference = next(
+        tool for tool in assistant["tools"] if tool["name"] == "remote_search"
+      )
+      self.assertEqual(remote_reference["catalog"], "runtime")
+      self.assertIsNone(remote_reference["kind"])
+      self.assertIn("MCP 工具请从工具库选择", remote_reference["unavailable_reason"])
+      raw = self.read_configuration()
+      raw["agent_library"]["agents"][0]["tools"] = [
+        {"source": "configured_mcp", "id": "remote_search", "name": "remote_search"}
+      ]
+      self.save_configuration(raw)
+      current = (await client.get("/api/agents")).json()["data"][0]["tools"][0]
+      self.assertEqual(current["catalog"], "runtime")
+      self.assertIsNone(current["kind"])
+      self.assertIn("MCP 工具请从工具库选择", current["unavailable_reason"])
+      self.assertNotIn("source", current)

@@ -14,6 +14,7 @@
 | 改什么 | 先读什么 | 重点 |
 | --- | --- | --- |
 | 模块位置、依赖和 Agent 接入 | [模块布局](tool-module-layout.md)、[稳定 ID 复用](stable-id-consumer-reuse.md) | `tools` 管理工具自身能力，`core` 注册和组装 Agent，`runtime` 协调 Agent／Run |
+| 工具目录与工具库管理列表 | [工具列表](stable-id-consumer-reuse.md#工具列表) | `list_tools` 合并内置与库工具；`list_library_tools` 提供库定义及版本 |
 | HTTP 参数与 schema | [HTTP 参数](http-parameters.md) | schema 是类型与必填约束的来源；映射只表达请求位置及序列化 |
 | HTTP 认证 | [认证现状](http-auth-credentials.md) | 直接值、组合绑定、目标冲突和 Bearer 前缀 |
 | 草稿、保存和来源编辑权限 | [编辑与草稿](tool-edit-drafts.md)、[配置冲突与调用快照](config-conflicts-call-snapshot.md) | 本次草稿、保存提交点、详情重读、整批提交及最新配置 |

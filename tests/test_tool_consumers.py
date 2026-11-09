@@ -52,6 +52,7 @@ class ToolConsumerTests(unittest.IsolatedAsyncioTestCase):
         "kind": "python",
         "name": "calculate",
         "display_name": "计算",
+        "tags": ["计算"],
         "source": (
           "def main(count: int):\n"
           "    print('calculated')\n"
@@ -69,6 +70,9 @@ class ToolConsumerTests(unittest.IsolatedAsyncioTestCase):
     tool = built[0]
     self.assertIsInstance(tool, BaseTool)
     self.assertEqual(tool.name, "calculate")
+    self.assertEqual(tool.tool_id, tool_id)
+    self.assertEqual(tool.classification.kind, "python")
+    self.assertEqual(tool.classification.tags, ["计算"])
     self.assertEqual(tool.metadata["tool_id"], tool_id)
     result = await tool.ainvoke({"count": 3})
     self.assertEqual(result["status"], "success")

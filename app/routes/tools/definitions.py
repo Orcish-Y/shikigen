@@ -1,6 +1,7 @@
 from fastapi import APIRouter, Request, Response
 from pydantic import BaseModel, ConfigDict, JsonValue
 from shikigen.contracts.python_source import PythonSourceError
+from shikigen.contracts.tool_catalog import ToolCatalogRead
 from shikigen.contracts.tool_definitions import (
   HttpToolDefinition,
   McpToolDefinition,
@@ -8,6 +9,7 @@ from shikigen.contracts.tool_definitions import (
 )
 from shikigen.tools.tool_library import ToolLibraryError
 
+from app.routes.queries import query_response_policy
 from app.routes.tools.errors import fail
 
 router = APIRouter(prefix="/api/tools", tags=["tools"])
@@ -144,17 +146,23 @@ async def validate_name(
 
 
 @router.get("")
-async def list_tools(request: Request, response: Response):
+async def list_tools(request: Request, response: Response) -> ToolCatalogRead:
+  with query_response_policy(response):
+    return await request.app.state.runtime.tool_catalog.list_tools()
+
+
+@router.get("/library")
+async def list_library_tools(request: Request, response: Response):
   response.headers["Cache-Control"] = "no-store"
   try:
-    tools, version = await request.app.state.runtime.tools.list_tools()
+    tools, version = await request.app.state.runtime.tools.list_library_tools()
     return {
       "data": tools,
       "version": version,
       "reserved_names": request.app.state.runtime.tools.reserved_names,
     }
   except (ToolLibraryError, PythonSourceError) as error:
-    fail(error)
+    fail(error, headers={"Cache-Control": "no-store"})
 
 
 @router.get("/{tool_id}")

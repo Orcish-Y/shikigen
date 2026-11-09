@@ -28,6 +28,10 @@ test('历史归属显示已删除状态并保留稳定 ID', async () => {
 
 const assistant = {id:'builtin-assistant',name:'内置助手',icon:'🤖',description:'日常聊天与任务',system_prompt:'## 工作方式\n\n保留 **历史**。',model_name:'fixture-model',model_provider:'openai',is_builtin:true,is_enabled:true,is_deleted:false,delegation_enabled:true,tools:[{catalog:'runtime',id:'add',name:'add',kind:'native',tags:['计算'],unavailable_reason:null}],approval_tools:['bash','write_file'],goal_max_continuations:5};
 
+function previewAgentConfiguration(configuration) {
+  return {...assistant,...configuration,model_name:configuration.model_name??'fixture-model',tools:configuration.tools.map(reference=>({kind:null,tags:[],unavailable_reason:'工具已删除',...assistant.tools.find(tool=>tool.catalog===reference.catalog&&tool.id===reference.id),...reference}))};
+}
+
 test('默认切换保留当前预览，默认项禁止停用，编辑启停保存后生效',async()=>{
   const other={...assistant,id:'other',name:'备用助手',is_builtin:false};
   let catalog={data:[assistant,other],default_agent_id:assistant.id,version:'v1'};
@@ -38,7 +42,7 @@ test('默认切换保留当前预览，默认项禁止停用，编辑启停保�
     getAgent:async id=>({configuration:{...catalog.data.find(agent=>agent.id===id),model_name:null},version:catalog.version,global_model_name:'fixture-model',default_agent_id:catalog.default_agent_id,data:catalog.data.find(agent=>agent.id===id)}),
     setDefaultAgent:async(id,version)=>{writes.push(['default',id,version]);await new Promise(resolve=>{finishDefault=resolve;});catalog={...catalog,default_agent_id:id,version:'v2'};return catalog;},
     setAgentEnabled:async()=>{throw new Error('编辑开关不应立即提交');},
-    saveAgent:async(id,draft,version)=>{writes.push(['save',id,draft,version]);catalog={...catalog,version:'v3',data:catalog.data.map(agent=>agent.id===id?{...agent,...draft}:agent)};return {configuration:{...catalog.data.find(agent=>agent.id===id),model_name:null},version:'v3',global_model_name:'fixture-model',default_agent_id:catalog.default_agent_id};},
+    saveAgent:async(id,draft,version)=>{writes.push(['save',id,draft,version]);catalog={...catalog,version:'v3',data:catalog.data.map(agent=>agent.id===id?previewAgentConfiguration({...agent,...draft}):agent)};return {configuration:{...catalog.data.find(agent=>agent.id===id),model_name:null},version:'v3',global_model_name:'fixture-model',default_agent_id:catalog.default_agent_id};},
   };
   render(React.createElement(AgentsWorkspace,{session}));
   await screen.findByRole('heading',{name:'内置助手',level:1});
@@ -88,7 +92,7 @@ test('编辑未保存修改时默认操作要求先保存，独立设默认不�
   const session={
     listAgents:async()=>catalog,
     getAgent:async id=>({configuration:{...catalog.data.find(agent=>agent.id===id),model_name:null},version:catalog.version,default_agent_id:catalog.default_agent_id,global_model_name:'fixture-model',data:other}),
-    saveAgent:async(id,draft)=>{saves++;catalog={...catalog,version:'v2',data:[assistant,{...other,...draft}]};return {configuration:{...other,...draft},version:'v2',default_agent_id:assistant.id,global_model_name:'fixture-model'};},
+    saveAgent:async(id,draft)=>{saves++;catalog={...catalog,version:'v2',data:[assistant,previewAgentConfiguration({...other,...draft})]};return {configuration:{...other,...draft},version:'v2',default_agent_id:assistant.id,global_model_name:'fixture-model'};},
     setDefaultAgent:async id=>{defaults++;catalog={...catalog,version:'v3',default_agent_id:id};return catalog;},
   };
   render(React.createElement(AgentsWorkspace,{session}));
@@ -110,7 +114,7 @@ test('编辑未保存修改时默认操作要求先保存，独立设默认不�
 for(const hasLocalChanges of [false,true])test(`默认冲突核实${hasLocalChanges?'保留脏草稿且不推进保存版本':'刷新干净草稿'}，不能覆盖他人配置`,async()=>{
   const other={...assistant,id:'other',name:'备用助手',is_builtin:false};
   let configuration={...other,model_name:null},version='v1';
-  const catalog=()=>({data:[assistant,{...other,...configuration,model_name:'fixture-model'}],default_agent_id:assistant.id,version});
+  const catalog=()=>({data:[assistant,previewAgentConfiguration({...other,...configuration})],default_agent_id:assistant.id,version});
   const session={
     listAgents:async()=>catalog(),
     getAgent:async()=>({configuration,version,default_agent_id:assistant.id,global_model_name:'fixture-model',data:other}),
@@ -140,7 +144,7 @@ test('新建只创建草稿，取消恢复选择；复制保存后取得自建�
   const catalog={data:[assistant],default_agent_id:assistant.id}, writes=[],reads=[];
   const session={
     listAgents:async()=>catalog,
-    getAgent:async id=>{reads.push(id);return {configuration:savedConfiguration,version:'v1',global_model_name:'fixture-model',data:{...assistant,...savedConfiguration,model_name:'fixture-model'}};},
+    getAgent:async id=>{reads.push(id);return {configuration:savedConfiguration,version:'v1',global_model_name:'fixture-model',data:previewAgentConfiguration(savedConfiguration)};},
     saveAgent:async()=>{throw new Error('新建不应更新来源');},
     createAgent:async request=>{writes.push(request);savedConfiguration={...savedConfiguration,...request.configuration,id:'server-created-agent',is_builtin:false};return {agent_id:savedConfiguration.id};},
   };
@@ -161,6 +165,7 @@ test('新建只创建草稿，取消恢复选择；复制保存后取得自建�
   assert.ok(await screen.findByRole('heading',{name:'内置助手 副本',level:1}));
   assert.equal(writes.length,1);
   assert.equal(writes[0].source_agent_id,'builtin-assistant');
+  assert.deepEqual(writes[0].configuration.tools,[{catalog:'runtime',id:'add',name:'add'}]);
   assert.notEqual(savedConfiguration.id,'builtin-assistant');
   assert.equal(writes[0].id,undefined);
   assert.equal(writes[0].request_id,undefined);
@@ -172,7 +177,7 @@ test('新建只创建草稿，取消恢复选择；复制保存后取得自建�
 for(const failureMode of ['rejected','saved-response-lost','unsaved-response-lost'])test(`新建保存 ${failureMode} 弹窗报错、保留草稿且不跳转`,async()=>{
   const configurations=new Map([[assistant.id,{...assistant,model_name:null}]]),writes=[],reads=[];
   const session={
-    listAgents:async()=>({data:[...configurations.values()].map(configuration=>({...configuration,model_name:configuration.model_name??'fixture-model'})),default_agent_id:assistant.id}),
+    listAgents:async()=>({data:[...configurations.values()].map(previewAgentConfiguration),default_agent_id:assistant.id}),
     getAgent:async id=>{reads.push(id);const configuration=configurations.get(id);if(!configuration)throw new BackendRequestError(404,'尚未创建',null);return {configuration,version:'v1',global_model_name:'fixture-model',data:assistant};},
     saveAgent:async()=>{throw new Error('不应修改来源');},
     createAgent:async request=>{
@@ -208,7 +213,7 @@ test('创建等待 ID 返回才跳详情，详情读取失败后只重试读取'
     getAgent:async id=>{
       reads.push(id);
       if(id==='server-generated-id'&&detailAttempts++===0)return new Promise((resolve,reject)=>{rejectFirstDetail=reject;});
-      return {configuration,version:'v1',global_model_name:'fixture-model',data:{...assistant,...configuration,model_name:'fixture-model'}};
+      return {configuration,version:'v1',global_model_name:'fixture-model',data:previewAgentConfiguration(configuration)};
     },
     createAgent:request=>{creations.push(request);configuration={...configuration,...request.configuration,id:'server-generated-id',is_builtin:false,tools:[],delegation_enabled:false};return new Promise(resolve=>{resolveCreation=resolve;});},
     saveAgent:async()=>{throw new Error('新建不应发起更新');},
@@ -282,7 +287,7 @@ test('迟到的复制响应不覆盖后发的新建草稿或带入来源能力',
   fireEvent.click(screen.getByRole('button',{name:'保存智能体'}));
   await waitFor(()=>assert.equal(reads.length,3));
   const configuration={...snapshot.configuration,...writes[0].configuration,id:'server-created-agent',is_builtin:false,tools:[],delegation_enabled:false};
-  await act(async()=>reads[2]({...snapshot,configuration,data:{...assistant,...configuration,model_name:'fixture-model'}}));
+  await act(async()=>reads[2]({...snapshot,configuration,data:previewAgentConfiguration(configuration)}));
   assert.ok(await screen.findByRole('heading',{name:'干净的新助手',level:1}));
   assert.equal(writes.length,1);
   assert.equal(writes[0].source_agent_id,undefined);
@@ -362,7 +367,7 @@ browser.window.HTMLDialogElement.prototype.close=function(){this.removeAttribute
 test('编辑隐藏列表，保存失败保留草稿，未保存返回保护及保存成功预览',async()=>{
   let configurationSnapshot={...assistant,model_name:null};let rejectSave=true;
   const session={
-    listAgents:async()=>({data:[{...assistant,...configurationSnapshot,tools:configurationSnapshot.tools.map(tool=>({...assistant.tools.find(reference=>reference.id===tool.id),...tool})),model_name:configurationSnapshot.model_name??'fixture-model'}],default_agent_id:assistant.id,version:'v1'}),
+    listAgents:async()=>({data:[previewAgentConfiguration(configurationSnapshot)],default_agent_id:assistant.id,version:'v1'}),
     getAgent:async()=>({configuration:configurationSnapshot,version:'v1',global_model_name:'fixture-model'}),
     saveAgent:async(id,configuration)=>{if(rejectSave)throw new Error('连接丢失');configurationSnapshot={...configurationSnapshot,...configuration};return {configuration:configurationSnapshot,version:'v2',global_model_name:'fixture-model'};},
   };
@@ -393,7 +398,7 @@ test('字段校验、模型覆盖与继承，以及外部导航的保存和放�
   const writes=[];
   let rejectSave=true;
   const session={
-    listAgents:async()=>({data:[{...configurationSnapshot,model_name:configurationSnapshot.model_name??'fixture-model'}],default_agent_id:assistant.id}),
+    listAgents:async()=>({data:[previewAgentConfiguration(configurationSnapshot)],default_agent_id:assistant.id}),
     getAgent:async()=>({configuration:configurationSnapshot,version:'v1',global_model_name:'fixture-model'}),
     saveAgent:async(id,configuration)=>{
       writes.push(configuration);
@@ -456,7 +461,7 @@ for(const hasFurtherEdit of [false,true]) test(`保存响应丢失后${hasFurthe
   let configurationSnapshot={...assistant,model_name:null};
   let saveCount=0;
   const session={
-    listAgents:async()=>({data:[{...configurationSnapshot,model_name:'fixture-model'}],default_agent_id:assistant.id}),
+    listAgents:async()=>({data:[previewAgentConfiguration(configurationSnapshot)],default_agent_id:assistant.id}),
     getAgent:async()=>({configuration:configurationSnapshot,version:saveCount?'v2':'v1',global_model_name:'fixture-model'}),
     saveAgent:async(id,configuration)=>{saveCount++;configurationSnapshot={...configurationSnapshot,...configuration};throw new Error('保存响应丢失');},
   };

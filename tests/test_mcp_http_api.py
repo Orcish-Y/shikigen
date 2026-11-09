@@ -57,7 +57,7 @@ class McpHttpApiTests(unittest.IsolatedAsyncioTestCase):
     saved = await self.create_connection(url=server.url)
     connection_id = saved["data"]["id"]
     ids = await self.import_tools(connection_id, ["search", "blocks"])
-    before = (await self.client.get("/api/tools")).json()
+    before = (await self.client.get("/api/tools/library")).json()
     source = {
       "name": "search",
       "inputSchema": {"type": "object", "properties": {"term": {"type": "string"}}},
@@ -69,7 +69,7 @@ class McpHttpApiTests(unittest.IsolatedAsyncioTestCase):
       {item["remote_name"]: item["status"] for item in preview["changes"]},
       {"search": "changed", "blocks": "missing"},
     )
-    self.assertEqual((await self.client.get("/api/tools")).json(), before)
+    self.assertEqual((await self.client.get("/api/tools/library")).json(), before)
     self.assertEqual(server.calls, 0)
     applied = await self.client.post(
       base + "/imports",
@@ -89,7 +89,7 @@ class McpHttpApiTests(unittest.IsolatedAsyncioTestCase):
     version = (await self.client.get(base)).json()["version"]
     deleted = await self.client.request("DELETE", base, json={"version": version})
     self.assertEqual(deleted.status_code, 204, deleted.text)
-    self.assertEqual((await self.client.get("/api/tools")).json()["data"], [])
+    self.assertEqual((await self.client.get("/api/tools/library")).json()["data"], [])
 
   async def test_offline_http_connection_has_own_schema_and_uses_same_collection(self):
     saved = await self.create_connection(
@@ -108,7 +108,7 @@ class McpHttpApiTests(unittest.IsolatedAsyncioTestCase):
     self.assertEqual(connection["discovery_timeout_seconds"], 3)
     listed = (await self.client.get("/api/mcp/connections")).json()
     self.assertEqual(listed["data"], [connection])
-    self.assertEqual((await self.client.get("/api/tools")).json()["data"], [])
+    self.assertEqual((await self.client.get("/api/tools/library")).json()["data"], [])
     self.assertEqual(json.loads(self.path.read_text())["mcp"], {})
 
   async def test_http_connection_rejects_invalid_url_headers_and_budget(self):

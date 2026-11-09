@@ -18,6 +18,7 @@ tools/
 │   ├── sessions.py          # MCP 连接会话
 │   └── http_transport.py    # MCP HTTP 传输
 ├── executor.py              # 统一校验、超时预算和按 kind 分发
+├── catalog.py               # 内置工具与工具库的统一展示目录
 ├── tool_instance.py         # LangChain 工具实例，同步／异步入口与完整结果封装
 ├── tool_library.py          # 同步／异步入口、配置管理、发现／导入和手工测试
 └── tool_calls.py            # 工具库所属循环、同步与跨循环调用桥接
@@ -28,6 +29,8 @@ OpenAPI 是 HTTP 工具的创建入口，生成既有 `HttpToolDefinition`，不
 `core` 负责工具注册和 Agent 组装；`contracts` 负责工具定义与执行契约；`persistence` 负责配置和源码存取；`tools/tool_library.py` 负责管理、发现／导入协调及保存。`runtime/composition.py` 注入工具库并衔接应用关闭。工具包不反向依赖 runtime。
 
 工具库的同步／异步入口集中在 `tools/tool_library.py`：异步宿主使用 `ToolLibrary`，同步脚本使用 `open_sync_tool_library()` 管理后台循环及资源关闭。循环归属与跨线程转交仍由 `tools/tool_calls.py` 实现。`ToolInstance` 通过注入的同步／异步执行函数调用工具库，不依赖 runtime；各类型适配器继续共享同一条执行链路。用法与关闭约束见[同步调用](stable-id-consumer-reuse.md#同步调用)。
+
+2026-11-06 补充：`tools/catalog.py` 合并宿主注入的内置工具注册表和工具库元数据，提供 `list_tools()`；`ToolLibrary.list_library_tools()` 只读取已保存的库定义及版本。`runtime/composition.py` 将同一注册表交给目录和智能体装配，智能体预览复用目录，目录不依赖智能体服务。HTTP 路由统一归 `app/routes/tools/`，对应关系见[工具列表](stable-id-consumer-reuse.md#工具列表)。
 
 `ToolCallBridge` 服务于工具库的锁与执行循环，`open_sync_tool_library()` 可由普通脚本直接使用，两者均不读取 Agent／Run／对话上下文。工具执行的超时、取消和资源清理同样属于工具自身能力。Agent 的审批、调用事件及 Run 取消与工具调用的衔接属于运行协调，不能仅因为代码使用异步任务，就把工具自身能力放回 runtime。
 

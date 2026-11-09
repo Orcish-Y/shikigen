@@ -176,7 +176,7 @@ class ToolTestLifecycleApiTests(unittest.IsolatedAsyncioTestCase):
     repeated = await self.client.post(f"/api/tools/tests/{test_id}/cancel")
     self.assertEqual(repeated.json()["data"], observed)
     self.assertEqual(self.path.read_bytes(), before)
-    self.assertEqual((await self.client.get("/api/tools")).json()["data"], [])
+    self.assertEqual((await self.client.get("/api/tools/library")).json()["data"], [])
     self.assertEqual(
       (await self.client.post("/api/tools/tests/missing/cancel")).status_code, 404
     )

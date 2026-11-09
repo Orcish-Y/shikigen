@@ -93,7 +93,7 @@ export function OpenApiImportPanel({session,schema,occupiedNames,version,onLibra
   async function readSaved(ids=savedIds) {
     const request=++sequence.current;setBusy(true);setError(null);
     try {
-      const [library,...details]=await Promise.all([session.listTools(),...ids.map(id => session.getTool(id))]);
+      const [library,...details]=await Promise.all([session.listLibraryTools(),...ids.map(id => session.getTool(id))]);
       if (request !== sequence.current) return;
       onLibrary(library);setSavedTools(details.map(detail => detail.data));
       setNotice(`已保存 ${ids.length} 个 HTTP 工具，可打开详情编辑和测试。`);
@@ -122,7 +122,7 @@ export function OpenApiImportPanel({session,schema,occupiedNames,version,onLibra
   async function abandonAndReload() {
     const request=++sequence.current;setBusy(true);setError(null);
     try {
-      const library=await session.listTools();
+      const library=await session.listLibraryTools();
       if (request !== sequence.current) return;
       onLibrary(library);setSaveOutcomeUnknown(false);setDocumentText('');setParsedDocument('');setOperations([]);setSelected([]);setActiveKey(null);
       setNotice('已放弃草稿并重读工具库；此前保存结果仍不确定，请查看已保存配置。');

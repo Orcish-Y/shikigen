@@ -1,6 +1,6 @@
 """Agent 工具审批策略、middleware 构建与人工决策校验。"""
 
-from typing import Any
+from typing import Any, cast
 
 from langchain.agents.middleware import AgentState, HumanInTheLoopMiddleware
 from langchain.agents.middleware.human_in_the_loop import InterruptOnConfig
@@ -19,16 +19,37 @@ APPROVAL_POLICY: dict[str, bool | InterruptOnConfig] = {
 }
 
 
+class ToolIdentityApprovalMiddleware(
+  HumanInTheLoopMiddleware[AgentState, AgentRunContext, Any]
+):
+  """把执行时的工具身份与动作 ID 一起写入 Interrupt/checkpoint。"""
+
+  def __init__(self, interrupt_on, tool_bindings: dict[str, dict[str, Any]]):
+    super().__init__(interrupt_on=interrupt_on)
+    self._tool_bindings = tool_bindings
+
+  def _create_action_and_config(self, tool_call, config, state, runtime):
+    action, review = super()._create_action_and_config(
+      tool_call, config, state, runtime
+    )
+    cast(dict[str, Any], action).update(
+      self._tool_bindings[tool_call["name"]], tool_call_id=tool_call["id"]
+    )
+    return action, review
+
+
 def build_approval_middleware(
   tool_names: list[str],
+  *,
+  tool_bindings: dict[str, dict[str, Any]] | None = None,
 ) -> HumanInTheLoopMiddleware[AgentState, AgentRunContext, Any]:
-  missing = set(APPROVAL_POLICY) - set(tool_names)
-  if missing:
-    raise ValueError(
-      f"Approval policy references missing tools: {', '.join(sorted(missing))}"
-    )
+  policies = {
+    name: policy for name, policy in APPROVAL_POLICY.items() if name in tool_names
+  }
+  if tool_bindings is not None:
+    return ToolIdentityApprovalMiddleware(policies, tool_bindings)
   return HumanInTheLoopMiddleware[AgentState, AgentRunContext, Any](
-    interrupt_on=APPROVAL_POLICY
+    interrupt_on=policies
   )
 
 

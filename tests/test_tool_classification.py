@@ -4,7 +4,7 @@ from unittest.mock import patch
 from langchain_core.tools import StructuredTool
 from pydantic import ValidationError
 from shikigen.app_config import AppConfig, McpConfig, ModelConfig
-from shikigen.contracts.agents import AgentToolReference
+from shikigen.contracts.tool_catalog import ToolReference
 from shikigen.contracts.tool_classification import ToolClassification
 from shikigen.core.tool_assembly import create_agent_tool_registry
 from shikigen.core.tool_registry import ToolRegistry
@@ -29,7 +29,7 @@ class ToolClassificationTests(unittest.TestCase):
 
   def test_legacy_sources_become_runtime_references_without_copying_metadata(self):
     for source in ("builtin", "configured_mcp"):
-      reference = AgentToolReference.model_validate(
+      reference = ToolReference.model_validate(
         {"source": source, "id": "stable-tool", "name": "call_tool"}
       )
       self.assertEqual(
@@ -38,11 +38,11 @@ class ToolClassificationTests(unittest.TestCase):
       )
     for extra in ({"kind": "mcp"}, {"tags": ["搜索"]}, {"source": "builtin"}):
       with self.subTest(extra=extra), self.assertRaises(ValidationError):
-        AgentToolReference.model_validate(
+        ToolReference.model_validate(
           {"catalog": "tool_library", "id": "tool-id", "name": "call_tool", **extra}
         )
     with self.assertRaises(ValidationError):
-      AgentToolReference.model_validate(
+      ToolReference.model_validate(
         {"source": ["builtin"], "id": "tool-id", "name": "call_tool"}
       )
 

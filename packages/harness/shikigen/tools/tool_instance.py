@@ -9,11 +9,13 @@ from langchain_core.runnables import RunnableConfig, ensure_config
 from langchain_core.tools import BaseTool
 from pydantic import Field
 
+from shikigen.contracts.tool_classification import ToolClassification
 from shikigen.contracts.tool_results import ToolResult
 
 
 class ToolInstance(BaseTool):
   tool_id: str
+  classification: ToolClassification = Field(exclude=True)
   execute_fn: Callable[[str, dict], Awaitable[ToolResult]] = Field(
     exclude=True, repr=False
   )

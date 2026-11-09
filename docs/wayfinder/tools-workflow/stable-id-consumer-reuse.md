@@ -4,12 +4,27 @@
 
 ## 复用入口
 
+### 工具列表
+
+2026-11-06 按查询范围区分统一目录和工具库管理列表，两者都由工具模块提供：
+
+| 用途 | HTTP 入口 | Python 方法 | 前端方法 |
+| --- | --- | --- | --- |
+| 内置工具与工具库工具的统一目录 | `GET /api/tools` | `runtime.tool_catalog.list_tools()` | `listTools()` |
+| 已保存的工具库定义及编辑版本 | `GET /api/tools/library` | `runtime.tools.list_library_tools()` | `listLibraryTools()` |
+
+智能体编辑页读取统一目录，返回稳定引用、名称、分类、标签和不可用原因，不含源码路径或连接凭据。工具库暂不可读时仍返回内置工具与整体错误提示。扩展页的工具管理、MCP 管理及 OpenAPI 导入读取工具库管理列表，继续取得完整定义、`version` 和 `reserved_names`。只读列表使用 `no-store`。
+
+目录聚合位于 `tools/catalog.py`，公共引用和展示契约位于 `contracts/tool_catalog.py`；智能体服务消费目录并保留失效引用。原 `/api/agents/tool-options` 已移除。工具创建、详情、更新、删除及执行路径保持原有契约。
+
+### 工具装配与调用
+
 宿主向消费者提供 `ToolLibrary`，已有运行环境通过 `runtime.tools` 提供同一对象。消费者只保存工具 ID 和业务输入，不读取配置、源码或管理 MCP 会话，不需要创建 Agent、调用模型或建立 Run。单独使用工具库时，宿主可以直接创建 `ToolLibrary(config.source_path)`，退出时 `await tools.shutdown()`；不需要组装聊天存储。
 
 | 接口 | 返回与失败方式 |
 | --- | --- |
 | `await tools.get_tool(tool_id)` | 最新已保存定义及读取版本。配置／缺失错误抛出 `ToolLibraryError`。定义包含源码路径，编辑源码使用已有详情接口。 |
-| `await tools.build_tools(tool_ids)` | 按传入顺序去重后的 `list[BaseTool]`。一次协调读取检查整组选中定义的存在、启用和适配器支持，检查源码／连接，随后构建；任何一项失败整组报错，不返回部分集合。错误带对应 `resource_ids`，不交给 Registry 静默忽略。构建不执行业务、不连接远端。 |
+| `await tools.build_tools(tool_ids)` | 按传入顺序去重后的 `list[ToolInstance]`，每项直接提供 `tool_id` 与 `classification`。一次协调读取检查整组选中定义的存在、启用和适配器支持，检查源码／连接，随后构建；任何一项失败整组报错，不返回部分集合。错误带对应 `resource_ids`，不交给 Registry 静默忽略。构建不执行业务、不连接远端。 |
 | `await tools.execute_tool(tool_id, inputs)` | 完整 `ToolResult`。失败也返回明确的 `status`、`error` 和 `details.tool_id`；HTTP 入口为 `POST /api/tools/{id}/execute`，请求体 `{"inputs": {...}}`，结果位于 `data`。 |
 
 缺失、禁用、适配器未登记、坏配置、源码缺失／接口变化和构建失败各自保留问题代码。重复调用名称或稳定 ID 会使保存／配置读取失败。工具库的装配不依赖按名称去重的 `ToolRegistry`，也不自动挂载当前聊天 Agent。

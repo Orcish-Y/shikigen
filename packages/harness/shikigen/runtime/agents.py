@@ -2,8 +2,10 @@
 
 import asyncio
 from contextlib import asynccontextmanager
-from typing import Literal
+from typing import Any, Literal
 from uuid import uuid4
+
+from langchain_core.utils.function_calling import convert_to_openai_tool
 
 from shikigen.app_config import AppConfig
 from shikigen.contracts.agents import (
@@ -16,16 +18,16 @@ from shikigen.contracts.agents import (
   AgentLibraryConfig,
   AgentNotFound,
   AgentPreview,
-  AgentToolPreview,
-  AgentToolReference,
   AgentUnavailable,
 )
-from shikigen.contracts.tool_definitions import AnyToolDefinition
+from shikigen.contracts.events import ApprovalRequired
+from shikigen.contracts.tool_catalog import ToolCatalogRead, ToolPreview, ToolReference
 from shikigen.core.approval import APPROVAL_POLICY, build_approval_middleware
 from shikigen.core.tool_assembly import create_builtin_registry
 from shikigen.core.tool_registry import ToolRegistry
 from shikigen.middleware.goal_middleware import DEFAULT_MAX_CONTINUATIONS
 from shikigen.persistence.agent_store import AgentLibrarySnapshot, AgentStore
+from shikigen.tools.catalog import ToolCatalog
 from shikigen.tools.tool_library import ToolLibrary, ToolLibraryError
 
 
@@ -36,6 +38,7 @@ class AgentService:
     config: AppConfig,
     tool_registry: ToolRegistry | None = None,
     *,
+    tool_catalog: ToolCatalog,
     tool_library: ToolLibrary | None = None,
     graph_factory,
     checkpointer=None,
@@ -44,6 +47,7 @@ class AgentService:
     self._admission_lock = asyncio.Lock()
     self._config = config
     self._tool_library = tool_library
+    self._tool_catalog = tool_catalog
     self._graph_factory = graph_factory
     self._checkpointer = checkpointer
     self._runtime_tool_registry = (
@@ -79,65 +83,31 @@ class AgentService:
       raise AgentUnavailable("所选智能体已停用")
     return configuration
 
-  def _build_tool_preview(
-    self,
-    reference: AgentToolReference,
-    tool_definitions: dict[str, AnyToolDefinition],
-    library_error: str | None,
-  ) -> AgentToolPreview:
-    if reference.catalog == "runtime":
-      tool = self._runtime_tool_registry.tools.get(reference.id)
-      if tool is None:
-        return AgentToolPreview(
-          **reference.model_dump(), unavailable_reason="运行时工具不存在"
-        )
-      classification = self._runtime_tool_registry.get_classification(reference.id)
-      return AgentToolPreview(
-        catalog=reference.catalog,
-        id=reference.id,
-        name=tool.name,
-        kind=classification.kind,
-        tags=classification.tags,
-      )
-    definition = tool_definitions.get(reference.id)
-    if definition is None:
-      return AgentToolPreview(
-        **reference.model_dump(), unavailable_reason=library_error or "工具已删除"
-      )
-    return AgentToolPreview(
-      catalog=reference.catalog,
-      id=reference.id,
-      name=definition.name,
-      kind=definition.kind,
-      tags=definition.tags,
-      unavailable_reason=None if definition.enabled else "工具已停用",
-    )
-
   async def _build_previews(
     self, configurations: list[AgentConfiguration]
   ) -> list[AgentPreview]:
-    tool_definitions: dict[str, AnyToolDefinition] = {}
-    library_error: str | None = None
-    if any(
-      reference.catalog == "tool_library"
-      for configuration in configurations
-      for reference in configuration.tools
-    ):
-      if self._tool_library is None:
-        library_error = "工具库不可用"
-      else:
-        try:
-          definitions, _ = await self._tool_library.list_tools()
-          tool_definitions = {definition.id: definition for definition in definitions}
-        except ToolLibraryError:
-          library_error = "工具库暂不可读，请重试"
+    tool_catalog = (
+      await self._tool_catalog.list_tools()
+      if any(configuration.tools for configuration in configurations)
+      else ToolCatalogRead(data=[])
+    )
+    tool_previews = {(tool.catalog, tool.id): tool for tool in tool_catalog.data}
+
+    def get_tool_preview(reference: ToolReference) -> ToolPreview:
+      preview = tool_previews.get((reference.catalog, reference.id))
+      if preview is not None:
+        return preview
+      reason = (
+        "内置工具不存在；MCP 工具请从工具库选择"
+        if reference.catalog == "runtime"
+        else tool_catalog.unavailable_reason or "工具已删除"
+      )
+      return ToolPreview(**reference.model_dump(), unavailable_reason=reason)
+
     return [
       AgentPreview(
         **configuration.model_dump(exclude={"tools", "model_name"}),
-        tools=[
-          self._build_tool_preview(reference, tool_definitions, library_error)
-          for reference in configuration.tools
-        ],
+        tools=[get_tool_preview(reference) for reference in configuration.tools],
         model_name=configuration.model_name or self._config.model.default,
         model_provider=self._config.model.provider,
         approval_tools=sorted(
@@ -196,7 +166,7 @@ class AgentService:
     def replace_agent_configuration(library: AgentLibraryConfig) -> AgentLibraryConfig:
       configuration = self._require_configuration(library, agent_id)
       replacement = AgentConfiguration.model_validate(
-        {**configuration.model_dump(), **draft.model_dump()}
+        {**configuration.model_dump(), **draft.model_dump(exclude_unset=True)}
       )
       self._require_nondefault_for_disable(library, replacement)
       return library.model_copy(
@@ -280,7 +250,43 @@ class AgentService:
     await self._store.update_configuration(draft.version, append_agent_configuration)
     return agent_id
 
-  async def create_run_agent(self, agent_id: str):
+  async def _assemble_tools(
+    self, references: list[ToolReference]
+  ) -> tuple[ToolRegistry, dict[str, dict[str, Any]]]:
+    """按引用顺序获取工具，同时完成注册与审批绑定。"""
+    tool_registry = ToolRegistry()
+    bindings = {}
+    for reference in references:
+      if reference.catalog == "tool_library":
+        if self._tool_library is None:
+          raise AgentUnavailable("工具库不可用")
+        try:
+          (tool,) = await self._tool_library.build_tools([reference.id])
+        except ToolLibraryError as error:
+          raise AgentUnavailable(f"所选工具不可用：{error}") from None
+        classification = tool.classification
+      else:
+        tool = self._runtime_tool_registry.tools.get(reference.id)
+        if tool is None:
+          raise AgentUnavailable(f"所选工具不存在：{reference.name}")
+        classification = self._runtime_tool_registry.get_classification(reference.id)
+        if classification.kind != "native":
+          raise AgentUnavailable("MCP 工具请先加入工具库再选择")
+
+      if tool.name in tool_registry.tools:
+        raise AgentUnavailable(f"工具调用名称冲突：{tool.name}")
+      tool_registry.register(
+        tool, tool_kind=classification.kind, tool_tags=classification.tags
+      )
+      bindings[tool.name] = {
+        "tool_reference": {"catalog": reference.catalog, "id": reference.id},
+        "input_schema": convert_to_openai_tool(tool)["function"]["parameters"],
+      }
+    return tool_registry, bindings
+
+  async def create_run_agent(
+    self, agent_id: str, *, pending_approval: ApprovalRequired | None = None
+  ):
     snapshot = await self._store.read_snapshot()
     configuration = self._require_configuration(snapshot.library, agent_id)
     config = self._config.model_copy(
@@ -290,16 +296,27 @@ class AgentService:
         )
       }
     )
-    # 非空集合的稳定引用装配由工具选择票接入；空集合必须直接生效。
-    tool_registry = (
-      self._runtime_tool_registry if configuration.tools else ToolRegistry()
-    )
+    tool_registry, bindings = await self._assemble_tools(configuration.tools)
+    if pending_approval is not None:
+      for pending_interrupt in pending_approval.interrupts:
+        value = pending_interrupt.value
+        actions = value.get("action_requests", []) if isinstance(value, dict) else []
+        if not isinstance(actions, list) or not actions:
+          raise AgentUnavailable("待审批动作缺少可核对的工具身份")
+        for action in actions:
+          if not isinstance(action, dict) or not isinstance(action.get("name"), str):
+            raise AgentUnavailable("待审批动作缺少可核对的工具身份")
+          binding = bindings.get(action["name"])
+          if (
+            binding is None or action.get("tool_reference") != binding["tool_reference"]
+          ):
+            raise AgentUnavailable("待审批工具的身份或选择已变化，无法继续原动作")
     return await self._graph_factory(
       config=config,
       tool_registry=tool_registry,
-      middlewares=[build_approval_middleware(tool_registry.names)]
-      if tool_registry.names
-      else [],
+      middlewares=[
+        build_approval_middleware(tool_registry.names, tool_bindings=bindings)
+      ],
       checkpointer=self._checkpointer,
       system_prompt=configuration.system_prompt,
       delegation_enabled=configuration.delegation_enabled,

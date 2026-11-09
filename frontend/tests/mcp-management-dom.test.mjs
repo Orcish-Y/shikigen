@@ -40,7 +40,7 @@ test('连接刷新保留外部变动后的脏草稿，重读前不能覆盖保�
     const path=new URL(url).pathname;
     if(path.endsWith('/schema/stdio')) return json({data:schema});
     if(path.endsWith('/schema/streamable_http')) return json({data:httpSchema});
-    if(path === '/api/tools') return json({data:[],reserved_names:[],version});
+    if(path === '/api/tools/library') return json({data:[],reserved_names:[],version});
     if(init?.method === 'PUT') {writes++;return new Response(null,{status:204});}
     return json({data:path.endsWith('/connections') ? [current] : current,version});
   });
@@ -66,7 +66,7 @@ test('新建连接草稿刷新不误报冲突，外部删除已有连接后可�
     const path=new URL(url).pathname;
     if(path.endsWith('/schema/stdio')) return json({data:schema});
     if(path.endsWith('/schema/streamable_http')) return json({data:httpSchema});
-    if(path === '/api/tools') return json({data:[],reserved_names:[],version});
+    if(path === '/api/tools/library') return json({data:[],reserved_names:[],version});
     if(!current && !path.endsWith('/connections')) return json({detail:{code:'not_found'}},404);
     return json({data:path.endsWith('/connections') ? (current ? [current] : []) : current,version});
   });
@@ -105,7 +105,7 @@ test('重新发现预览来源变化和未发现项，只应用勾选更新并�
     const path=new URL(url).pathname;requests.push({path,...init});
     if (path === '/api/mcp/schema/stdio') return json({data:schema});
     if (path === '/api/mcp/schema/streamable_http') return json({data:httpSchema});
-    if (path === '/api/tools') return json({data:[saved,missing],reserved_names:[],version:'v1'});
+    if (path === '/api/tools/library') return json({data:[saved,missing],reserved_names:[],version:'v1'});
     if (path === '/api/mcp/connections') return json({data:[connection],version:'v1'});
     if (path === '/api/mcp/connections/server-1') return json({data:connection,version:'v1'});
     if (path.endsWith('/discover')) return json({data:{status:'success',connection_id:connection.id,duration_ms:3,error:null,discovery_id:'d1',version:'v1',tools:[changed,{...source,name:'added'}],changes}});
@@ -138,7 +138,7 @@ test('删除连接先读取完整影响，确认后发送带版本的删除请�
     const path=new URL(url).pathname;
     if (path === '/api/mcp/schema/stdio') return json({data:schema});
     if (path === '/api/mcp/schema/streamable_http') return json({data:httpSchema});
-    if (path === '/api/tools') return json({data:deleted ? [] : [owned],reserved_names:[],version:'impact-v2'});
+    if (path === '/api/tools/library') return json({data:deleted ? [] : [owned],reserved_names:[],version:'impact-v2'});
     if (path === '/api/mcp/connections') return json({data:deleted ? [] : [connection],version:'v1'});
     if (path === '/api/mcp/connections/server-1' && init.method === 'DELETE') {
       writes.push(JSON.parse(init.body));deleted=true;return new Response(null,{status:204});
@@ -169,7 +169,7 @@ test('连接脏草稿保存失败保留内容，保存并离开成功后才导�
     const path=new URL(url).pathname;
     if (path === '/api/mcp/schema/stdio') return json({data:schema});
     if (path === '/api/mcp/schema/streamable_http') return json({data:httpSchema});
-    if (path === '/api/tools') return json({data:[],reserved_names:[],version:'v1'});
+    if (path === '/api/tools/library') return json({data:[],reserved_names:[],version:'v1'});
     if (path === '/api/mcp/connections') return json({data:[connection],version:'v1'});
     if (path === '/api/mcp/connections/server-1' && init.method === 'PUT') {
       saves++;
@@ -201,7 +201,7 @@ test('删除响应丢失时锁定重复删除，通过重读核实已保存连�
     const path=new URL(url).pathname;
     if (path === '/api/mcp/schema/stdio') return json({data:schema});
     if (path === '/api/mcp/schema/streamable_http') return json({data:httpSchema});
-    if (path === '/api/tools') return json({data:[],reserved_names:[],version:'v1'});
+    if (path === '/api/tools/library') return json({data:[],reserved_names:[],version:'v1'});
     if (path === '/api/mcp/connections') return json({data:deletes ? [] : [connection],version:'v1'});
     if (path === '/api/mcp/connections/server-1' && init.method === 'DELETE') {
       deletes++;throw new TypeError('connection lost');
@@ -231,7 +231,7 @@ test('远程 MCP 连接使用专属动态表单，保存后重读，修改时禁
     const path=new URL(url).pathname;requests.push({path,...init});
     if (path === '/api/mcp/schema/stdio') return json({data:schema});
     if (path === '/api/mcp/schema/streamable_http') return json({data:httpSchema});
-    if (path === '/api/tools') return json({data:[],reserved_names:[],version:'v1'});
+    if (path === '/api/tools/library') return json({data:[],reserved_names:[],version:'v1'});
     if (path === '/api/mcp/connections' && init.method !== 'POST') return json({data:[connection],version:'v1'});
     if (path === '/api/mcp/connections') return json({data:{id:'remote-1'}},201);
     if (path === '/api/mcp/connections/remote-1') return json({data:remote,version:'v2'});
@@ -267,7 +267,7 @@ test('MCP 动态表单保存后分别测试和发现，只导入勾选工具并�
     const path=new URL(url).pathname;requests.push({path,...init});
     if (path === '/api/mcp/schema/stdio') return json({data:schema});
     if (path === '/api/mcp/schema/streamable_http') return json({data:httpSchema});
-    if (path === '/api/tools') return json({data:[],reserved_names:['add'],version:'v1'});
+    if (path === '/api/tools/library') return json({data:[],reserved_names:['add'],version:'v1'});
     if (path === '/api/mcp/connections' && init.method !== 'POST') return json({data:[],version:'v1'});
     if (path === '/api/mcp/connections') return json({data:{id:'server-1'}},201);
     if (path === '/api/mcp/connections/server-1') return json({data:connection,version:'v2'});
@@ -308,7 +308,7 @@ test('MCP 保存成功但详情读取失败时只重读，错误 JSON 原文保�
     const path=new URL(url).pathname;
     if (path === '/api/mcp/schema/stdio') return json({data:schema});
     if (path === '/api/mcp/schema/streamable_http') return json({data:httpSchema});
-    if (path === '/api/tools') return json({data:[],reserved_names:[],version:'v1'});
+    if (path === '/api/tools/library') return json({data:[],reserved_names:[],version:'v1'});
     if (path === '/api/mcp/connections' && init.method !== 'POST') return json({data:[],version:'v1'});
     if (path === '/api/mcp/connections') {creates++;return json({data:{id:'server-1'}},201);}
     if (path === '/api/mcp/connections/server-1') {
@@ -346,7 +346,7 @@ test('MCP 未知 503 保存结果保持不确定，锁定重复提交并允许�
     const path=new URL(url).pathname;
     if (path === '/api/mcp/schema/stdio') return json({data:schema});
     if (path === '/api/mcp/schema/streamable_http') return json({data:httpSchema});
-    if (path === '/api/tools') return json({data:[],reserved_names:[],version:'v1'});
+    if (path === '/api/tools/library') return json({data:[],reserved_names:[],version:'v1'});
     if (path === '/api/mcp/connections' && init.method !== 'POST') return json({data:creates ? [connection] : [],version:'v2'});
     if (path === '/api/mcp/connections') {creates++;return json({detail:'proxy unavailable'},503);}
     throw new Error('unexpected '+path);

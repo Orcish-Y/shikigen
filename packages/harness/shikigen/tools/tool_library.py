@@ -16,12 +16,12 @@ from pathlib import Path
 from threading import Thread
 from uuid import UUID, uuid4
 
-from langchain_core.tools import BaseTool
 from pydantic import TypeAdapter, ValidationError
 
 from shikigen.contracts.mcp_connections import AnyMcpConnection, AnyMcpSettings
 from shikigen.contracts.python_schema import prepare_python_input_schema
 from shikigen.contracts.python_source import PythonSourceError
+from shikigen.contracts.tool_classification import ToolClassification
 from shikigen.contracts.tool_definitions import (
   AnyToolDefinition,
   ToolLibraryConfig,
@@ -157,10 +157,32 @@ class ToolLibrary:
         resource_ids=list(resource_ids),
       )
 
-  async def list_tools(self) -> tuple[list[AnyToolDefinition], str]:
+  async def list_library_tools(self) -> tuple[list[AnyToolDefinition], str]:
     async with self._coordinate_config():
       _, library, version = await asyncio.to_thread(self._read)
       return library.tools, version
+
+  async def list_tools_with_availability(
+    self,
+  ) -> tuple[list[tuple[AnyToolDefinition, str | None]], str]:
+    """列出工具及本地不可用原因；不连接远端或执行业务工具。"""
+
+    def read_tools_with_availability():
+      _, library, version = self._read()
+      options = []
+      for definition in library.tools:
+        reason = None
+        if not definition.enabled:
+          reason = "工具已停用"
+        else:
+          try:
+            self._prepare_tool_execution(definition, library)
+          except ToolLibraryError as error:
+            reason = str(error)
+        options.append((definition, reason))
+      return options, version
+
+    return await self._run_coordinated_io(read_tools_with_availability)
 
   async def list_mcp_connections(self):
     async with self._coordinate_config():
@@ -396,7 +418,7 @@ class ToolLibrary:
       return connection.id
 
   async def get_tool(self, tool_id: str) -> tuple[AnyToolDefinition, str]:
-    tools, version = await self.list_tools()
+    tools, version = await self.list_library_tools()
     for tool in tools:
       if tool.id == tool_id:
         return tool, version
@@ -437,7 +459,7 @@ class ToolLibrary:
     return validated
 
   async def validate_name(self, name: str, tool_id: str | None = None):
-    tools, _ = await self.list_tools()
+    tools, _ = await self.list_library_tools()
     if tool_id is not None and not any(tool.id == tool_id for tool in tools):
       raise ToolLibraryError("not_found", "Tool does not exist", 404)
     occupied = self._reserved_names | {
@@ -479,14 +501,14 @@ class ToolLibrary:
   def _execute_tool_sync(self, tool_id: str, inputs: dict) -> ToolResult:
     return self._calls.call_sync(lambda: self.execute_tool(tool_id, inputs))
 
-  async def build_tools(self, tool_ids: list[str]) -> list[BaseTool]:
+  async def build_tools(self, tool_ids: list[str]) -> list[ToolInstance]:
     """按 ID 装配；名称与 schema 为装配时信息，每次调用仍读取最新定义。"""
     selected_ids = list(dict.fromkeys(tool_ids))
     return await self._calls.call(
       lambda: self._run_coordinated_io(lambda: self._build_tools(selected_ids))
     )
 
-  def _build_tools(self, tool_ids: list[str]) -> list[BaseTool]:
+  def _build_tools(self, tool_ids: list[str]) -> list[ToolInstance]:
     try:
       _, library, _ = self._read()
     except ToolLibraryError as error:
@@ -496,7 +518,7 @@ class ToolLibrary:
         error.status,
         resource_ids=tool_ids,
       ) from None
-    tools: list[BaseTool] = []
+    tools: list[ToolInstance] = []
     for definition in self._get_executable_definitions(library, tool_ids):
       # 构建时检查源码/连接，但不启动业务操作或保留可执行快照。
       self._prepare_tool_execution(definition, library)
@@ -506,6 +528,7 @@ class ToolLibrary:
           name=definition.name,
           description=definition.description,
           args_schema=definition.input_schema,
+          classification=ToolClassification(kind=definition.kind, tags=definition.tags),
           metadata={"tool_id": definition.id},
           execute_fn=self.execute_tool,
           execute_sync_fn=self._execute_tool_sync,
@@ -1013,7 +1036,7 @@ class SyncToolLibrary:
   def __init__(self, library: ToolLibrary):
     self._library = library
 
-  def build_tools(self, tool_ids: list[str]) -> list[BaseTool]:
+  def build_tools(self, tool_ids: list[str]) -> list[ToolInstance]:
     return self._library._calls.call_sync(lambda: self._library.build_tools(tool_ids))
 
   def execute_tool(self, tool_id: str, inputs: dict) -> ToolResult:

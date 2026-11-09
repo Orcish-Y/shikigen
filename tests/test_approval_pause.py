@@ -15,6 +15,7 @@ from langgraph.types import interrupt
 from runtime_fixtures import ToolModel, assemble_test_runtime
 from shikigen.app_config import AppConfig, DatabaseConfig, McpConfig, ModelConfig
 from shikigen.contracts.runs import ThreadBusy
+from shikigen.contracts.tool_catalog import ToolReference
 from shikigen.core.approval import build_approval_middleware
 from shikigen.core.execution import (
   ExecutionOutcome,
@@ -244,9 +245,76 @@ class ApprovalPauseTests(unittest.IsolatedAsyncioTestCase):
     self.assertEqual(result.events, again.events)
     self.assertFalse(again.changed)
 
-  def test_policy_rejects_missing_tools(self):
-    with self.assertRaisesRegex(ValueError, "bash"):
-      build_approval_middleware(["write_file"])
+  async def test_policy_approves_selected_write_without_requiring_bash(self):
+    library = make_builtin_agent_library()
+    configuration = library.agents[0].model_copy(
+      update={
+        "tools": [ToolReference(catalog="runtime", id="write_file", name="write_file")]
+      }
+    )
+    config = AppConfig(
+      agent_library=library.model_copy(update={"agents": [configuration]}),
+      model=ModelConfig(),
+      mcp=McpConfig(),
+      workspace_root=str(self.path.parent),
+      database=DatabaseConfig(path=str(self.path.with_name("selected.db"))),
+      checkpointer={
+        "type": "sqlite",
+        "path": str(self.path.with_name("selected-checkpoints.db")),
+      },
+    )
+    target = self.path.parent / "selected-write.txt"
+    model = ToolModel(
+      responses=[
+        AIMessage(
+          content="",
+          tool_calls=[
+            {
+              "id": "selected-write",
+              "name": "write_file",
+              "args": {"path": str(target), "content": "only after approval"},
+            }
+          ],
+        ),
+        AIMessage(content="完成"),
+      ]
+    )
+    with patch("shikigen.core.agent.create_chat_model", return_value=model):
+      async with open_runtime(config) as runtime:
+        with patch.object(app.state, "runtime", runtime, create=True):
+          async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app), base_url="http://test"
+          ) as client:
+            thread_id = (await client.post("/api/threads")).json()["thread_id"]
+            response = await client.post(
+              f"/api/threads/{thread_id}/stream", json={"message": "写文件"}
+            )
+            self.assertEqual(response.status_code, 200, response.text)
+            frames = parse_sse_frames(response.text)
+            self.assertEqual(frames[-1]["data"]["status"], "interrupted", response.text)
+            self.assertFalse(target.exists())
+            approval = next(
+              frame["data"]["payload"]
+              for frame in frames
+              if frame["event"] == "event" and frame["data"]["event_type"] == "required"
+            )
+            run_id = frames[0]["data"]["run_id"]
+            response = await client.post(
+              f"/api/threads/{thread_id}/runs/{run_id}/approval-decisions",
+              json={
+                "responses": {
+                  pending["id"]: {"decisions": [{"type": "approve"}]}
+                  for pending in approval["interrupts"]
+                }
+              },
+            )
+            self.assertEqual(response.status_code, 200, response.text)
+            self.assertEqual(
+              parse_sse_frames(response.text)[-1]["data"]["status"],
+              "completed",
+              response.text,
+            )
+            self.assertEqual(target.read_text(), "only after approval")
 
   async def test_default_composition_installs_policy_on_actual_tool_registry(self):
     config = AppConfig(

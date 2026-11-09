@@ -464,7 +464,7 @@ class PythonToolApiTests(unittest.IsolatedAsyncioTestCase):
     self.assertEqual(list(old_path.parent.glob("*.py")), [])
 
     # 外部删除也改变编辑版本；先确认磁盘状态，再显式修复。
-    current_version = (await self.client.get("/api/tools")).json()["version"]
+    current_version = (await self.client.get("/api/tools/library")).json()["version"]
     update = await self.client.put(
       f"/api/tools/{tool_id}",
       json={"definition": definition, "version": current_version},

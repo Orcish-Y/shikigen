@@ -8,6 +8,19 @@ import { subscribeBackendState } from '../src/backend-state.ts';
 const ready = (revision, startup_id, base_url) => ({revision, startup_id, base_url, state:'ready', can_retry:false, error:null});
 const tick = () => new Promise(resolve => setImmediate(resolve));
 
+test('tool library management reads saved definitions from the library endpoint', async t => {
+  const library={data:[{id:'saved-tool',kind:'python'}],version:'library-version',reserved_names:['add']};
+  const requests=[];
+  const client=new BackendClient(async(url,init)=>{
+    requests.push({url,cache:init.cache,method:init.method??'GET'});
+    return Response.json(library);
+  });
+  t.after(()=>client.update(null));
+  client.update(ready(1,'host','http://test'));
+  assert.deepEqual(await client.session.listLibraryTools(),library);
+  assert.deepEqual(requests,[{url:'http://test/api/tools/library',cache:'no-store',method:'GET'}]);
+});
+
 test('agent details preserve preview, raw configuration and save version through one endpoint', async t => {
   const detail={data:{id:'id / 中文',model_name:'global-model'},configuration:{id:'id / 中文',model_name:null},version:'saved-version',global_model_name:'global-model'};
   const requests=[];

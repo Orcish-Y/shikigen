@@ -69,7 +69,7 @@ export function McpWorkspace({session,onOpenTool,onNavigation,initialConnectionI
     setObservation(null);setDiscovery(null);setMissingNames([]);setImported([]);setPendingRead(null);setUnknownSave(false);setUnknownDelete(false);setDeleteImpact(null);setLeaveAction(null);leaveAfterSave.current=false;
     if (!session) {setBusy(null);return;}
     setBusy('读取中');
-    Promise.all([session.getMcpConnectionSchema('stdio',controller.signal),session.getMcpConnectionSchema('streamable_http',controller.signal),session.listMcpConnections(controller.signal),session.listTools(controller.signal)])
+    Promise.all([session.getMcpConnectionSchema('stdio',controller.signal),session.getMcpConnectionSchema('streamable_http',controller.signal),session.listMcpConnections(controller.signal),session.listLibraryTools(controller.signal)])
       .then(([stdio,http,list,library]) => {
         if (request !== sequence.current) return;
         setSchemas({stdio:stdio.data,streamable_http:http.data});setConnections(list.data);setLibraryVersion(list.version);setTools(library.data);setReserved(library.reserved_names);
@@ -102,7 +102,7 @@ export function McpWorkspace({session,onOpenTool,onNavigation,initialConnectionI
   function finishLeave() {const action=leaveAction;setLeaveAction(null);leaveAfterSave.current=false;action?.();}
   async function readDetails(id:string,request:number) {
     if (!session) return;
-    const [saved,library]=await Promise.all([session.getMcpConnection(id),session.listTools()]);
+    const [saved,library]=await Promise.all([session.getMcpConnection(id),session.listLibraryTools()]);
     if (sequence.current !== request) return;
     const draft=editMcpConnection(saved.data);
     setEditor({connection:saved.data,draft,initial:draft,version:saved.version,revision:request});
@@ -130,7 +130,7 @@ export function McpWorkspace({session,onOpenTool,onNavigation,initialConnectionI
     if (!session) return;
     const request=++sequence.current;setBusy(isBackgroundRefresh ? 'refreshing' : '读取中');setError(null);
     try {
-      const [list,library]=await Promise.all([session.listMcpConnections(),session.listTools()]);
+      const [list,library]=await Promise.all([session.listMcpConnections(),session.listLibraryTools()]);
       if (request !== sequence.current) return;
       setConnections(list.data);setTools(library.data);setReserved(library.reserved_names);
       setLibraryVersion(list.version);
@@ -228,7 +228,7 @@ export function McpWorkspace({session,onOpenTool,onNavigation,initialConnectionI
     if (!session || !editor?.connection || locked) return;
     const request=++sequence.current;setBusy('核对删除影响');setError(null);
     try {
-      const library=await session.listTools();
+      const library=await session.listLibraryTools();
       if (request !== sequence.current) return;
       setTools(library.data);setReserved(library.reserved_names);
       setDeleteImpact({version:library.version,tools:library.data.filter(tool => tool.kind === 'mcp' && tool.connection_id === editor.connection!.id)});
@@ -251,7 +251,7 @@ export function McpWorkspace({session,onOpenTool,onNavigation,initialConnectionI
     setTools(current => current.filter(tool => tool.kind !== 'mcp' || tool.connection_id !== id));
     setNotice('连接及所属工具已删除');
     try {
-      const [list,library]=await Promise.all([session.listMcpConnections(),session.listTools()]);
+      const [list,library]=await Promise.all([session.listMcpConnections(),session.listLibraryTools()]);
       if (request !== sequence.current) return;
       setConnections(list.data);setTools(library.data);setReserved(library.reserved_names);
     } catch (failure) {if (request === sequence.current) setError(`连接已删除，列表读取失败：${message(failure)}`);}
