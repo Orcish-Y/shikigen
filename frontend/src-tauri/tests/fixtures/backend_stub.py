@@ -24,7 +24,7 @@ if mode == "startup_error":
         version=1,
         startup_id=args.startup_id,
         type="startup_error",
-        code="RuntimeDataInUseError",
+        code="RuntimeStorageInUse",
         message="Runtime data is already in use",
       )
     ),

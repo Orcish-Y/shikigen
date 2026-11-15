@@ -11,9 +11,15 @@ from agent_fixtures import make_builtin_agent_library
 from langchain_core.messages import HumanMessage
 from runtime_fixtures import assemble_test_runtime
 from shikigen.app_config import AppConfig, McpConfig, ModelConfig
-from shikigen.contracts.runs import MessageConflict
-from shikigen.core.execution import ExecutionOutcome, ExecutionReason
+from shikigen.contracts.runs import InvalidRunState, MessageConflict, RunStatus
+from shikigen.core.execution import (
+  ExecutionOutcome,
+  ExecutionReason,
+  ExecutionRegistry,
+  RunExecution,
+)
 from shikigen.persistence import ChatStore
+from shikigen.runtime.run_events import RunEventIngestor
 from shikigen.runtime.runs import RunTransitions
 from test_failure_partial_message import FailureGraph
 
@@ -38,6 +44,135 @@ class MessageWriteTransactionTests(unittest.IsolatedAsyncioTestCase):
       "tool_calls": [],
       "generation_status": "error",
     }
+
+  async def buffer_preview(self):
+    executions = ExecutionRegistry()
+    execution = RunExecution("run", "thread")
+    executions.install(execution)
+    self.ingestor = RunEventIngestor(self.store, executions)
+    self.transitions = RunTransitions(self.store, message_ingestor=self.ingestor)
+    self.addCleanup(execution.stream.close)
+    await self.ingestor.ingest_delta(
+      {"message_id": "answer", "text": "  正文\n", "done": False},
+      thread_id="thread",
+      run_id="run",
+    )
+
+  async def test_direct_settlement_saves_buffer_before_terminal_and_seals_after_commit(
+    self,
+  ):
+    await self.buffer_preview()
+    settlement = await self.transitions.settle_execution(
+      thread_id="thread",
+      run_id="run",
+      outcome=ExecutionOutcome(ExecutionReason.FAILED, error=RuntimeError("cause")),
+    )
+    self.assertEqual(settlement.status, RunStatus.ERROR)
+    self.assertEqual(
+      [event["event_type"] for event in settlement.events], ["ai_message", "run_error"]
+    )
+    self.assertEqual(settlement.events[0]["content"], self.message)
+    before = await self.store.list_run_events("thread", "run")
+    await self.ingestor.ingest_delta(
+      {"message_id": "answer", "text": "迟到正文", "done": False},
+      thread_id="thread",
+      run_id="run",
+    )
+    self.assertEqual(await self.store.list_run_events("thread", "run"), before)
+
+  async def test_commit_failure_keeps_buffer_accepting_text_until_retry(self):
+    await self.buffer_preview()
+    before = await self.store.list_run_events("thread", "run")
+    outcome = ExecutionOutcome(ExecutionReason.FAILED, error=RuntimeError("cause"))
+    with patch.object(
+      self.store._connection, "commit", side_effect=OSError("commit failed")
+    ):
+      with self.assertRaisesRegex(OSError, "commit failed"):
+        await self.transitions.settle_execution(
+          thread_id="thread", run_id="run", outcome=outcome
+        )
+    self.assertEqual(await self.store.list_run_events("thread", "run"), before)
+    snapshot = await self.store.get_run("run", "thread")
+    assert snapshot is not None
+    self.assertEqual(snapshot["status"], "running")
+    await self.ingestor.ingest_delta(
+      {"message_id": "answer", "text": "恢复后", "done": False},
+      thread_id="thread",
+      run_id="run",
+    )
+    settlement = await self.transitions.settle_execution(
+      thread_id="thread", run_id="run", outcome=outcome
+    )
+    self.assertEqual(settlement.events[0]["content"]["content"], "  正文\n恢复后")
+    self.assertEqual(
+      [event["event_type"] for event in settlement.events], ["ai_message", "run_error"]
+    )
+
+  async def test_stale_invocation_does_not_save_or_seal_buffer(self):
+    await self.buffer_preview()
+    before = await self.store.list_run_events("thread", "run")
+    invocation_seq = next(
+      event["seq"] for event in before if event["event_type"] == "run_running"
+    )
+    outcome = ExecutionOutcome(ExecutionReason.FAILED, error=RuntimeError("cause"))
+    with self.assertRaises(InvalidRunState):
+      await self.transitions.settle_execution(
+        thread_id="thread",
+        run_id="run",
+        outcome=outcome,
+        invocation_seq=invocation_seq + 1,
+      )
+    self.assertEqual(await self.store.list_run_events("thread", "run"), before)
+    settlement = await self.transitions.settle_execution(
+      thread_id="thread", run_id="run", outcome=outcome, invocation_seq=invocation_seq
+    )
+    self.assertEqual(settlement.events[0]["content"], self.message)
+
+  async def test_direct_cancel_owns_buffer_and_preserves_committed_terminal(self):
+    await self.buffer_preview()
+    cancellation = await self.transitions.cancel_run(thread_id="thread", run_id="run")
+    self.assertEqual(cancellation.run["status"], "cancelled")
+    self.assertEqual(
+      [event["event_type"] for event in cancellation.events],
+      ["ai_message", "run_cancelled"],
+    )
+    self.assertEqual(
+      cancellation.events[0]["content"]["generation_status"], "cancelled"
+    )
+    before = await self.store.list_run_events("thread", "run")
+    late = await self.transitions.settle_execution(
+      thread_id="thread",
+      run_id="run",
+      outcome=ExecutionOutcome(ExecutionReason.FAILED, error=RuntimeError("late")),
+    )
+    self.assertEqual(late.status, RunStatus.CANCELLED)
+    self.assertFalse(late.changed)
+    self.assertEqual(await self.store.list_run_events("thread", "run"), before)
+
+  async def test_transactional_transition_rejects_foreign_buffer(self):
+    await self.buffer_preview()
+    before = await self.store.list_run_events("thread", "run")
+    async with self.ingestor.freeze_messages(
+      thread_id="thread", run_id="other"
+    ) as message_buffer:
+      with self.assertRaisesRegex(InvalidRunState, "another Run"):
+        async with self.store.transaction() as transaction:
+          await self.transitions.settle_execution_in_transaction(
+            transaction,
+            thread_id="thread",
+            run_id="run",
+            outcome=ExecutionOutcome(ExecutionReason.COMPLETED),
+            message_buffer=message_buffer,
+          )
+      with self.assertRaisesRegex(InvalidRunState, "another Run"):
+        async with self.store.transaction() as transaction:
+          await self.transitions.cancel_run_in_transaction(
+            transaction,
+            thread_id="thread",
+            run_id="run",
+            message_buffer=message_buffer,
+          )
+    self.assertEqual(await self.store.list_run_events("thread", "run"), before)
 
   async def test_message_and_failure_rollback_with_the_callers_transaction(self):
     before = await self.store.list_run_events("thread", "run")
@@ -119,7 +254,7 @@ class MessageWriteTransactionTests(unittest.IsolatedAsyncioTestCase):
     self.assertEqual(shared_writer.await_count, 1)
     self.assertEqual(write_result.event["content"]["generation_status"], "complete")
 
-  async def test_state_transition_interfaces_have_no_message_payload(self):
+  async def test_state_transition_interfaces_have_no_raw_message_payload(self):
     state_parameters = {
       "self",
       "transaction",
@@ -129,6 +264,7 @@ class MessageWriteTransactionTests(unittest.IsolatedAsyncioTestCase):
       "error_code",
       "invocation_seq",
       "usage",
+      "message_buffer",
     }
     for transition_fn in (
       RunTransitions.settle_execution,

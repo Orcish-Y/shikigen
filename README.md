@@ -248,3 +248,19 @@ uv run uvicorn app.server:app \
 Loop 顺序消费 LangGraph v3 原始事件：`GraphEventAdapter` 将根图 `messages` 转为文本预览、
 将根图 `values` 转为完整消息候选。应用 `RunEventIngestor` 负责 seq 预留、持久化和提交后发布。
 完整消息不再通过 middleware 保存；Graph 的 checkpoint 恢复职责保持不变。
+
+存储统一配置为 `"storage": {"path": ".shikigen/data/shikigen.db", "type": "sqlite"}`。
+SQLite checkpoint 与聊天记录共用 `storage.path`，当前 `storage.type` 仅支持 `sqlite`。
+测试可在装配 Runtime 时显式注入内存 checkpoint。聊天与审批事实仍在
+`run_events` 表，运行状态在 `runs` 表，LangGraph 保留原有 `checkpoints`、`writes` 表。
+
+取消执行时先请求停止并等待 Graph 退出。Run 在自己的业务事务中保存尚无结果的工具调用、
+审批失效与运行终态；checkpoint 通过 LangGraph SDK 独立保存执行状态和清理后的上下文。
+正常完成、取消、执行失败与恢复失败后，只读核对本次 Run 的终态、审批和消息结果，
+允许显示用的中止正文不进入模型上下文。校验发现差异会报告错误，保留两边已经提交的内容，
+不会自动互相补写或回滚；差异未处理前拒绝开始新运行。
+已完成的工具结果保持原样，未返回结果的调用记录为中止，不推断外部副作用已撤销。
+旧 checkpoint 保留，新运行不承担旧运行的状态清理。
+
+按钮取消与关闭应用统一使用执行句柄的 `abort_event`。正常关闭会取消仍在本地执行的 Run，
+等待 Graph 退出并完成持久化收尾后，再关闭工具库和数据库；收尾不可写时保留已提交内容并记录错误。

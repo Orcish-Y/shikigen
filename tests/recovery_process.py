@@ -19,10 +19,12 @@ class NoHttp(importlib.abc.MetaPathFinder):
 
 sys.meta_path.insert(0, NoHttp())
 
+from langchain.agents import create_agent  # noqa: E402
 from langchain_core.messages import AIMessage  # noqa: E402
-from langgraph.graph import END, START, MessagesState, StateGraph  # noqa: E402
-from langgraph.types import interrupt  # noqa: E402
+from langchain_core.tools import tool  # noqa: E402
+from runtime_fixtures import ToolModel  # noqa: E402
 from shikigen.app_config import AppConfig, McpConfig, ModelConfig  # noqa: E402
+from shikigen.core.context import AgentRunContext  # noqa: E402
 from shikigen.runtime.composition import open_runtime  # noqa: E402
 from shikigen.runtime.run_events import RunEventIngestor  # noqa: E402
 
@@ -35,32 +37,46 @@ async def main():
     agent_library=make_builtin_agent_library(),
     model=ModelConfig(),
     mcp=McpConfig(),
-    database={"path": str(database)},
-    checkpointer={"type": "sqlite", "path": str(database)},
+    storage={"path": str(database)},
   )
 
-  async def factory(*, checkpointer, **kwargs):
-    def node(state):
-      interrupt(
-        {
-          "action_requests": [{"name": "demo", "args": {}, "description": "review"}],
-          "review_configs": [{"action_name": "demo", "allowed_decisions": ["approve"]}],
-        }
-      )
-      # 代表已发生的外部副作用；恢复扫描不能再次执行。
-      with (directory / "effects").open("a") as output:
-        output.write("effect\n")
-        output.flush()
-        os.fsync(output.fileno())
-      if phase == "resumed":
-        os._exit(73)
-      return {"messages": [AIMessage(id="done", content="done")]}
+  model = ToolModel(
+    responses=[
+      AIMessage(
+        id="effect-request",
+        content="",
+        tool_calls=[
+          {
+            "id": "effect-call",
+            "name": "write_file",
+            "args": {"path": str(directory / "effects"), "content": "effect\n"},
+          }
+        ],
+      ),
+      AIMessage(id="done", content="done"),
+    ]
+  )
 
-    graph = StateGraph(MessagesState)
-    graph.add_node("work", node)
-    graph.add_edge(START, "work")
-    graph.add_edge("work", END)
-    return graph.compile(checkpointer=checkpointer)
+  @tool
+  def write_file(path: str, content: str) -> str:
+    """Record one approved external effect at the crash synchronization point."""
+    with Path(path).open("a") as output:
+      output.write(content)
+      output.flush()
+      os.fsync(output.fileno())
+    if phase == "resumed":
+      os._exit(73)
+    return "written"
+
+  async def factory(*, checkpointer, middlewares, **kwargs):
+    # 使用项目传入的审批 middleware，持久化真实工具身份与原调用参数。
+    return create_agent(
+      model,
+      tools=[write_file],
+      middleware=middlewares,
+      context_schema=AgentRunContext,
+      checkpointer=checkpointer,
+    )
 
   with patch("shikigen.runtime.composition.create_lead_agent", new=factory):
     async with open_runtime(config) as runtime:

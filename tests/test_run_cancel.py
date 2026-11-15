@@ -4,10 +4,17 @@ from unittest.mock import patch
 
 import httpx
 import test_approval_resume as approval_tests
+from langchain_core.messages import ToolMessage
+from langgraph.graph import START
 from shikigen.contracts.events import ApprovalSubmission
-from shikigen.contracts.runs import ApprovalConflict
+from shikigen.contracts.messages import message_content
+from shikigen.contracts.runs import (
+  ApprovalConflict,
+  RecoveryUnavailable,
+)
 from shikigen.core.execution import ExecutionOutcome, ExecutionReason
 from shikigen.persistence import ChatStore
+from shikigen.runtime.run_checkpoint_consistency import RunCheckpointMismatch
 from shikigen.runtime.runs import RunTransitions
 
 from app.run_contract import RunSseEncoder
@@ -29,9 +36,15 @@ class RunCancelTests(unittest.IsolatedAsyncioTestCase):
     facts = await self.facts()
     self.assertEqual(
       [e["event_type"] for e in facts[len(before) :]],
-      ["approval_invalidated", "run_cancelled"],
+      ["tool_message"] * 3 + ["approval_invalidated", "run_cancelled"],
     )
     self.assertEqual(set(facts[-2]["content"]["interrupt_ids"]), set(responses))
+    checkpoint = await self.agent.aget_state(
+      {"configurable": {"thread_id": self.thread}}
+    )
+    self.assertEqual(checkpoint.next, ())
+    self.assertEqual(checkpoint.interrupts, ())
+    self.assertEqual(self.calls, [])
     self.assertEqual(
       await self.runtime.runs.cancel_run(self.thread, self.run_id), result
     )
@@ -50,8 +63,11 @@ class RunCancelTests(unittest.IsolatedAsyncioTestCase):
     self.assertEqual(late.status, "cancelled")
     self.assertEqual(await self.facts(), facts)
 
-  async def test_cancel_transaction_rolls_back_both_facts(self):
+  async def test_cancel_business_rollback_keeps_checkpoint_commit(self):
     before = await self.facts()
+    checkpoint = await self.agent.aget_state(
+      {"configurable": {"thread_id": self.thread}}
+    )
     original = self.store._events.insert_fact
 
     async def fail(*args):
@@ -63,10 +79,67 @@ class RunCancelTests(unittest.IsolatedAsyncioTestCase):
       with self.assertRaises(OSError):
         await self.runtime.runs.cancel_run(self.thread, self.run_id)
     self.assertEqual(await self.facts(), before)
+    restored = await self.agent.aget_state({"configurable": {"thread_id": self.thread}})
+    self.assertNotEqual(restored.config, checkpoint.config)
+    self.assertEqual(restored.next, ())
     self.assertEqual(
       (await self.runtime.runs.read_run(self.thread, self.run_id))["status"],
       "interrupted",
     )
+
+  async def test_conflicting_checkpoint_result_is_reported_without_cross_repair(self):
+    result = ToolMessage(tool_call_id="write-1", name="write_file", content="recorded")
+    await self.store.append_message(
+      thread_id=self.thread, run_id=self.run_id, content=message_content(result)
+    )
+    config = {"configurable": {"thread_id": self.thread}}
+    await self.agent.aupdate_state(
+      config,
+      {"messages": [result.model_copy(update={"content": "changed"})]},
+      as_node=START,
+    )
+    checkpoint = await self.agent.aget_state(config)
+    facts = await self.facts()
+    with self.assertRaises(RunCheckpointMismatch):
+      await self.runtime.runs.cancel_run(self.thread, self.run_id)
+    self.assertEqual(
+      (await self.runtime.runs.get_run_snapshot(self.thread, self.run_id))["status"],
+      "cancelled",
+    )
+    self.assertEqual((await self.facts())[: len(facts)], facts)
+    restored = await self.agent.aget_state(config)
+    self.assertNotEqual(restored.config, checkpoint.config)
+    result = next(
+      message
+      for message in restored.values["messages"]
+      if isinstance(message, ToolMessage) and message.tool_call_id == "write-1"
+    )
+    self.assertEqual(result.content, "changed")
+    recorded = await self.store.get_message(self.thread, "tool:write-1")
+    self.assertEqual(recorded["content"]["content"], "recorded")
+    self.assertEqual(self.calls, [])
+
+  async def test_cancel_preserves_completed_result_metadata(self):
+    result = ToolMessage(tool_call_id="write-1", name="write_file", content="recorded")
+    await self.store.append_message(
+      thread_id=self.thread,
+      run_id=self.run_id,
+      content=message_content(result),
+      metadata={"source": "original-tool-result"},
+    )
+    config = {"configurable": {"thread_id": self.thread}}
+    await self.agent.aupdate_state(config, {"messages": [result]}, as_node=START)
+    before = await self.facts()
+    cancelled = await self.runtime.runs.cancel_run(self.thread, self.run_id)
+    self.assertEqual(cancelled["status"], "cancelled")
+    facts = await self.facts()
+    self.assertEqual(facts[: len(before)], before)
+    results = [
+      event for event in facts if event["content"].get("tool_call_id") == "write-1"
+    ]
+    self.assertEqual(len(results), 1)
+    self.assertEqual(results[0]["content"]["content"], "recorded")
+    self.assertEqual(results[0]["metadata"], {"source": "original-tool-result"})
 
   async def test_resume_then_cancel_publishes_once_and_waits_cleanup(self):
     entered, cleanup, release = asyncio.Event(), asyncio.Event(), asyncio.Event()
@@ -85,9 +158,11 @@ class RunCancelTests(unittest.IsolatedAsyncioTestCase):
       )
       await entered.wait()
       observation = await self.runtime.runs.observe_run(self.thread, self.run_id)
-      result = await self.runtime.runs.cancel_run(self.thread, self.run_id)
-      self.assertEqual(result["status"], "cancelled")
+      cancel = asyncio.create_task(
+        self.runtime.runs.cancel_run(self.thread, self.run_id)
+      )
       await cleanup.wait()
+      self.assertFalse(cancel.done())
       self.assertFalse(execution.task.done())
       new_request = asyncio.create_task(
         self.runtime.runs.start_run(self.thread, "next")
@@ -96,6 +171,7 @@ class RunCancelTests(unittest.IsolatedAsyncioTestCase):
       await asyncio.sleep(0)
       self.assertFalse(new_request.done())
       release.set()
+      self.assertEqual((await cancel)["status"], "cancelled")
       self.assertEqual(
         (await self.runtime.runs.wait_run(execution))["status"], "cancelled"
       )
@@ -124,6 +200,50 @@ class RunCancelTests(unittest.IsolatedAsyncioTestCase):
     )
     self.assertEqual(completed["status"], "completed")
     self.assertEqual(await self.facts(), before)
+
+  async def test_cancel_write_failure_retries_without_executing_tools(
+    self,
+  ):
+    entered = asyncio.Event()
+    allow_commit = asyncio.Event()
+    original = self.runtime.runs._transitions.settle_execution_in_transaction
+
+    async def loop(*args, execution, **kwargs):
+      entered.set()
+      await execution.abort_event.wait()
+      return ExecutionOutcome(ExecutionReason.ABORTED)
+
+    async def unavailable(*args, **kwargs):
+      if not allow_commit.is_set():
+        raise OSError("cancel storage unavailable")
+      return await original(*args, **kwargs)
+
+    with (
+      patch("shikigen.runtime.run_execution.execute_agent_loop", side_effect=loop),
+      patch.object(
+        self.runtime.runs._transitions,
+        "settle_execution_in_transaction",
+        side_effect=unavailable,
+      ),
+    ):
+      execution = await self.runtime.runs.resume_run(
+        self.thread, self.run_id, await self.responses()
+      )
+      await entered.wait()
+      with self.assertRaises(RecoveryUnavailable):
+        await asyncio.wait_for(
+          self.runtime.runs.cancel_run(self.thread, self.run_id), 3
+        )
+      self.assertFalse(execution.task.done())
+      self.assertEqual(
+        (await self.runtime.runs.get_run_snapshot(self.thread, self.run_id))["status"],
+        "running",
+      )
+      allow_commit.set()
+      self.assertEqual(
+        (await self.runtime.runs.wait_run(execution))["status"], "cancelled"
+      )
+      self.assertEqual(self.calls, [])
 
   async def test_disconnected_cancel_still_commits(self):
     entered, release = asyncio.Event(), asyncio.Event()
@@ -194,9 +314,8 @@ class RunCancelTests(unittest.IsolatedAsyncioTestCase):
 
   async def test_completion_commit_blocks_cancel_until_publication(self):
     entered, release = asyncio.Event(), asyncio.Event()
-    ingestor = self.runtime.runs._coordinator._ingestor
-    assert ingestor is not None
-    original = ingestor.settle
+    transitions = self.runtime.runs._transitions
+    original = transitions.settle_execution
 
     async def complete(*args, **kwargs):
       return ExecutionOutcome(ExecutionReason.COMPLETED)
@@ -209,7 +328,7 @@ class RunCancelTests(unittest.IsolatedAsyncioTestCase):
 
     with (
       patch("shikigen.runtime.run_execution.execute_agent_loop", side_effect=complete),
-      patch.object(ingestor, "settle", side_effect=delayed),
+      patch.object(transitions, "settle_execution", side_effect=delayed),
     ):
       execution = await self.runtime.runs.resume_run(
         self.thread, self.run_id, await self.responses()

@@ -1,7 +1,9 @@
 import asyncio
 import unittest
+from unittest.mock import patch
 
 from langchain_core.messages import HumanMessage
+from langgraph.types import Command
 from shikigen.contracts.runs import RunWriteResult
 from shikigen.core.execution import ExecutionReason, ExecutionRegistry, RunExecution
 from shikigen.core.loop import execute_agent_loop
@@ -24,6 +26,7 @@ class ControlledSettlement:
     self.status = status
     self.saved = None
     self.outcome = None
+    self.error_code = None
     self.cancel_entered = asyncio.Event()
     self.allow_cancel = asyncio.Event()
 
@@ -38,6 +41,7 @@ class ControlledSettlement:
     usage=None,
   ):
     self.outcome = outcome
+    self.error_code = error_code
     self.entered.set()
     await self.allow_commit.wait()
     if self.fail:
@@ -186,7 +190,43 @@ class ExecutionTests(unittest.IsolatedAsyncioTestCase):
     self.assertEqual(events[-1].data, {"status": "cancelled"})
     self.assertFalse(any(e.data == {"status": "completed"} for e in events))
 
-  async def test_shutdown_waits_for_graph_cleanup_without_committing_cancel(self):
+  async def test_cancel_preserves_resume_start_error_and_error_code(self):
+    settlement = ControlledSettlement(status="error")
+    settlement.allow_commit.set()
+    self.coordinator = RunExecutionCoordinator(self.registry, settlement)
+    self.addAsyncCleanup(self.coordinator.shutdown)
+    original_create_task = asyncio.create_task
+    executions: list[RunExecution] = []
+
+    def cannot_start(coroutine, **kwargs):
+      task_name = kwargs.get("name", "")
+      if task_name.startswith("run:"):
+        raise RuntimeError("cannot start execution")
+      if task_name.startswith("settle:"):
+        execution = self.registry.get("thread-1", "run-1")
+        assert execution is not None
+        execution.request_cancel()
+        executions.append(execution)
+      return original_create_task(coroutine, **kwargs)
+
+    with patch("asyncio.create_task", side_effect=cannot_start):
+      with self.assertRaisesRegex(RuntimeError, "cannot start execution"):
+        await self.coordinator.start(
+          agent=MessageAgent(),
+          message=Command(resume={}),
+          thread_id="thread-1",
+          run_id="run-1",
+        )
+    execution_outcome = settlement.outcome
+    assert execution_outcome is not None
+    self.assertEqual(execution_outcome.reason, ExecutionReason.FAILED)
+    self.assertEqual(str(execution_outcome.error), "cannot start execution")
+    self.assertEqual(settlement.error_code, "resume_start_failed")
+    events = await self.events(executions[0])
+    self.assertTrue(any(event.event == "error" for event in events))
+    self.assertFalse(any(event.data == {"status": "cancelled"} for event in events))
+
+  async def test_shutdown_waits_for_graph_cleanup_and_commits_cancellation(self):
     entered = asyncio.Event()
     cleaned = asyncio.Event()
 
@@ -205,23 +245,32 @@ class ExecutionTests(unittest.IsolatedAsyncioTestCase):
 
         return Context()
 
-    settlement = ControlledSettlement()
+    settlement = ControlledSettlement(status="cancelled")
+    settlement.allow_commit.set()
+    settlement.allow_cancel.set()
     execution = await self.start(settlement, Agent())
     await asyncio.wait_for(entered.wait(), 2)
     await asyncio.wait_for(self.coordinator.shutdown(), 2)
-    self.assertTrue(execution.task.cancelled())
+    self.assertTrue(execution.task.done())
+    self.assertFalse(execution.task.cancelled())
     self.assertTrue(cleaned.is_set())
-    self.assertFalse(settlement.entered.is_set())
+    self.assertEqual(settlement.outcome.reason, ExecutionReason.ABORTED)
     self.assertIsNone(self.registry.get("thread-1", "run-1"))
     events = await self.events(execution)
-    self.assertEqual(events[-1].event, "stream_failed")
-    self.assertFalse(any(e.event == "status" for e in events))
+    self.assertTrue(any(e.data == {"status": "cancelled"} for e in events))
+    self.assertFalse(any(e.event == "stream_failed" for e in events))
 
   async def test_shutdown_before_task_starts_closes_subscription(self):
-    execution = await self.start(ControlledSettlement())
+    settlement = ControlledSettlement(status="cancelled")
+    settlement.allow_commit.set()
+    settlement.allow_cancel.set()
+    execution = await self.start(settlement)
     await self.coordinator.shutdown()
-    self.assertTrue(execution.task.cancelled())
-    self.assertEqual(await self.events(execution), [])
+    self.assertTrue(execution.task.done())
+    self.assertFalse(execution.task.cancelled())
+    self.assertEqual(settlement.outcome.reason, ExecutionReason.ABORTED)
+    events = await self.events(execution)
+    self.assertTrue(any(e.data == {"status": "cancelled"} for e in events))
     self.assertIsNone(self.registry.get("thread-1", "run-1"))
 
   async def test_prestart_task_cancel_waits_for_accepted_cancellation_publication(self):

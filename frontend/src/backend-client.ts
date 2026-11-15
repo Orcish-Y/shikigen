@@ -113,10 +113,12 @@ export interface Checkpoint { configurable: { thread_id: string; checkpoint_ns: 
 export interface ApprovalRequired {
   status: 'required'; checkpoint: Checkpoint;
   interrupts: { id: string; namespace: string; value: unknown }[];
+  graph_signature?:string | null;
 }
 export type ApprovalPayload = ApprovalRequired
   | { status:'resolved'; checkpoint:Checkpoint; responses:Record<string, {decisions:({type:'approve'} | {type:'reject'; message?:string | null})[]}> }
-  | { status:'invalidated'; checkpoint:Checkpoint; interrupt_ids:string[]; reason:'run_cancelled' };
+  | { status:'invalidated'; checkpoint:Checkpoint; interrupt_ids:string[];
+      reason:'run_cancelled' | 'configuration_changed' | 'checkpoint_corrupt' };
 export type RunEvent = {seq:number; created_at:string} & (
   | {category:'message'; event_type:'created'; payload:MessageContent}
   | {category:'lifecycle'; event_type:'status_changed'; payload:{status:RunStatus; message?:string | null; error_code?:string | null}}

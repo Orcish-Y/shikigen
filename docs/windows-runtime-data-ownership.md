@@ -46,7 +46,7 @@ flowchart TD
 | 文件 | 做了什么 | 为什么 |
 | --- | --- | --- |
 | `packages/harness/shikigen/runtime/composition.py` | 在 `open_runtime()` 外层加入所有权上下文，使用 `AsyncExitStack` 管理资源 | 让所有共享入口遵守一致的取得与释放顺序 |
-| `packages/harness/shikigen/runtime/data_ownership.py`（新增） | 封装锁集合、取锁失败回滚、争用异常和句柄清理 | 把进程级所有权集中在一个模块 |
+| `packages/harness/shikigen/runtime/runtime_storage_lock.py`（新增） | 封装锁集合、取锁失败回滚、争用异常和句柄清理 | 把进程级所有权集中在一个模块 |
 | `packages/harness/shikigen/runtime/data_paths.py`（新增） | 校验路径及父目录，解析最终路径，计算资源身份 | 防止不同路径名称绕过同一资源的争用检查 |
 | `packages/harness/pyproject.toml` | 增加 `portalocker==3.2.0`、Windows 条件依赖 `pywin32>=306` | 使用任务规定的原生锁实现 |
 | `pyproject.toml` | 增加开发依赖 `types-pywin32` | 对 Windows API 调用进行类型检查 |
@@ -65,7 +65,7 @@ flowchart TD
 
 - Windows 显式使用 `portalocker.portalocker.Win32Locker`，不修改 Portalocker 的全局锁后端。
 - 调用 `locker.lock(file, LockFlags.EXCLUSIVE | LockFlags.NON_BLOCKING)`：独占，且争用时立即返回失败。
-- 捕获 `AlreadyLocked`，转换为 `RuntimeDataInUse`，错误消息包含具体数据路径。
+- 捕获 `AlreadyLocked`，转换为 `RuntimeStorageInUse`，错误消息包含具体数据路径。
 - 其他 I/O 错误保留原原因，便于区分争用、权限和文件系统故障。
 
 **锁文件存在不代表数据被占用。** 占用依据是操作系统是否允许取得锁。因此，解锁后保留旁路文件，下一次继续使用它；异常退出后，也必须实际重新取得原生锁才能启动。
@@ -121,9 +121,9 @@ flowchart TD
 | API / 异常 | 调用方应如何理解 |
 | --- | --- |
 | `open_runtime(config)` | 继续作为完整 runtime 入口；进入上下文时取得所有权，退出时释放 |
-| `own_runtime_data(config)` | 供装配层使用的同步上下文管理器；取得全部锁并提供归一后的配置 |
+| `hold_runtime_storage_lock(config)` | 供装配层使用的同步上下文管理器；取得全部锁并提供归一后的配置 |
 | `resolve_data_path(value)` | 平台路径检查及资源身份边界 |
-| `RuntimeDataInUse` | 请求的数据正被另一个 runtime 占用，本次启动未取得全部所有权 |
+| `RuntimeStorageInUse` | 请求的数据正被另一个 runtime 占用，本次启动未取得全部所有权 |
 | `UnsupportedRuntimeDataPath` | 数据路径超出当前支持范围，继承自 `ValueError` |
 
 同一个 runtime 内可以有多个业务 Thread，它们共享 runtime 所有权，不会每条消息重新争用进程锁。

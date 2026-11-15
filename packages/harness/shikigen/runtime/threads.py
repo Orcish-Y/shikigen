@@ -1,14 +1,17 @@
 """Thread 创建与会话历史查询；供 HTTP 和普通 Python 入口共同使用。"""
 
+import logging
 import uuid
 
-from shikigen.contracts.agents import AgentUnavailable
+from shikigen.contracts.agents import AgentConfigurationUnavailable, AgentUnavailable
 from shikigen.contracts.runs import ThreadMessage, ThreadNotFound
 from shikigen.contracts.threads import ThreadPage
 from shikigen.persistence import ChatStore
 from shikigen.persistence.database import committed_query
 from shikigen.runtime.agents import AgentService
 from shikigen.runtime.lifecycle import ApplicationLifecycle
+
+logger = logging.getLogger(__name__)
 
 
 class ThreadService:
@@ -48,7 +51,12 @@ class ThreadService:
 
   async def list_threads(self, *, limit: int, cursor: str | None = None) -> ThreadPage:
     with committed_query():
-      configurations = await self._agents.get_history_configurations()
+      try:
+        configurations = await self._agents.get_history_configurations()
+      except AgentConfigurationUnavailable:
+        # 归属 ID 与聊天事实仍可读；名称未知时不猜测或改绑智能体。
+        logger.warning("thread_agent_configuration_unavailable")
+        configurations = {}
       page = await self._store.list_threads(limit=limit, cursor=cursor)
       for thread in page["data"]:
         configuration = configurations.get(thread["agent_id"] or "")

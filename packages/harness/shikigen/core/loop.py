@@ -105,6 +105,8 @@ async def execute_agent_loop(
   elif checkpoint is not None:
     raise ValueError("Only resume accepts an exact checkpoint")
 
+  config.setdefault("metadata", {})["run_id"] = execution.run_id
+
   # 将 token_tracker 挂到 LangChain callback 链上
   if token_tracker is not None:
     config.setdefault("callbacks", []).append(token_tracker)

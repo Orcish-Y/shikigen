@@ -13,13 +13,16 @@ from typing import Any, Protocol
 from weakref import WeakKeyDictionary
 
 from langchain_core.messages import HumanMessage
+from langgraph.checkpoint.base import BaseCheckpointSaver
 from langgraph.types import Command
 
 from shikigen.callback_handler import TokenTracker
+from shikigen.checkpoint.finalization import finish_checkpoint
 from shikigen.contracts.runs import (
   CommittedEvent,
   CommittedRunState,
   ExecutionStopped,
+  RecoveryUnavailable,
   RunSnapshot,
   RunStatus,
   RunWriteResult,
@@ -32,7 +35,11 @@ from shikigen.core.execution import (
   RunExecution,
 )
 from shikigen.core.loop import execute_agent_loop
-from shikigen.persistence.chat_store import RunTransaction
+from shikigen.persistence.chat_store import ChatStore
+from shikigen.runtime.run_checkpoint_consistency import (
+  validate_run_checkpoint_consistency,
+)
+from shikigen.runtime.run_event_consistency import validate_run_event_consistency
 from shikigen.runtime.run_events import RunEventIngestor
 
 logger = logging.getLogger(__name__)
@@ -61,26 +68,6 @@ class RunSettlement(Protocol):
     """原子取消；返回实际已提交的状态与本次新增事实。"""
     ...
 
-  async def settle_execution_in_transaction(
-    self,
-    transaction: RunTransaction,
-    *,
-    thread_id: str,
-    run_id: str,
-    outcome: ExecutionOutcome,
-    error_code: str | None = None,
-    invocation_seq: int | None = None,
-    usage: UsageData | None = None,
-  ) -> CommittedRunState:
-    """参与调用方结算事务；不提交或广播，不接收消息正文。"""
-    ...
-
-  async def cancel_run_in_transaction(
-    self, transaction: RunTransaction, *, thread_id: str, run_id: str
-  ) -> RunWriteResult:
-    """参与调用方取消事务；不提交或广播，不接收消息正文。"""
-    ...
-
 
 class RunExecutionCoordinator:
   """持有本地执行的顺序约束；调用者只提交执行、取消或等待意图。
@@ -94,10 +81,15 @@ class RunExecutionCoordinator:
     registry: ExecutionRegistry,
     settlement: RunSettlement,
     ingestor: RunEventIngestor | None = None,
+    *,
+    store: ChatStore | None = None,
+    checkpointer: BaseCheckpointSaver | None = None,
   ) -> None:
     self._registry = registry
     self._settlement = settlement
     self._ingestor = ingestor
+    self._store = store
+    self._checkpointer = checkpointer
     self._locks: WeakKeyDictionary[RunExecution, asyncio.Lock] = WeakKeyDictionary()
     self._cleanups: set[asyncio.Task[None]] = set()
     self._settlements: set[asyncio.Task[None]] = set()
@@ -260,7 +252,7 @@ class RunExecutionCoordinator:
         execution, outcome, usage=tracker.summary(), invocation_seq=invocation_seq
       )
     except asyncio.CancelledError:
-      # 进程关闭／强制停止不等于用户提交了 cancelled。
+      # 强制取消 Task 时尚未完成持久收尾，不能发布已取消的成功事实。
       RunEventIngestor.notify_failure(execution.stream, "execution_stopped")
       raise
     finally:
@@ -277,37 +269,59 @@ class RunExecutionCoordinator:
     attempted: asyncio.Event | None = None,
   ) -> None:
     # 失败结算回滚后，由原任务持有 outcome 和缓冲，仅重试事务，不重跑 Graph。
-    # 等待期间释放协调锁，用户取消仍能竞争；shutdown 可取消此所有者。
-    failed = outcome.reason is ExecutionReason.FAILED
+    # 等待期间释放协调锁；取消与应用关闭共用 abort_event 唤醒结算。
+    execution_failed = outcome.reason is ExecutionReason.FAILED
     delay = 1
     while True:
       async with self._lock(execution):
+        settlement_outcome = outcome
+        settlement_error_code = error_code
+        # 取消只能结束尚未失败的执行，不能覆盖已经取得的异常。
+        if execution.abort_event.is_set() and not execution_failed:
+          settlement_outcome = ExecutionOutcome(ExecutionReason.ABORTED)
+          settlement_error_code = None
+        target_status = {
+          ExecutionReason.COMPLETED: RunStatus.COMPLETED,
+          ExecutionReason.ABORTED: RunStatus.CANCELLED,
+          ExecutionReason.FAILED: RunStatus.ERROR,
+          ExecutionReason.INTERRUPTED: RunStatus.INTERRUPTED,
+        }[settlement_outcome.reason]
+        checkpoint_error = None
+        run_snapshot = (
+          await self._store.get_run(execution.run_id, execution.thread_id)
+          if self._store is not None
+          else None
+        )
+        if target_status is not RunStatus.INTERRUPTED and (
+          run_snapshot is None or not RunStatus(run_snapshot["status"]).terminal
+        ):
+          try:
+            await finish_checkpoint(
+              self._checkpointer,
+              thread_id=execution.thread_id,
+              run_id=execution.run_id,
+              status=target_status,
+            )
+          except Exception as error:
+            checkpoint_error = error
+            logger.exception(
+              "checkpoint_finalization_failed run_id=%s", execution.run_id
+            )
         try:
-          if self._ingestor is not None:
-            settle_fn = partial(
-              self._settlement.settle_execution_in_transaction,
-              thread_id=execution.thread_id,
-              run_id=execution.run_id,
-              outcome=outcome,
-              usage=usage,
-              error_code=error_code,
-              invocation_seq=invocation_seq,
-            )
-            settlement = await self._ingestor.settle(
-              execution, settle_fn, failed=failed
-            )
-          else:
-            settlement = await self._settlement.settle_execution(
-              thread_id=execution.thread_id,
-              run_id=execution.run_id,
-              outcome=outcome,
-              usage=usage,
-              error_code=error_code,
-              invocation_seq=invocation_seq,
-            )
-        except Exception:
+          settlement = await self._settlement.settle_execution(
+            thread_id=execution.thread_id,
+            run_id=execution.run_id,
+            outcome=settlement_outcome,
+            usage=usage,
+            error_code=settlement_error_code,
+            invocation_seq=invocation_seq,
+          )
+        except Exception as error:
           RunEventIngestor.notify_failure(execution.stream, "run_persistence_failed")
-          if not failed:
+          if execution.abort_event.is_set():
+            execution.cancellation_error = error
+            execution.cancellation_attempt_event.set()
+          if not execution_failed and not execution.abort_event.is_set():
             raise
           logger.exception(
             "Failed Run settlement will retry without executing Graph: %s/%s",
@@ -317,32 +331,112 @@ class RunExecutionCoordinator:
           if attempted is not None:
             attempted.set()
         else:
+          if settlement.status.terminal and settlement.changed:
+            await self._validate_settlement(execution, checkpoint_error)
           if settlement.usage is not None:
             execution.stream.publish("usage", settlement.usage)
           RunEventIngestor.publish(
             execution.stream, settlement.events, settlement=settlement
           )
+          if execution.abort_event.is_set():
+            execution.cancellation_error = None
+            execution.cancellation_attempt_event.set()
           return
-      await asyncio.sleep(delay)
+      if execution.abort_event.is_set():
+        await asyncio.sleep(delay)
+      else:
+        try:
+          await asyncio.wait_for(execution.abort_event.wait(), delay)
+        except TimeoutError:
+          pass
       delay = min(delay * 2, 10)
 
+  async def _validate_settlement(
+    self, execution: RunExecution, checkpoint_error: Exception | None = None
+  ) -> None:
+    failure_code = "run_checkpoint_inconsistent"
+    try:
+      if self._store is not None:
+        failure_code = "run_event_inconsistent"
+        await validate_run_event_consistency(
+          self._store,
+          thread_id=execution.thread_id,
+          run_id=execution.run_id,
+        )
+        failure_code = "run_checkpoint_inconsistent"
+        await validate_run_checkpoint_consistency(
+          self._store,
+          self._checkpointer,
+          thread_id=execution.thread_id,
+          run_id=execution.run_id,
+        )
+      if checkpoint_error is not None:
+        raise RecoveryUnavailable(
+          "checkpoint 收尾未完成，Run 的提交已保留"
+        ) from checkpoint_error
+    except Exception as error:
+      if execution.abort_event.is_set():
+        execution.cancellation_error = error
+        execution.cancellation_attempt_event.set()
+      logger.exception("%s run_id=%s", failure_code, execution.run_id)
+      RunEventIngestor.notify_failure(execution.stream, failure_code)
+      raise
+
   async def cancel(self, thread_id: str, run_id: str) -> RunSnapshot:
-    """先提交并发布取消，再请求协作停止；没有本地执行也能持久取消。"""
+    """等待 Graph 退出；业务与 checkpoint 分别保存，结束后只读核对。"""
     execution = self._registry.get(thread_id, run_id)
+    if (
+      execution is not None and execution.task is not None and not execution.task.done()
+    ):
+      async with self._lock(execution):
+        execution.request_cancel()
+      attempt = asyncio.create_task(execution.cancellation_attempt_event.wait())
+      try:
+        await asyncio.wait(
+          (execution.task, attempt), return_when=asyncio.FIRST_COMPLETED
+        )
+        if execution.cancellation_error is not None:
+          raise RecoveryUnavailable(
+            "取消收尾暂时无法提交，请稍后读取核实或重试"
+          ) from execution.cancellation_error
+      finally:
+        attempt.cancel()
+        await asyncio.gather(attempt, return_exceptions=True)
+      await self.drain(execution)
     async with self._lock(execution) if execution is not None else nullcontext():
-      result = (
-        await self._ingestor.cancel(
-          thread_id,
-          run_id,
-          partial(
-            self._settlement.cancel_run_in_transaction,
+      checkpoint_error = None
+      run = await self._store.get_run(run_id, thread_id) if self._store else None
+      if (
+        self._store is not None
+        and run is not None
+        and not RunStatus(run["status"]).terminal
+      ):
+        try:
+          await finish_checkpoint(
+            self._checkpointer,
             thread_id=thread_id,
             run_id=run_id,
-          ),
+            status="cancelled",
+          )
+        except Exception as error:
+          checkpoint_error = error
+          logger.exception("checkpoint_finalization_failed run_id=%s", run_id)
+      result = await self._settlement.cancel_run(thread_id=thread_id, run_id=run_id)
+      if (
+        self._store is not None
+        and run is not None
+        and not RunStatus(run["status"]).terminal
+      ):
+        await validate_run_event_consistency(
+          self._store, thread_id=thread_id, run_id=run_id
         )
-        if self._ingestor is not None
-        else await self._settlement.cancel_run(thread_id=thread_id, run_id=run_id)
-      )
+        await validate_run_checkpoint_consistency(
+          self._store, self._checkpointer, thread_id=thread_id, run_id=run_id
+        )
+        if checkpoint_error is not None:
+          raise RecoveryUnavailable(
+            "checkpoint 收尾未完成，Run 的提交已保留"
+          ) from checkpoint_error
       if execution is not None and result.run["status"] == "cancelled":
         if result.events:
           RunEventIngestor.publish(
@@ -396,11 +490,24 @@ class RunExecutionCoordinator:
       )
 
   async def shutdown(self) -> None:
-    """停止接收、停止本地 Task 并收完资源；不推断产品取消状态。"""
+    """关闭时请求取消；保留已有执行错误，等待结算收尾后释放资源。"""
     executions = self._registry.stop_accepting()
-    tasks = {e.task for e in executions if e.task is not None} | self._settlements
     for execution in executions:
-      execution.request_cancel()
+      async with self._lock(execution):
+        execution.request_cancel()
+    cancellations = await asyncio.gather(
+      *(self.cancel(e.thread_id, e.run_id) for e in executions), return_exceptions=True
+    )
+    for execution, cancellation in zip(executions, cancellations, strict=True):
+      if isinstance(cancellation, BaseException):
+        logger.error(
+          "Run cancellation during shutdown failed: %s/%s",
+          execution.thread_id,
+          execution.run_id,
+          exc_info=(type(cancellation), cancellation, cancellation.__traceback__),
+        )
+    # 收尾不可写时结束重试所有者；保留原持久状态和错误，不能伪造取消成功。
+    tasks = {e.task for e in executions if e.task is not None} | self._settlements
     for task in tasks:
       if not task.done():
         task.cancel()

@@ -6,7 +6,10 @@ from pathlib import Path
 
 import httpx
 from agent_fixtures import make_builtin_agent_library
-from desktop_approval_fixtures import create_approval_workbench_agent
+from desktop_approval_fixtures import (
+  DESKTOP_APPROVAL_TOOL_BINDINGS,
+  create_approval_workbench_agent,
+)
 from langgraph.checkpoint.memory import InMemorySaver
 from runtime_fixtures import assemble_test_runtime
 from shikigen.app_config import AppConfig, McpConfig, ModelConfig
@@ -36,6 +39,7 @@ class FrontendApprovalFlowTests(unittest.IsolatedAsyncioTestCase):
       ),
       agent=agent,
       chat_store=store,
+      tool_bindings=DESKTOP_APPROVAL_TOOL_BINDINGS,
     )
     self.addAsyncCleanup(runtime.lifecycle.shutdown)
     server = create_app()

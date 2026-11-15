@@ -54,6 +54,7 @@ function approval(data: ObjectValue, threadId: string): boolean {
   const coordinate = payload.checkpoint.configurable;
   if (coordinate.thread_id !== threadId || coordinate.checkpoint_ns !== '' || !identity(coordinate.checkpoint_id)) return false;
   if (payload.status === 'required') {
+    if (!optional(payload,'graph_signature',value=>value===null || identity(value))) return false;
     if (!Array.isArray(payload.interrupts) || !payload.interrupts.length) return false;
     const ids = new Set<string>();
     return payload.interrupts.every(item => {
@@ -66,7 +67,7 @@ function approval(data: ObjectValue, threadId: string): boolean {
       && Array.isArray(response.decisions) && response.decisions.length > 0 && response.decisions.every(decision => object(decision)
         && (decision.type === 'approve' && !Object.hasOwn(decision, 'message')
           || decision.type === 'reject' && optional(decision, 'message', nullableText))));
-  return payload.status === 'invalidated' && payload.reason === 'run_cancelled'
+  return payload.status === 'invalidated' && ['run_cancelled','configuration_changed','checkpoint_corrupt'].includes(String(payload.reason))
     && Array.isArray(payload.interrupt_ids) && payload.interrupt_ids.length > 0 && payload.interrupt_ids.every(identity)
     && new Set(payload.interrupt_ids).size === payload.interrupt_ids.length;
 }

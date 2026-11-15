@@ -5,7 +5,9 @@ from typing import Any, cast
 from langchain.agents.middleware import AgentState, HumanInTheLoopMiddleware
 from langchain.agents.middleware.human_in_the_loop import InterruptOnConfig
 
+from shikigen.contracts.agents import AgentUnavailable
 from shikigen.contracts.events import ApprovalRequired, ApprovalSubmission
+from shikigen.contracts.input_schema import get_schema_validator_class
 from shikigen.contracts.runs import (
   ApprovalConflict,
   InvalidApprovalResponse,
@@ -17,6 +19,49 @@ APPROVAL_POLICY: dict[str, bool | InterruptOnConfig] = {
   "write_file": {"allowed_decisions": ["approve", "reject"]},
   "bash": {"allowed_decisions": ["approve", "reject"]},
 }
+
+
+def validate_tool_bindings(
+  required: ApprovalRequired, bindings: dict[str, dict[str, Any]]
+) -> None:
+  """只核对原动作；禁止凭同名重绑、类型转换或重新生成参数。"""
+  call_ids: set[str] = set()
+  for pending in required.interrupts:
+    value = pending.value
+    actions = value.get("action_requests") if isinstance(value, dict) else None
+    reviews = value.get("review_configs") if isinstance(value, dict) else None
+    if not isinstance(actions, list) or not actions:
+      raise AgentUnavailable("待审批动作缺少可核对的工具身份")
+    if not isinstance(reviews, list) or len(reviews) != len(actions):
+      raise AgentUnavailable("待审批动作结构已变化，无法继续")
+    for action, review in zip(actions, reviews, strict=True):
+      if not isinstance(action, dict) or not isinstance(action.get("name"), str):
+        raise AgentUnavailable("待审批动作缺少可核对的工具身份")
+      binding = bindings.get(action["name"])
+      call_id, args = action.get("tool_call_id"), action.get("args")
+      if (
+        binding is None
+        or action.get("tool_reference") != binding["tool_reference"]
+        or not isinstance(call_id, str)
+        or not call_id
+        or call_id in call_ids
+        or not isinstance(action.get("input_schema"), dict)
+      ):
+        raise AgentUnavailable("待审批工具的身份或选择已变化，无法继续原动作")
+      call_ids.add(call_id)
+      policy = APPROVAL_POLICY.get(action["name"])
+      allowed = policy.get("allowed_decisions") if isinstance(policy, dict) else None
+      if (
+        not isinstance(review, dict)
+        or review != {"action_name": action["name"], "allowed_decisions": allowed}
+        or not allowed
+      ):
+        raise AgentUnavailable("工具审批规则或动作结构已变化，无法继续原动作")
+      schema = binding["input_schema"]
+      if not isinstance(args, dict) or not get_schema_validator_class(schema)(
+        schema
+      ).is_valid(args):
+        raise AgentUnavailable("原工具参数不满足最新输入结构，无法继续原动作")
 
 
 class ToolIdentityApprovalMiddleware(

@@ -83,3 +83,20 @@ def message_content(message: HumanMessage | AIMessage | ToolMessage) -> dict[str
     if "artifact" in message.model_fields_set:
       content["artifact"] = message.artifact
   return normalize_message(content)
+
+
+def make_tool_interruption_result(
+  tool_call: dict[str, Any], status: str
+) -> ToolMessage:
+  """描述尚未返回的调用已终结，不推断外部副作用是否发生。"""
+  return ToolMessage(
+    id=f"tool-result:{tool_call['id']}",
+    tool_call_id=tool_call["id"],
+    name=tool_call["name"],
+    content=(
+      "运行已取消，此工具调用不再继续。"
+      if status == "cancelled"
+      else "运行已结束，此工具调用未返回结果，不再继续。"
+    ),
+    status="error",
+  )

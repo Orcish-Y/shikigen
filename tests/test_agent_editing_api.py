@@ -302,7 +302,7 @@ class AgentEditingApiTests(AgentApiFixture):
     self.save_configuration(configuration)
     # 第02票仍由内置智能体创建新会话；种入已有归属，验证恢复不误用默认智能体。
     thread_id = "owned-thread"
-    async with open_chat_store(Path(self.config.database.path)) as store:
+    async with open_chat_store(Path(self.config.storage.path)) as store:
       await store.create_thread(thread_id, agent_id="owned-agent")
     captures = []
     filename = Path(self.directory.name) / "restart-approved.txt"

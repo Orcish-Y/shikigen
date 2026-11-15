@@ -1,13 +1,32 @@
 """从执行日志锁定根 checkpoint，并展开其中的全部待响应 Interrupt。"""
 
+import hashlib
+import json
 from collections.abc import Mapping
 from typing import Any
 
+from langchain_core.messages import AIMessage
+
+from shikigen.contracts.agents import AgentUnavailable
 from shikigen.core.execution import ExecutionPause
 
 
 class InvalidCheckpoint(ValueError):
   """已读取的 checkpoint 不满足暂停结构或坐标约束。"""
+
+
+def graph_signature(agent) -> str | None:
+  """保存节点与连线的结构摘要，不保留 Graph 或智能体配置。"""
+  if not callable(getattr(agent, "get_graph", None)):
+    return None
+  graph = agent.get_graph()
+  structure = {
+    "nodes": sorted(graph.nodes),
+    "edges": sorted(
+      (edge.source, edge.target, edge.conditional) for edge in graph.edges
+    ),
+  }
+  return hashlib.sha256(json.dumps(structure, sort_keys=True).encode()).hexdigest()
 
 
 class GraphPauseCollector:
@@ -47,6 +66,13 @@ class GraphPauseCollector:
     snapshot = await agent.aget_state(self.checkpoint, subgraphs=True)
     if self.coordinate(snapshot.config) != self.checkpoint:
       raise InvalidCheckpoint("Graph returned a different checkpoint")
+    graph_nodes = (
+      agent.get_graph().nodes if callable(getattr(agent, "get_graph", None)) else None
+    )
+    if graph_nodes is not None and any(
+      task.name not in graph_nodes for task in snapshot.tasks
+    ):
+      raise AgentUnavailable("checkpoint 的待执行节点与最新执行图不兼容")
     pending: dict[str, dict] = {}
 
     def collect(state) -> set[str]:
@@ -70,12 +96,32 @@ class GraphPauseCollector:
               "value": item.value,
               "namespace": namespace,
             }
+            value = item.value
+            actions = (
+              value.get("action_requests", []) if isinstance(value, dict) else []
+            )
+            calls = {
+              call["id"]: call
+              for message in state.values.get("messages", [])
+              if isinstance(message, AIMessage)
+              for call in message.tool_calls
+            }
+            for action in actions if isinstance(actions, list) else []:
+              if not isinstance(action, dict) or "tool_reference" not in action:
+                continue
+              call = calls.get(action.get("tool_call_id"))
+              if call is None or any(
+                call[key] != action.get(key) for key in ("name", "args")
+              ):
+                raise InvalidCheckpoint("Approval action does not match its tool call")
             found.add(item.id)
       return found
 
     collect(snapshot)
     if pending:
-      return ExecutionPause(self.checkpoint, tuple(pending.values()))
+      return ExecutionPause(
+        self.checkpoint, tuple(pending.values()), graph_signature(agent)
+      )
     if snapshot.next or snapshot.interrupts:
       raise InvalidCheckpoint("Paused checkpoint has no complete pending Interrupts")
     return None

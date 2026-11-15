@@ -15,7 +15,7 @@ from langgraph.graph import START, MessagesState, StateGraph
 from langgraph.types import Command, interrupt
 from pydantic import ValidationError
 from runtime_fixtures import ToolModel, add
-from shikigen.app_config import AppConfig, DatabaseConfig, McpConfig, ModelConfig
+from shikigen.app_config import AppConfig, McpConfig, ModelConfig, StorageConfig
 from shikigen.contracts.messages import message_content, normalize_message
 from shikigen.contracts.runs import MessageConflict
 from shikigen.contracts.stream import StreamEvent
@@ -39,7 +39,13 @@ from app.run_contract import SSE_EVENT, RunSseEncoder
 
 
 async def two_round_agent(
-  *, config, middlewares, checkpointer, tool_registry, system_prompt=None
+  *,
+  config,
+  middlewares,
+  checkpointer,
+  tool_registry,
+  system_prompt=None,
+  delegation_enabled=True,
 ):
   class TwoRoundModel(ToolModel):
     def _generate(self, messages, stop=None, run_manager=None, **kwargs):
@@ -214,8 +220,7 @@ class MessageContractTests(unittest.IsolatedAsyncioTestCase):
       agent_library=make_builtin_agent_library(),
       model=ModelConfig(),
       mcp=McpConfig(),
-      database=DatabaseConfig(path=str(self.path)),
-      checkpointer={"type": "sqlite", "path": str(self.path)},
+      storage=StorageConfig(path=str(self.path)),
     )
     with patch("shikigen.runtime.composition.create_lead_agent", new=two_round_agent):
       async with open_runtime(config) as runtime:
@@ -223,9 +228,8 @@ class MessageContractTests(unittest.IsolatedAsyncioTestCase):
         histories = []
         for round_id in (1, 2):
           execution = await runtime.runs.start_run(thread, f"round {round_id}")
-          self.assertEqual(
-            (await runtime.runs.wait_run(execution))["status"], "completed"
-          )
+          snapshot = await runtime.runs.wait_run(execution)
+          self.assertEqual(snapshot["status"], "completed", snapshot)
           facts = await runtime.runs.list_run_messages(thread, execution.run_id)
           self.assertEqual(len(facts), 4)
           self.assertTrue(all(f["run_id"] == execution.run_id for f in facts))
@@ -270,8 +274,13 @@ class MessageContractTests(unittest.IsolatedAsyncioTestCase):
         )
         agent_id = await runtime.chat_store.get_thread_agent_id(thread)
         assert agent_id is not None
-        agent = await runtime.agents.create_run_agent(agent_id)
-        snapshot = await agent.aget_state({"configurable": {"thread_id": thread}})
+        configuration = await runtime.agents.resolve_agent(
+          agent_id, purpose="new_execution"
+        )
+        assembly = await runtime.agents.create_run_agent(configuration)
+        snapshot = await assembly.agent.aget_state(
+          {"configurable": {"thread_id": thread}}
+        )
         self.assertEqual(len(snapshot.values["messages"]), 8)
 
   async def test_same_run_checkpoint_resume_replay_returns_existing_fact(self):

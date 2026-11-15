@@ -33,6 +33,7 @@ class ApprovalRequired(StrictModel):
   status: Literal["required"] = "required"
   checkpoint: CheckpointConfig
   interrupts: Annotated[list[PendingInterrupt], Field(min_length=1)]
+  graph_signature: Identity | None = None
 
   @model_validator(mode="after")
   def unique_interrupts(self):
@@ -73,7 +74,9 @@ class ApprovalInvalidated(StrictModel):
   status: Literal["invalidated"] = "invalidated"
   checkpoint: CheckpointConfig
   interrupt_ids: Annotated[list[Identity], Field(min_length=1)]
-  reason: Literal["run_cancelled"] = "run_cancelled"
+  reason: Literal["run_cancelled", "configuration_changed", "checkpoint_corrupt"] = (
+    "run_cancelled"
+  )
 
 
 class DurableEvent(StrictModel):

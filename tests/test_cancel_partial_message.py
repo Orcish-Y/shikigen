@@ -13,11 +13,13 @@ from unittest.mock import patch
 import httpx
 from agent_fixtures import make_builtin_agent_library
 from langchain_core.messages import AIMessage, AIMessageChunk
+from langgraph.checkpoint.memory import InMemorySaver
 from runtime_fixtures import assemble_test_runtime
 from shikigen.app_config import AppConfig, McpConfig, ModelConfig
 from shikigen.contracts.messages import message_content, normalize_message
-from shikigen.contracts.runs import MessageConflict
+from shikigen.contracts.runs import MessageConflict, RecoveryUnavailable
 from shikigen.persistence import ChatStore
+from shikigen.runtime.agents import RunAgentAssembly
 
 from app.server import app
 
@@ -32,7 +34,7 @@ class PausingGraph:
     self.pause = pause
     self.hold_first = hold_first
     if pause:
-      self.checkpointer = True
+      self.checkpointer = InMemorySaver()
 
   async def astream_events(self, value, **kwargs):
     self.coordinate = {
@@ -89,6 +91,7 @@ class PausingGraph:
   async def aget_state(self, config, **kwargs):
     return SimpleNamespace(
       config=self.coordinate,
+      values={},
       next=("tool",),
       interrupts=(),
       tasks=[
@@ -168,6 +171,24 @@ class CancelPartialMessageTests(unittest.IsolatedAsyncioTestCase):
     finally:
       await reopened.close()
 
+  async def test_shutdown_preserves_partial_messages_as_cancelled(self):
+    await self.start()
+    await self.runtime.lifecycle.shutdown()
+    result = await self.runtime.runs.wait_run(self.execution)
+    self.assertEqual(result["status"], "cancelled")
+    messages = await self.runtime.runs.list_run_messages(self.thread, self.run_id)
+    self.assertEqual(
+      [message["content"]["content"] for message in messages],
+      ["原文", "  开始\n    后续 ", "\n"],
+    )
+    self.assertEqual(
+      [message["content"]["generation_status"] for message in messages[1:]],
+      ["cancelled", "cancelled"],
+    )
+    facts = await self.runtime.runs.list_run_events(self.thread, self.run_id)
+    self.assertEqual(sum(fact["event_type"] == "run_cancelled" for fact in facts), 1)
+    self.assertFalse(any(fact["event_type"] == "run_error" for fact in facts))
+
   async def test_rollback_preserves_buffer_and_retry_commits_once(self):
     await self.start()
     before = await self.runtime.runs.list_run_events(self.thread, self.run_id)
@@ -179,19 +200,26 @@ class CancelPartialMessageTests(unittest.IsolatedAsyncioTestCase):
       await original(*args)
 
     with patch.object(self.store._events, "insert_fact", side_effect=fail):
-      with self.assertRaises(OSError):
+      with self.assertRaises(RecoveryUnavailable) as cancellation_failure:
         await self.runtime.runs.cancel_run(self.thread, self.run_id)
-    self.assertEqual(
-      await self.runtime.runs.list_run_events(self.thread, self.run_id), before
-    )
-    self.assertEqual(
-      (await self.runtime.runs.get_run_snapshot(self.thread, self.run_id))["status"],
-      "running",
-    )
-    self.assertFalse(self.execution.abort_event.is_set())
-    self.assertIs(self.runtime.executions.get(self.thread, self.run_id), self.execution)
+      self.assertIsInstance(cancellation_failure.exception.__cause__, OSError)
+      self.assertEqual(
+        str(cancellation_failure.exception.__cause__), "fault after partial messages"
+      )
+      self.assertEqual(
+        await self.runtime.runs.list_run_events(self.thread, self.run_id), before
+      )
+      self.assertEqual(
+        (await self.runtime.runs.get_run_snapshot(self.thread, self.run_id))["status"],
+        "running",
+      )
+      self.assertTrue(self.execution.abort_event.is_set())
+      self.assertIs(
+        self.runtime.executions.get(self.thread, self.run_id), self.execution
+      )
+    # 取消意图保留；解除存储故障后由原任务重试事务，不重新执行 Graph。
+    await asyncio.wait_for(self.runtime.runs.wait_run(self.execution), 5)
     await self.runtime.runs.cancel_run(self.thread, self.run_id)
-    await self.runtime.runs.wait_run(self.execution)
     self.assertEqual(
       [
         m["content"]["content"]
@@ -199,6 +227,8 @@ class CancelPartialMessageTests(unittest.IsolatedAsyncioTestCase):
       ],
       ["原文", "  开始\n    后续 ", "\n"],
     )
+    facts = await self.runtime.runs.list_run_events(self.thread, self.run_id)
+    self.assertEqual(sum(fact["event_type"] == "run_cancelled" for fact in facts), 1)
 
   async def test_complete_message_wins_and_late_graph_replay_stays_in_original_run(
     self,
@@ -232,7 +262,9 @@ class CancelPartialMessageTests(unittest.IsolatedAsyncioTestCase):
       return stream()
 
     self.graph.astream_events = replay
-    self.runtime.agents.create_run_agent.return_value = self.graph
+    self.runtime.agents.create_run_agent.return_value = RunAgentAssembly(
+      agent=self.graph, tool_bindings={}
+    )
     next_run = await self.runtime.runs.start_run(self.thread, "下一任务")
     self.assertEqual(
       (await self.runtime.runs.wait_run(next_run))["status"], "completed"

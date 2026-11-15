@@ -14,7 +14,7 @@ from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
 from langgraph.prebuilt import ToolRuntime
 from langgraph.types import Command
 from pydantic import ValidationError
-from runtime_fixtures import ToolModel, assemble_test_runtime
+from runtime_fixtures import ToolModel, assemble_test_runtime, make_tool_bindings
 from shikigen.app_config import AppConfig, McpConfig, ModelConfig
 from shikigen.contracts.events import ApprovalSubmission
 from shikigen.contracts.runs import (
@@ -29,7 +29,7 @@ from shikigen.runtime.run_observation import RunObservation
 from shikigen.runtime.runs import RunTransitions
 from sse_fixtures import parse_sse_frames
 from starlette.requests import ClientDisconnect, Request
-from test_approval_pause import nested_graph
+from test_approval_pause import NESTED_TOOL_BINDINGS, nested_graph
 
 from app.routes.run import submit_approval_decisions
 from app.run_contract import SSE_EVENT
@@ -57,6 +57,7 @@ class ApprovalResumeTests(unittest.IsolatedAsyncioTestCase):
       self.calls.append(command)
       return "done"
 
+    self.tool_bindings = make_tool_bindings([write_file, bash])
     self.agent = create_agent(
       ToolModel(
         responses=[
@@ -80,7 +81,11 @@ class ApprovalResumeTests(unittest.IsolatedAsyncioTestCase):
         ]
       ),
       tools=[write_file, bash],
-      middleware=[build_approval_middleware(["write_file", "bash"])],
+      middleware=[
+        build_approval_middleware(
+          ["write_file", "bash"], tool_bindings=self.tool_bindings
+        )
+      ],
       checkpointer=InMemorySaver(),
     )
     self.runtime = self.make_runtime(self.agent, self.store)
@@ -91,13 +96,14 @@ class ApprovalResumeTests(unittest.IsolatedAsyncioTestCase):
       (await self.runtime.runs.wait_run(self.first))["status"], "interrupted"
     )
 
-  def make_runtime(self, agent, store):
+  def make_runtime(self, agent, store, *, tool_bindings=None):
     runtime = assemble_test_runtime(
       config=AppConfig(
         agent_library=make_builtin_agent_library(), model=ModelConfig(), mcp=McpConfig()
       ),
       agent=agent,
       chat_store=store,
+      tool_bindings=self.tool_bindings if tool_bindings is None else tool_bindings,
     )
     self.addAsyncCleanup(runtime.lifecycle.shutdown)
     return runtime
@@ -245,9 +251,8 @@ class ApprovalResumeTests(unittest.IsolatedAsyncioTestCase):
   async def test_waits_for_previous_cleanup_and_survives_caller_cancellation(self):
     # 下一次暂停已经提交，但旧 invocation 仍在发布/清理。
     settled, release = asyncio.Event(), asyncio.Event()
-    ingestor = self.runtime.runs._coordinator._ingestor
-    assert ingestor is not None
-    original = ingestor.settle
+    transitions = self.runtime.runs._transitions
+    original = transitions.settle_execution
 
     async def settle(*args, **kwargs):
       result = await original(*args, **kwargs)
@@ -255,7 +260,7 @@ class ApprovalResumeTests(unittest.IsolatedAsyncioTestCase):
       await release.wait()
       return result
 
-    with patch.object(ingestor, "settle", side_effect=settle):
+    with patch.object(transitions, "settle_execution", side_effect=settle):
       second = await self.runtime.runs.resume_run(
         self.thread, self.run_id, await self.responses()
       )
@@ -383,7 +388,9 @@ class ApprovalResumeTests(unittest.IsolatedAsyncioTestCase):
     )
 
   async def test_nested_interrupts_resume_together(self):
-    runtime = self.make_runtime(nested_graph(), self.store)
+    runtime = self.make_runtime(
+      nested_graph(), self.store, tool_bindings=NESTED_TOOL_BINDINGS
+    )
     thread = await runtime.threads.create_thread()
     first = await runtime.runs.start_run(thread, "nested")
     await runtime.runs.wait_run(first)
@@ -458,6 +465,7 @@ class ApprovalResumeTests(unittest.IsolatedAsyncioTestCase):
       return "Wednesday"
 
     async with AsyncSqliteSaver.from_conn_string(str(self.path)) as checkpointer:
+      tool_bindings = make_tool_bindings([time_failure, bash])
       agent = create_agent(
         ToolModel(
           responses=[
@@ -477,10 +485,12 @@ class ApprovalResumeTests(unittest.IsolatedAsyncioTestCase):
           ]
         ),
         tools=[time_failure, bash],
-        middleware=[build_approval_middleware(["write_file", "bash"])],
+        middleware=[
+          build_approval_middleware(["write_file", "bash"], tool_bindings=tool_bindings)
+        ],
         checkpointer=checkpointer,
       )
-      runtime = self.make_runtime(agent, self.store)
+      runtime = self.make_runtime(agent, self.store, tool_bindings=tool_bindings)
       try:
         thread = await runtime.threads.create_thread()
         first = await runtime.runs.start_run(thread, "What day is it today?")

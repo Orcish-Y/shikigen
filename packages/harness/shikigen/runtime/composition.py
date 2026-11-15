@@ -18,11 +18,11 @@ from shikigen.core.tool_registry import ToolRegistry
 from shikigen.persistence.agent_store import AgentStore
 from shikigen.persistence.chat_store import ChatStore, open_chat_store
 from shikigen.runtime.agents import AgentService
-from shikigen.runtime.data_ownership import own_runtime_data
 from shikigen.runtime.lifecycle import ApplicationLifecycle
 from shikigen.runtime.run_events import RunEventIngestor
 from shikigen.runtime.run_execution import RunExecutionCoordinator
 from shikigen.runtime.runs import RunService, RunTransitions
+from shikigen.runtime.runtime_storage_lock import hold_runtime_storage_lock
 from shikigen.runtime.threads import ThreadService
 from shikigen.runtime.workspace_resources import WorkspaceResources
 from shikigen.tools.catalog import ToolCatalog
@@ -68,9 +68,11 @@ def assemble_runtime(
 ) -> Runtime:
   """同步装配依赖；启动处理由 prepare_startup 执行，调用者负责释放资源。"""
   executions = ExecutionRegistry()
-  transitions = RunTransitions(chat_store)
   ingestor = RunEventIngestor(chat_store, executions)
-  coordinator = RunExecutionCoordinator(executions, transitions, ingestor)
+  transitions = RunTransitions(chat_store, message_ingestor=ingestor)
+  coordinator = RunExecutionCoordinator(
+    executions, transitions, ingestor, store=chat_store, checkpointer=checkpointer
+  )
   tools = ToolLibrary(config.source_path)
   tool_registry = (
     tool_registry
@@ -108,6 +110,7 @@ def assemble_runtime(
       transitions=transitions,
       coordinator=coordinator,
       agents=agents,
+      checkpointer=checkpointer,
     ),
   )
 
@@ -117,13 +120,15 @@ async def open_runtime(
   config: AppConfig | None = None,
 ) -> AsyncGenerator[Runtime]:
   """使用项目 Agent 工厂装配工具、审批和 Runtime，并管理资源生命周期。"""
-  app_config = config if config is not None else load_app_config()
+  app_config = (
+    config if config is not None else load_app_config(defer_library_validation=True)
+  )
   async with AsyncExitStack() as stack:
-    app_config = stack.enter_context(own_runtime_data(app_config))
+    app_config = stack.enter_context(hold_runtime_storage_lock(app_config))
     resources = WorkspaceResources(app_config.workspace_root)
     app_config = app_config.model_copy(update={"workspace_root": str(resources.root)})
     store = await stack.enter_async_context(
-      open_chat_store(Path(app_config.database.path).expanduser())
+      open_chat_store(Path(app_config.storage.path).expanduser())
     )
     checkpointer = await stack.enter_async_context(make_checkpointer(app_config))
     tool_registry = create_builtin_registry(app_config.workspace_root)

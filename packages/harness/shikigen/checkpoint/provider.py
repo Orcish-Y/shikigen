@@ -3,7 +3,6 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 
 from langgraph.checkpoint.base import BaseCheckpointSaver
-from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
 
 from shikigen.app_config import AppConfig, load_app_config
@@ -19,12 +18,7 @@ async def make_checkpointer(
   （包括初始化或调用者异常）时关闭连接。调用者应先停止所有使用者再退出。
   """
   resolved_config = app_config if app_config is not None else load_app_config()
-  config = resolved_config.checkpointer
-  if config.type == "memory":
-    yield InMemorySaver()
-    return
-
-  path = Path(config.path).expanduser()
+  path = Path(resolved_config.storage.path).expanduser()
   path.parent.mkdir(parents=True, exist_ok=True)
   async with AsyncSqliteSaver.from_conn_string(str(path)) as checkpointer:
     await checkpointer.setup()

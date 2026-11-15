@@ -397,9 +397,10 @@ class EventStore:
 
   async def list_thread_messages(self, thread_id: str) -> list[CommittedEvent]:
     async with self._db.lock:
-      return await self._list_thread_messages(thread_id)
+      return await self.read_thread_messages(thread_id)
 
-  async def _list_thread_messages(self, thread_id: str) -> list[CommittedEvent]:
+  async def read_thread_messages(self, thread_id: str) -> list[CommittedEvent]:
+    """事务内读取会话消息，调用方持有数据库锁。"""
     cursor = await self._db.connection.execute(
       """
       SELECT id, thread_id, run_id, seq, event_type, category, event_key,

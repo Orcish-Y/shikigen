@@ -278,11 +278,8 @@ class WorkspaceResourceTests(unittest.IsolatedAsyncioTestCase):
 
     config = self.runtime.config.model_copy(
       update={
-        "database": self.runtime.config.database.model_copy(
+        "storage": self.runtime.config.storage.model_copy(
           update={"path": str(Path(self.directory.name) / "owned.db")}
-        ),
-        "checkpointer": self.runtime.config.checkpointer.model_copy(
-          update={"type": "memory"}
         ),
         "workspace_root": "workspace",
       }

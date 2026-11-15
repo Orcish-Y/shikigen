@@ -71,7 +71,7 @@ class ToolLibraryApiTests(unittest.IsolatedAsyncioTestCase):
       "model": {},
       "mcp": {},
       "workspace_root": ".",
-      "database": {"path": "./relative.db"},
+      "storage": {"path": "./relative.db"},
       "agent_library": make_builtin_agent_library().model_dump(mode="json"),
     }
     self.path.write_text(json.dumps(self.original), encoding="utf-8")

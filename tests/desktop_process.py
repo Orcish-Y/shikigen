@@ -13,17 +13,12 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from desktop_shutdown_fixtures import waiting_agent
 from runtime_fixtures import deterministic_agent
+from shikigen.runtime.composition import Runtime
 
 from app import desktop
 
 
 async def agent(**kwargs):
-  if os.environ.get("DESKTOP_TEST_BLOCK_INIT"):
-    Path("initializing").touch()
-    try:
-      await asyncio.Event().wait()
-    finally:
-      Path("initialization-cancelled").touch()
   if os.environ.get("DESKTOP_TEST_EXECUTING"):
     return await waiting_agent(**kwargs)
   print("fixture ordinary stdout")
@@ -62,6 +57,20 @@ with ExitStack() as stack:
       new=agent,
     )
   )
+  if os.environ.get("DESKTOP_TEST_BLOCK_INIT"):
+    prepare_startup = Runtime.prepare_startup
+
+    async def wait_during_startup(runtime):
+      await prepare_startup(runtime)
+      Path("initializing").touch()
+      try:
+        await asyncio.Event().wait()
+      finally:
+        Path("initialization-cancelled").touch()
+
+    stack.enter_context(
+      patch.object(Runtime, "prepare_startup", new=wait_during_startup)
+    )
   if root := os.environ.get("DESKTOP_TEST_ENV_ROOT"):
     stack.enter_context(patch.object(desktop, "PROJECT_ROOT", Path(root)))
   desktop.main()

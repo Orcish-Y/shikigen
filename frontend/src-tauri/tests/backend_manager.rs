@@ -101,7 +101,7 @@ fn health_protocol_and_timeout_failures_never_publish_an_address() {
         ("wrong_identity", "health_identity"),
         ("wrong_version", "health_identity"),
         ("oversize", "protocol"),
-        ("startup_error", "RuntimeDataInUseError"),
+        ("startup_error", "RuntimeStorageInUse"),
         ("timeout", "startup_timeout"),
         ("unready", "startup_timeout"),
         ("slow_health", "startup_timeout"),

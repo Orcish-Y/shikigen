@@ -30,7 +30,7 @@ class AgentManagementApiTests(unittest.IsolatedAsyncioTestCase):
       model=ModelConfig(default="fixture-model", provider="openai"),
       mcp=McpConfig(),
       workspace_root=self.directory.name,
-      database={"path": str(Path(self.directory.name) / "chat.db")},
+      storage={"path": str(Path(self.directory.name) / "chat.db")},
       checkpointer={
         "type": "sqlite",
         "path": str(Path(self.directory.name) / "chat.db"),
@@ -79,7 +79,7 @@ class AgentManagementApiTests(unittest.IsolatedAsyncioTestCase):
       saved_library = self.read_configuration()["agent_library"]
       self.assertEqual(saved_library["agents"][0]["id"], assistant["id"])
       self.assertEqual(saved_library["default_agent_id"], assistant["id"])
-      with closing(sqlite3.connect(self.config.database.path)) as connection:
+      with closing(sqlite3.connect(self.config.storage.path)) as connection:
         self.assertEqual(
           connection.execute(
             "SELECT name FROM sqlite_master WHERE name IN ('agents', 'agent_settings')"
@@ -128,7 +128,7 @@ class AgentManagementApiTests(unittest.IsolatedAsyncioTestCase):
 
   def restore_legacy_schema(self):
     # 仅用于准备升级输入：删除本票新增结构，既有聊天及 checkpoint 不动。
-    with closing(sqlite3.connect(self.config.database.path)) as connection, connection:
+    with closing(sqlite3.connect(self.config.storage.path)) as connection, connection:
       connection.executescript("ALTER TABLE threads DROP COLUMN agent_id;")
 
   async def test_legacy_history_and_pending_checkpoint_survive_repeated_upgrade(self):
@@ -250,7 +250,7 @@ class AgentManagementApiTests(unittest.IsolatedAsyncioTestCase):
 
   async def test_concurrent_reads_use_supplied_configuration_without_writing(self):
     original = self.config_path.read_bytes()
-    stores = [await ChatStore.open(self.config.database.path) for _ in range(2)]
+    stores = [await ChatStore.open(self.config.storage.path) for _ in range(2)]
     for store in stores:
       self.addAsyncCleanup(store.close)
     await stores[0].create_thread("unassigned-thread")
@@ -282,7 +282,7 @@ class AgentManagementApiTests(unittest.IsolatedAsyncioTestCase):
     async with self.client() as client:
       thread_id = (await client.post("/api/threads")).json()["thread_id"]
     self.restore_legacy_schema()
-    with closing(sqlite3.connect(self.config.database.path)) as connection, connection:
+    with closing(sqlite3.connect(self.config.storage.path)) as connection, connection:
       connection.executescript("""
         CREATE TRIGGER fail_agent_backfill BEFORE UPDATE ON threads
         BEGIN SELECT RAISE(ABORT, 'fixture backfill failure'); END;
@@ -290,7 +290,7 @@ class AgentManagementApiTests(unittest.IsolatedAsyncioTestCase):
     with self.assertRaisesRegex(sqlite3.IntegrityError, "fixture backfill failure"):
       async with self.client():
         pass
-    with closing(sqlite3.connect(self.config.database.path)) as connection, connection:
+    with closing(sqlite3.connect(self.config.storage.path)) as connection, connection:
       connection.execute("DROP TRIGGER fail_agent_backfill")
     async with self.client() as client:
       catalog = (await client.get("/api/agents")).json()
@@ -318,7 +318,7 @@ class AgentManagementApiTests(unittest.IsolatedAsyncioTestCase):
       self.save_configuration(raw)
       # 创建／删除命令属于后续票据；准备已保存的软删除状态，验收读取与执行入口。
       with (
-        closing(sqlite3.connect(self.config.database.path)) as connection,
+        closing(sqlite3.connect(self.config.storage.path)) as connection,
         connection,
       ):
         connection.execute(
@@ -404,7 +404,7 @@ class AgentManagementApiTests(unittest.IsolatedAsyncioTestCase):
       )
       self.save_configuration(raw)
       with (
-        closing(sqlite3.connect(self.config.database.path)) as connection,
+        closing(sqlite3.connect(self.config.storage.path)) as connection,
         connection,
       ):
         connection.execute(
@@ -420,7 +420,17 @@ class AgentManagementApiTests(unittest.IsolatedAsyncioTestCase):
         run_path + "/approval-decisions", json={"responses": decisions}
       )
       self.assertEqual(result.status_code, 409, result.text)
-      self.assertEqual((await client.get(run_path + "/events")).json(), original)
+      events = (await client.get(run_path + "/events")).json()["data"]
+      self.assertEqual(events[: len(original["data"])], original["data"])
+      self.assertEqual(
+        [event["event_type"] for event in events[len(original["data"]) :]],
+        ["invalidated", "status_changed"],
+      )
+      self.assertEqual(events[-2]["payload"]["reason"], "configuration_changed")
+      self.assertEqual(
+        (await client.get(run_path)).json()["data"]["error_code"],
+        "configuration_incompatible",
+      )
       self.assertFalse((Path(self.directory.name) / "deleted.txt").exists())
 
   async def test_tool_saves_do_not_overwrite_agents_or_expand_literal_references(self):

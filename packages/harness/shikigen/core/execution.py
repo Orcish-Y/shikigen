@@ -20,6 +20,7 @@ class ExecutionPause:
 
   checkpoint: dict
   interrupts: tuple[dict, ...] = ()
+  graph_signature: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -41,6 +42,8 @@ class RunExecution:
   thread_id: str
   stream: Stream = field(default_factory=Stream)
   abort_event: asyncio.Event = field(default_factory=asyncio.Event)
+  cancellation_attempt_event: asyncio.Event = field(default_factory=asyncio.Event)
+  cancellation_error: Exception | None = None
   # 本次 invocation 缓存覆盖的首个持久序号；不是客户端续传游标。
   replay_start_seq: int = 0
   _task: asyncio.Task[None] | None = field(default=None, init=False, repr=False)
@@ -56,7 +59,7 @@ class RunExecution:
     self._task = task
 
   def request_cancel(self) -> None:
-    """请求协作停止；不提交产品 cancelled，也不打断持久化收尾。"""
+    """请求取消运行；Graph 退出后由结算提交取消事实，不打断持久化收尾。"""
     self.abort_event.set()
 
 

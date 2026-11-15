@@ -163,7 +163,7 @@ class AgentAvailabilityApiTests(AgentApiFixture):
         parse_sse_frames(response.text)[-1]["data"]["status"], "completed"
       )
 
-  async def test_disabled_agent_can_approve_or_cancel_existing_task(self):
+  async def test_disabled_agent_blocks_approval_but_can_cancel_or_reenable(self):
     for decision in ("approve", "cancel"):
       with self.subTest(decision=decision):
         filename = Path(self.directory.name) / f"{decision}.txt"
@@ -213,15 +213,24 @@ class AgentAvailabilityApiTests(AgentApiFixture):
               for frame in frames
               if frame["event"] == "event" and frame["data"]["event_type"] == "required"
             )
-            response = await client.post(
-              f"/api/threads/{thread_id}/runs/{run_id}/approval-decisions",
-              json={
-                "responses": {
-                  interrupt["id"]: {"decisions": [{"type": "approve"}]}
-                  for interrupt in approval_request["interrupts"]
-                }
-              },
+            approval_path = f"/api/threads/{thread_id}/runs/{run_id}/approval-decisions"
+            decisions = {
+              "responses": {
+                interrupt["id"]: {"decisions": [{"type": "approve"}]}
+                for interrupt in approval_request["interrupts"]
+              }
+            }
+            response = await client.post(approval_path, json=decisions)
+            self.assertEqual(response.status_code, 409, response.text)
+            self.assertFalse(filename.exists())
+            snapshot = (
+              await client.get(f"/api/threads/{thread_id}/runs/{run_id}")
+            ).json()
+            self.assertEqual(snapshot["data"]["status"], "interrupted")
+            self.assertEqual(
+              (await self.set_enabled(client, agent_id, True)).status_code, 200
             )
+            response = await client.post(approval_path, json=decisions)
             self.assertEqual(response.status_code, 200, response.text)
             self.assertEqual(
               parse_sse_frames(response.text)[-1]["data"]["status"], "completed"

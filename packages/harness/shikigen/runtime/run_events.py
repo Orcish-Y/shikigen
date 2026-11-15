@@ -2,21 +2,25 @@
 
 import asyncio
 import logging
-from collections.abc import Awaitable, Callable
-from dataclasses import dataclass, field, replace
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+from dataclasses import dataclass, field
 from typing import Any, Literal
 from weakref import WeakKeyDictionary
 
 from shikigen.contracts.events import (
   Preview,
 )
-from shikigen.contracts.messages import message_identity
+from shikigen.contracts.messages import (
+  make_tool_interruption_result,
+  message_content,
+  message_identity,
+)
 from shikigen.contracts.runs import (
   CommittedEvent,
   CommittedRunState,
   MessageConflict,
   RunStatus,
-  RunWriteResult,
 )
 from shikigen.contracts.stream import MessageData
 from shikigen.core.execution import (
@@ -26,6 +30,7 @@ from shikigen.core.execution import (
 from shikigen.core.stream import Stream
 from shikigen.persistence import ChatStore
 from shikigen.persistence.chat_store import RunTransaction
+from shikigen.persistence.event_store import EventStore
 
 logger = logging.getLogger(__name__)
 
@@ -37,6 +42,47 @@ class _PreviewState:
   text: dict[str, list[str]] = field(default_factory=dict)
   committed_message_ids: set[str] = field(default_factory=set)
   sealed: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class RunMessageBuffer:
+  """仅在 freeze_messages 作用域内写入；调用方提交后才能封口。"""
+
+  thread_id: str
+  run_id: str
+  _preview_state: _PreviewState
+
+  async def write_in_transaction(
+    self,
+    transaction: RunTransaction,
+    *,
+    generation_status: Literal["error", "cancelled"],
+  ) -> tuple[CommittedEvent, ...]:
+    """保存尚未提交的非空正文，不开启事务或解释 Run 状态。"""
+    message_events = []
+    for identity, parts in self._preview_state.text.items():
+      text = "".join(parts)
+      if identity in self._preview_state.committed_message_ids or not text:
+        continue
+      if await transaction.events.message_by_key(self.thread_id, f"ai:{identity}"):
+        continue  # 已提交的完整或中止消息保留原事实。
+      message = {
+        "type": "ai",
+        "message_id": identity,
+        "content": text,
+        "tool_calls": [],
+        "generation_status": generation_status,
+      }
+      write_result = await transaction.events.write_message_in_transaction(
+        thread_id=self.thread_id, run_id=self.run_id, message=message
+      )
+      if write_result.inserted:
+        message_events.append(write_result.event)
+    return tuple(message_events)
+
+  def seal_after_commit(self) -> None:
+    self._preview_state.sealed = True
+    self._preview_state.text.clear()
 
 
 class RunEventIngestor:
@@ -56,6 +102,44 @@ class RunEventIngestor:
     self._executions: ExecutionRegistry = executions
     # interrupted 或结算回滚后，正文仍由 Run 持有，不随 invocation 句柄移除。
     self._previews: dict[tuple[str, str], _PreviewState] = {}
+
+  @staticmethod
+  async def finish_messages(
+    event_store: EventStore,
+    *,
+    thread_id: str,
+    run_id: str,
+    status: str,
+  ) -> tuple[CommittedEvent, ...]:
+    """事务内仅凭本次 Run 的消息补齐工具结果；不读写 checkpoint。"""
+    history = [
+      event
+      for event in await event_store.read_events(thread_id, run_id)
+      if event["category"] == "message"
+    ]
+    tool_call_ids_with_results = {
+      event["content"]["tool_call_id"]
+      for event in history
+      if event["content"]["type"] == "tool"
+    }
+    events = []
+    for event in history:
+      content = event["content"]
+      if content["type"] != "ai":
+        continue
+      for tool_call in content["tool_calls"]:
+        if tool_call["id"] in tool_call_ids_with_results:
+          continue
+        result = make_tool_interruption_result(tool_call, status)
+        message_write_result = await event_store.write_message_in_transaction(
+          thread_id=thread_id,
+          run_id=run_id,
+          message=message_content(result),
+        )
+        if message_write_result.inserted:
+          events.append(message_write_result.event)
+        tool_call_ids_with_results.add(tool_call["id"])
+    return tuple(events)
 
   @staticmethod
   async def write_in_transaction(
@@ -81,31 +165,18 @@ class RunEventIngestor:
       (execution.thread_id, execution.run_id), _PreviewState()
     )
 
-  async def settle(
-    self,
-    execution: RunExecution,
-    settle_fn: Callable[[RunTransaction], Awaitable[CommittedRunState]],
-    *,
-    failed: bool = False,
-  ) -> CommittedRunState:
-    """结算与接入互斥；终态提交后封口，暂停或回滚保留缓冲。"""
-    state = self._state(execution)
+  @asynccontextmanager
+  async def freeze_messages(
+    self, *, thread_id: str, run_id: str
+  ) -> AsyncIterator[RunMessageBuffer]:
+    """冻结接入；事务和是否封口由调用方决定，异常退出保留未封口缓冲。"""
+    state = self._previews.setdefault((thread_id, run_id), _PreviewState())
     async with state.lock:
-      async with self._store.transaction() as transaction:
-        message_events = ()
-        run_snapshot = await transaction.runs.read_run(
-          execution.run_id, execution.thread_id
-        )
-        if failed and run_snapshot is not None and run_snapshot["status"] == "running":
-          message_events = await self._write_buffered_messages(
-            transaction, state, execution.thread_id, execution.run_id, "error"
-          )
-        settlement = await settle_fn(transaction)
-        settlement = replace(settlement, events=(*message_events, *settlement.events))
-      if settlement.status.terminal:
-        state.sealed = True
-        state.text.clear()
-      return settlement
+      try:
+        yield RunMessageBuffer(thread_id, run_id, state)
+      finally:
+        if state.sealed and self._executions.get(thread_id, run_id) is None:
+          self._previews.pop((thread_id, run_id), None)
 
   def release(self, execution: RunExecution) -> None:
     key = (execution.thread_id, execution.run_id)
@@ -218,65 +289,6 @@ class RunEventIngestor:
       if result.inserted and result.event["run_id"] == run_id:
         self.publish(execution.stream, (result.event,))
       return result.event["seq"]
-
-  async def cancel(
-    self,
-    thread_id: str,
-    run_id: str,
-    cancel_fn: Callable[[RunTransaction], Awaitable[RunWriteResult]],
-  ) -> RunWriteResult:
-    """冻结接入直到事务结束；失败保留缓冲，成功后封口。"""
-    execution = self._executions.get(thread_id, run_id)
-    # 首事件尚未接入时也要先建立锁，避免事务等待间隙创建未封口缓冲。
-    state = self._previews.setdefault((thread_id, run_id), _PreviewState())
-    async with state.lock:
-      async with self._store.transaction() as transaction:
-        message_events = ()
-        run_snapshot = await transaction.runs.read_run(run_id, thread_id)
-        if run_snapshot is not None and not RunStatus(run_snapshot["status"]).terminal:
-          message_events = await self._write_buffered_messages(
-            transaction, state, thread_id, run_id, "cancelled"
-          )
-        cancellation = await cancel_fn(transaction)
-        cancellation = replace(
-          cancellation, events=(*message_events, *cancellation.events)
-        )
-      if RunStatus(cancellation.run["status"]).terminal:
-        state.sealed = True
-        state.text.clear()
-        if execution is None:
-          self._previews.pop((thread_id, run_id), None)
-      return cancellation
-
-  @staticmethod
-  async def _write_buffered_messages(
-    transaction: RunTransaction,
-    state: _PreviewState,
-    thread_id: str,
-    run_id: str,
-    generation_status: Literal["error", "cancelled"],
-  ) -> tuple[CommittedEvent, ...]:
-    """把尚未提交的非空正文转为规范消息，复用普通消息的事务内写入。"""
-    message_events = []
-    for identity, parts in state.text.items():
-      text = "".join(parts)
-      if identity in state.committed_message_ids or not text:
-        continue
-      if await transaction.events.message_by_key(thread_id, f"ai:{identity}"):
-        continue  # 已提交的完整或中止消息保留原事实。
-      message = {
-        "type": "ai",
-        "message_id": identity,
-        "content": text,
-        "tool_calls": [],
-        "generation_status": generation_status,
-      }
-      write_result = await transaction.events.write_message_in_transaction(
-        thread_id=thread_id, run_id=run_id, message=message
-      )
-      if write_result.inserted:
-        message_events.append(write_result.event)
-    return tuple(message_events)
 
   async def ingest_message(
     self, content: dict[str, Any], *, thread_id: str, run_id: str

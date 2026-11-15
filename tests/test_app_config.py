@@ -13,6 +13,70 @@ from shikigen.app_config import (
 
 
 class AppConfigTests(unittest.TestCase):
+  def test_loads_unified_storage_and_rejects_unsupported_settings(self):
+    with tempfile.TemporaryDirectory() as directory:
+      path = self.write_config(
+        directory,
+        {
+          "model": {},
+          "mcp": {},
+          "storage": {"path": "history.db", "type": "sqlite"},
+        },
+      )
+      config = load_app_config(path)
+      self.assertEqual(config.storage.path, "history.db")
+      self.assertEqual(config.storage.type, "sqlite")
+      for settings, error_field in (
+        ({"storage": {"path": ""}}, "storage.path"),
+        ({"storage": {"type": "memory"}}, "storage.type"),
+        ({"storage": {"type": "unknown"}}, "storage.type"),
+        ({"database": {"path": "history.db"}}, "database"),
+        ({"checkpointer": {"type": "sqlite"}}, "checkpointer"),
+      ):
+        with self.subTest(settings=settings):
+          path = self.write_config(directory, {"model": {}, "mcp": {}, **settings})
+          with self.assertRaisesRegex(AppConfigError, error_field):
+            load_app_config(path)
+
+  def test_runtime_can_defer_invalid_library_validation_without_changing_source(self):
+    for library_name in ("agent_library", "tool_library"):
+      with (
+        self.subTest(library=library_name),
+        tempfile.TemporaryDirectory() as directory,
+      ):
+        path = self.write_config(
+          directory,
+          {
+            "model": {},
+            "mcp": {},
+            "storage": {"path": "existing-history.db"},
+            library_name: {
+              "agents" if library_name == "agent_library" else "tools": "invalid"
+            },
+          },
+        )
+        original = path.read_bytes()
+        with self.assertRaises(AppConfigError):
+          load_app_config(path)
+        config = load_app_config(path, defer_library_validation=True)
+        self.assertEqual(config.storage.path, "existing-history.db")
+        self.assertEqual(config.source_path, path.resolve())
+        self.assertEqual(path.read_bytes(), original)
+
+  def test_deferred_library_validation_does_not_hide_invalid_startup_settings(self):
+    with tempfile.TemporaryDirectory() as directory:
+      path = self.write_config(
+        directory,
+        {
+          "model": {},
+          "mcp": {},
+          "backend": {"port": 0},
+          "agent_library": {"agents": "invalid"},
+        },
+      )
+      with self.assertRaisesRegex(AppConfigError, "backend.port"):
+        load_app_config(path, defer_library_validation=True)
+
   def test_validation_error_does_not_echo_resolved_environment_secrets(self):
     with tempfile.TemporaryDirectory() as directory:
       path = self.write_config(
@@ -154,7 +218,8 @@ class AppConfigTests(unittest.TestCase):
 
     self.assertEqual(config.model.default, "deepseek-v4-flash")
     self.assertEqual(config.model.provider, "deepseek")
-    self.assertEqual(config.database.path, ".shikigen/data/shikigen.db")
+    self.assertEqual(config.storage.path, ".shikigen/data/shikigen.db")
+    self.assertEqual(config.storage.type, "sqlite")
 
   def test_mcp_config_uses_default_initial_max_attempts(self) -> None:
     with tempfile.TemporaryDirectory() as directory:

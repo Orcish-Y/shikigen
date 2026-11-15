@@ -14,12 +14,6 @@ class ApprovalDraftRecoveryAcceptance(ApprovalResumeAcceptance):
 
   def setUp(self):
     super().setUp()
-    # 本票验证进程重开；父类 memory checkpoint 会在进程退出后丢失审批。
-    self.fixture.config["checkpointer"] = {
-      "type": "sqlite",
-      "path": str(self.root / "checkpoints.db"),
-    }
-    self.fixture.write_config()
     self.addCleanup(self.record_recovery_diagnostics)
 
   def record_recovery_diagnostics(self):

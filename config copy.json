@@ -4,12 +4,9 @@
     "provider": "deepseek",
     "base_url": "https://api.deepseek.com/v1"
   },
-  "database": {
-    "path": ".shikigen/data/shikigen.db"
-  },
-  "checkpointer": {
-    "type": "sqlite",
-    "path": ".shikigen/data/shikigen.db"
+  "storage": {
+    "path": ".shikigen/data/shikigen.db",
+    "type": "sqlite"
   },
   "subagents": {
     "general": {

@@ -1,4 +1,4 @@
-"""运行数据的进程级所有权；旁路文件始终保留，原生锁才是占用权威。"""
+"""Runtime 存储的进程级排他锁；旁路文件始终保留，原生锁才是占用依据。"""
 
 import os
 from collections.abc import Generator
@@ -13,8 +13,8 @@ from shikigen.app_config import AppConfig
 from shikigen.runtime.data_paths import UnsupportedRuntimeDataPath, resolve_data_path
 
 
-class RuntimeDataInUse(RuntimeError):
-  """另一个 runtime 正在使用所请求的数据。"""
+class RuntimeStorageInUse(RuntimeError):
+  """另一个 runtime 正在使用所请求的存储。"""
 
 
 def _locker() -> BaseLocker:
@@ -28,14 +28,10 @@ def _locker() -> BaseLocker:
 
 
 @contextmanager
-def own_runtime_data(config: AppConfig) -> Generator[AppConfig]:
+def hold_runtime_storage_lock(config: AppConfig) -> Generator[AppConfig]:
   """在任何数据库打开前取得全部锁，失败时按逆序回滚。"""
-  chat_database_path = resolve_data_path(config.database.path)
-  resources = [chat_database_path]
-  checkpoint = None
-  if config.checkpointer.type == "sqlite":
-    checkpoint = resolve_data_path(config.checkpointer.path)
-    resources.append(checkpoint)
+  storage_path = resolve_data_path(config.storage.path)
+  resources = [storage_path]
   paths = {resource.identity: resource.path for resource in resources}
   for path in paths.values():
     if path.name.lower().endswith(".runtime.lock"):
@@ -44,12 +40,7 @@ def own_runtime_data(config: AppConfig) -> Generator[AppConfig]:
       )
   resolved_config = config.model_copy(
     update={
-      "database": config.database.model_copy(
-        update={"path": str(chat_database_path.path)}
-      ),
-      "checkpointer": config.checkpointer.model_copy(
-        update={"path": str(checkpoint.path)} if checkpoint else {}
-      ),
+      "storage": config.storage.model_copy(update={"path": str(storage_path.path)}),
     }
   )
   with ExitStack() as stack:
@@ -69,7 +60,7 @@ def own_runtime_data(config: AppConfig) -> Generator[AppConfig]:
       try:
         locker.lock(file, LockFlags.EXCLUSIVE | LockFlags.NON_BLOCKING)
       except AlreadyLocked as error:
-        raise RuntimeDataInUse(f"Runtime data is in use: {path}") from error
+        raise RuntimeStorageInUse(f"Runtime data is in use: {path}") from error
       stack.callback(locker.unlock, file)
       acquired.add(identity)
     yield resolved_config

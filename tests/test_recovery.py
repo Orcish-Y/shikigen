@@ -11,7 +11,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from agent_fixtures import make_builtin_agent_library
-from langchain_core.messages import AIMessage, HumanMessage
+from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.graph import END, START, MessagesState, StateGraph
 from langgraph.types import interrupt
@@ -32,18 +32,51 @@ class RecoveryTests(unittest.IsolatedAsyncioTestCase):
     self.store = await ChatStore.open(self.path)
     self.addAsyncCleanup(self.store.close)
 
+    tool_binding = {
+      "tool_reference": {"catalog": "runtime", "id": "bash"},
+      "input_schema": {"type": "object", "properties": {}},
+    }
+
+    def request_tool(state):
+      return {
+        "messages": [
+          AIMessage(
+            id="recovery-request",
+            content="",
+            tool_calls=[{"id": "recovery-bash", "name": "bash", "args": {}}],
+          )
+        ]
+      }
+
     def approve(state):
       interrupt(
         {
-          "action_requests": [{"name": "demo", "args": {}, "description": "review"}],
-          "review_configs": [{"action_name": "demo", "allowed_decisions": ["approve"]}],
+          "action_requests": [
+            {
+              "name": "bash",
+              "args": {},
+              "description": "review",
+              "tool_call_id": "recovery-bash",
+              **tool_binding,
+            }
+          ],
+          "review_configs": [
+            {"action_name": "bash", "allowed_decisions": ["approve", "reject"]}
+          ],
         }
       )
-      return {"messages": [AIMessage(id="result", content="done")]}
+      return {
+        "messages": [
+          ToolMessage(content="reviewed", tool_call_id="recovery-bash"),
+          AIMessage(id="result", content="done"),
+        ]
+      }
 
     graph = StateGraph(MessagesState)
+    graph.add_node("request_tool", request_tool)
     graph.add_node("approve", approve)
-    graph.add_edge(START, "approve")
+    graph.add_edge(START, "request_tool")
+    graph.add_edge("request_tool", "approve")
     graph.add_edge("approve", END)
     self.agent = graph.compile(checkpointer=InMemorySaver())
     self.runtime = assemble_test_runtime(
@@ -52,6 +85,7 @@ class RecoveryTests(unittest.IsolatedAsyncioTestCase):
       ),
       agent=self.agent,
       chat_store=self.store,
+      tool_bindings={"bash": tool_binding},
     )
     self.addAsyncCleanup(self.runtime.lifecycle.shutdown)
     self.recovery = self.runtime.runs.recovery
@@ -284,8 +318,7 @@ class RecoveryTests(unittest.IsolatedAsyncioTestCase):
       agent_library=make_builtin_agent_library(),
       model=ModelConfig(),
       mcp=McpConfig(),
-      database={"path": str(self.path)},
-      checkpointer={"type": "sqlite", "path": str(self.path)},
+      storage={"path": str(self.path)},
     )
     entered = asyncio.Event()
 

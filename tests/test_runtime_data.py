@@ -5,23 +5,24 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from contextlib import asynccontextmanager
 from pathlib import Path
 from unittest.mock import patch
 
 import aiosqlite
 from agent_fixtures import make_builtin_agent_library
+from langgraph.checkpoint.memory import InMemorySaver
 from runtime_fixtures import deterministic_agent
 from shikigen.app_config import AppConfig, McpConfig, ModelConfig
 from shikigen.runtime import open_runtime
 
 
-def config_for(chat, checkpoint=None):
+def config_for(chat):
   return AppConfig(
     agent_library=make_builtin_agent_library(),
     model=ModelConfig(),
     mcp=McpConfig(),
-    database={"path": str(chat)},
-    checkpointer={"type": "sqlite", "path": str(checkpoint or chat)},
+    storage={"path": str(chat)},
   )
 
 
@@ -54,7 +55,7 @@ class RuntimeDataTests(unittest.IsolatedAsyncioTestCase):
     os.link(target, alias)
     chat = self.root / "unopened.db"
     with self.assertRaisesRegex(ValueError, "Unsupported runtime data path"):
-      async with open_runtime(config_for(chat, alias)):
+      async with open_runtime(config_for(alias)):
         self.fail("Hardlinked data was accepted")
     self.assertFalse(chat.exists())
     self.assertEqual(target.stat().st_size, 0)
@@ -88,23 +89,23 @@ class RuntimeDataTests(unittest.IsolatedAsyncioTestCase):
     await process.stdin.drain()
     return await self.read_worker(process)
 
-  async def test_process_partial_overlap_rolls_back_before_database_creation(self):
-    a, b, c = (self.root / name for name in ("a.db", "b.db", "c.db"))
+  async def test_process_single_database_ownership_and_independent_database(self):
+    a, c = (self.root / name for name in ("a.db", "c.db"))
     owner, result = await self.start_worker(config_for(c))
     self.assertEqual(result["status"], "ready")
-    _, rejected = await self.start_worker(config_for(a, c))
-    self.assertEqual(rejected["error"], "RuntimeDataInUse")
+    _, rejected = await self.start_worker(config_for(c))
+    self.assertEqual(rejected["error"], "RuntimeStorageInUse")
     self.assertFalse(a.exists())
-    independent, ready = await self.start_worker(config_for(a, b))
+    independent, ready = await self.start_worker(config_for(a))
     self.assertEqual(ready["status"], "ready")
     _, rejected = await self.start_worker(config_for(c))
-    self.assertEqual(rejected["error"], "RuntimeDataInUse")
+    self.assertEqual(rejected["error"], "RuntimeStorageInUse")
     self.assertEqual(
       (await self.command(owner, "run"))["results"], ["completed", "completed"]
     )
     self.assertEqual((await self.command(independent, "exit"))["status"], "closed")
     self.assertEqual((await self.command(owner, "exit"))["status"], "closed")
-    successor, ready = await self.start_worker(config_for(a, c))
+    successor, ready = await self.start_worker(config_for(c))
     self.assertEqual(ready["status"], "ready")
     self.assertEqual((await self.command(successor, "exit"))["status"], "closed")
 
@@ -147,7 +148,7 @@ class RuntimeDataTests(unittest.IsolatedAsyncioTestCase):
 
   async def test_relative_alias_deduplicates_same_database(self):
     path = self.root / "relative.db"
-    config = config_for(path, os.path.relpath(path))
+    config = config_for(path)
     async with open_runtime(config) as runtime:
       await runtime.threads.create_thread()
       with self.assertRaisesRegex(RuntimeError, "Runtime data is in use"):
@@ -157,8 +158,10 @@ class RuntimeDataTests(unittest.IsolatedAsyncioTestCase):
 
   @unittest.skipUnless(os.name == "nt", "Windows path aliases")
   async def test_case_alias_of_new_database_is_deduplicated(self):
-    async with open_runtime(config_for(self.root / "Case.db", self.root / "case.db")):
-      pass
+    async with open_runtime(config_for(self.root / "Case.db")):
+      with self.assertRaisesRegex(RuntimeError, "Runtime data is in use"):
+        async with open_runtime(config_for(self.root / "case.db")):
+          self.fail("Case alias bypassed ownership")
     self.assertEqual(len(list(self.root.glob("*.runtime.lock"))), 1)
 
   @unittest.skipUnless(os.name == "nt", "Windows junctions")
@@ -194,15 +197,21 @@ class RuntimeDataTests(unittest.IsolatedAsyncioTestCase):
           async with open_runtime(config_for(value)):
             self.fail("Unsupported path accepted")
 
-  async def test_memory_checkpoint_does_not_lock_its_unused_path(self):
+  async def test_memory_checkpoint_leaves_other_databases_available(self):
     shared = self.root / "shared.db"
     first = config_for(self.root / "chat.db")
-    first.checkpointer.type = "memory"
-    first.checkpointer.path = str(shared)
-    async with open_runtime(first):
-      self.assertFalse(shared.exists())
-      async with open_runtime(config_for(shared)):
-        pass
+
+    @asynccontextmanager
+    async def make_memory_checkpointer(config):
+      yield InMemorySaver()
+
+    with patch(
+      "shikigen.runtime.composition.make_checkpointer", new=make_memory_checkpointer
+    ):
+      async with open_runtime(first):
+        self.assertFalse(shared.exists())
+        async with open_runtime(config_for(shared)):
+          pass
 
   async def test_lock_file_cannot_be_used_as_a_database(self):
     with self.assertRaisesRegex(ValueError, "Unsupported runtime data path"):
@@ -233,8 +242,8 @@ class RuntimeDataTests(unittest.IsolatedAsyncioTestCase):
       await runtime.threads.create_thread()
 
   async def test_locks_remain_until_both_connections_finish_closing(self):
-    chat, checkpoint = self.root / "chat.db", self.root / "checkpoint.db"
-    config = config_for(chat, checkpoint)
+    chat = self.root / "chat.db"
+    config = config_for(chat)
     context = open_runtime(config)
     await context.__aenter__()
     original_close = aiosqlite.Connection.close
@@ -252,9 +261,8 @@ class RuntimeDataTests(unittest.IsolatedAsyncioTestCase):
       try:
         for _ in range(2):
           await asyncio.wait_for(closing.get(), 5)
-          for path in (chat, checkpoint):
-            _, result = await self.start_worker(config_for(path))
-            self.assertEqual(result["error"], "RuntimeDataInUse")
+          _, result = await self.start_worker(config_for(chat))
+          self.assertEqual(result["error"], "RuntimeStorageInUse")
           release.set()
         await asyncio.wait_for(task, 5)
       finally:

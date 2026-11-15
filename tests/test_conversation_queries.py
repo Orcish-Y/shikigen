@@ -12,6 +12,7 @@ from agent_fixtures import make_builtin_agent_library
 from runtime_fixtures import assemble_test_runtime
 from shikigen.app_config import AppConfig, McpConfig, ModelConfig
 from shikigen.persistence import ChatStore
+from shikigen.runtime.agents import RunAgentAssembly
 from test_loop import FailingAgent, MessageAgent
 
 from app.server import create_app
@@ -48,7 +49,9 @@ class ConversationQueryTests(unittest.IsolatedAsyncioTestCase):
     self.assertEqual(empty.headers.get("cache-control"), "no-store")
     first = await self.runtime.runs.start_run(thread, "第一轮")
     await self.runtime.runs.wait_run(first)
-    self.runtime.agents.create_run_agent.return_value = FailingAgent()
+    self.runtime.agents.create_run_agent.return_value = RunAgentAssembly(
+      agent=FailingAgent(), tool_bindings={}
+    )
     second = await self.runtime.runs.start_run(thread, "第二轮")
     await self.runtime.runs.wait_run(second)
 

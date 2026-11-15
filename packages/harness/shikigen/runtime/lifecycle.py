@@ -48,9 +48,11 @@ class ApplicationLifecycle:
 
       async def close() -> None:
         await asyncio.gather(*tuple(self._operations), return_exceptions=True)
-        if self._background_shutdown is not None:
-          await self._background_shutdown()
-        await self._executions.shutdown()
+        try:
+          await self._executions.shutdown()
+        finally:
+          if self._background_shutdown is not None:
+            await self._background_shutdown()
 
       self._shutdown_task = asyncio.create_task(close())
     # 关闭者被取消也要先收完资源，防止上下文提前关闭数据库。

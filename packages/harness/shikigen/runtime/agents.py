@@ -2,6 +2,7 @@
 
 import asyncio
 from contextlib import asynccontextmanager
+from dataclasses import dataclass
 from typing import Any, Literal
 from uuid import uuid4
 
@@ -12,23 +13,35 @@ from shikigen.contracts.agents import (
   AgentCatalog,
   AgentConfiguration,
   AgentConfigurationRead,
+  AgentConfigurationUnavailable,
   AgentCreate,
   AgentDetail,
+  AgentDisabled,
   AgentEdit,
   AgentLibraryConfig,
   AgentNotFound,
   AgentPreview,
   AgentUnavailable,
 )
-from shikigen.contracts.events import ApprovalRequired
 from shikigen.contracts.tool_catalog import ToolCatalogRead, ToolPreview, ToolReference
-from shikigen.core.approval import APPROVAL_POLICY, build_approval_middleware
+from shikigen.core.approval import (
+  APPROVAL_POLICY,
+  build_approval_middleware,
+)
 from shikigen.core.tool_assembly import create_builtin_registry
 from shikigen.core.tool_registry import ToolRegistry
 from shikigen.middleware.goal_middleware import DEFAULT_MAX_CONTINUATIONS
 from shikigen.persistence.agent_store import AgentLibrarySnapshot, AgentStore
 from shikigen.tools.catalog import ToolCatalog
 from shikigen.tools.tool_library import ToolLibrary, ToolLibraryError
+
+
+@dataclass(frozen=True, slots=True)
+class RunAgentAssembly:
+  """单次装配的执行图与工具绑定；不包含审批记录或持久配置快照。"""
+
+  agent: Any
+  tool_bindings: dict[str, dict[str, Any]]
 
 
 class AgentService:
@@ -79,8 +92,8 @@ class AgentService:
       if purpose == "continuation":
         raise AgentUnavailable("所属智能体已删除，无法继续执行")
       raise AgentNotFound("Agent not found")
-    if purpose == "new_execution" and not configuration.is_enabled:
-      raise AgentUnavailable("所选智能体已停用")
+    if purpose in {"new_execution", "continuation"} and not configuration.is_enabled:
+      raise AgentDisabled("所选智能体已停用，请重新启用后执行，或取消已有运行")
     return configuration
 
   async def _build_previews(
@@ -154,7 +167,7 @@ class AgentService:
     self,
     agent_id: str,
     *,
-    purpose: Literal["new_execution", "continuation"],
+    purpose: Literal["configuration", "new_execution", "continuation"],
   ) -> AgentConfiguration:
     """按指定身份与执行用途解析配置，不选择默认智能体。"""
     snapshot = await self._store.read_snapshot()
@@ -255,7 +268,7 @@ class AgentService:
   ) -> tuple[ToolRegistry, dict[str, dict[str, Any]]]:
     """按引用顺序获取工具，同时完成注册与审批绑定。"""
     tool_registry = ToolRegistry()
-    bindings = {}
+    tool_bindings = {}
     for reference in references:
       if reference.catalog == "tool_library":
         if self._tool_library is None:
@@ -263,6 +276,10 @@ class AgentService:
         try:
           (tool,) = await self._tool_library.build_tools([reference.id])
         except ToolLibraryError as error:
+          if error.status == 503:
+            raise AgentConfigurationUnavailable(
+              "工具配置暂不可读，请稍后重试"
+            ) from error
           raise AgentUnavailable(f"所选工具不可用：{error}") from None
         classification = tool.classification
       else:
@@ -278,17 +295,17 @@ class AgentService:
       tool_registry.register(
         tool, tool_kind=classification.kind, tool_tags=classification.tags
       )
-      bindings[tool.name] = {
+      tool_bindings[tool.name] = {
         "tool_reference": {"catalog": reference.catalog, "id": reference.id},
         "input_schema": convert_to_openai_tool(tool)["function"]["parameters"],
       }
-    return tool_registry, bindings
+    return tool_registry, tool_bindings
 
   async def create_run_agent(
-    self, agent_id: str, *, pending_approval: ApprovalRequired | None = None
-  ):
-    snapshot = await self._store.read_snapshot()
-    configuration = self._require_configuration(snapshot.library, agent_id)
+    self,
+    configuration: AgentConfiguration,
+  ) -> RunAgentAssembly:
+    """装配执行图并返回同次生成的工具绑定；审批兼容性由恢复流程校验。"""
     config = self._config.model_copy(
       update={
         "model": self._config.model.model_copy(
@@ -296,28 +313,15 @@ class AgentService:
         )
       }
     )
-    tool_registry, bindings = await self._assemble_tools(configuration.tools)
-    if pending_approval is not None:
-      for pending_interrupt in pending_approval.interrupts:
-        value = pending_interrupt.value
-        actions = value.get("action_requests", []) if isinstance(value, dict) else []
-        if not isinstance(actions, list) or not actions:
-          raise AgentUnavailable("待审批动作缺少可核对的工具身份")
-        for action in actions:
-          if not isinstance(action, dict) or not isinstance(action.get("name"), str):
-            raise AgentUnavailable("待审批动作缺少可核对的工具身份")
-          binding = bindings.get(action["name"])
-          if (
-            binding is None or action.get("tool_reference") != binding["tool_reference"]
-          ):
-            raise AgentUnavailable("待审批工具的身份或选择已变化，无法继续原动作")
-    return await self._graph_factory(
+    tool_registry, tool_bindings = await self._assemble_tools(configuration.tools)
+    agent = await self._graph_factory(
       config=config,
       tool_registry=tool_registry,
       middlewares=[
-        build_approval_middleware(tool_registry.names, tool_bindings=bindings)
+        build_approval_middleware(tool_registry.names, tool_bindings=tool_bindings)
       ],
       checkpointer=self._checkpointer,
       system_prompt=configuration.system_prompt,
       delegation_enabled=configuration.delegation_enabled,
     )
+    return RunAgentAssembly(agent=agent, tool_bindings=tool_bindings)

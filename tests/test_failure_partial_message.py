@@ -10,12 +10,21 @@ from unittest.mock import patch
 
 import httpx
 from agent_fixtures import make_builtin_agent_library
-from langchain_core.messages import AIMessage, AIMessageChunk, ToolMessage
+from langchain_core.messages import AIMessage, AIMessageChunk, HumanMessage, ToolMessage
+from langgraph.checkpoint.base import empty_checkpoint
+from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
 from runtime_fixtures import assemble_test_runtime
 from shikigen.app_config import AppConfig, McpConfig, ModelConfig
+from shikigen.checkpoint.reader import read_checkpoint
 from shikigen.contracts.messages import message_content
+from shikigen.contracts.runs import RecoveryUnavailable
 from shikigen.core.execution import ExecutionOutcome, ExecutionReason
+from shikigen.core.loop import execute_agent_loop
 from shikigen.persistence import ChatStore
+from shikigen.runtime.agents import RunAgentAssembly
+from shikigen.runtime.run_checkpoint_consistency import (
+  validate_run_checkpoint_consistency,
+)
 from shikigen.runtime.runs import RunTransitions
 from test_cancel_partial_message import PausingGraph
 
@@ -89,10 +98,11 @@ class FailurePartialMessageTests(unittest.IsolatedAsyncioTestCase):
     self.store = await ChatStore.open(self.path)
     self.addAsyncCleanup(self.store.close)
     self.graph = FailureGraph()
+    self.config = AppConfig(
+      agent_library=make_builtin_agent_library(), model=ModelConfig(), mcp=McpConfig()
+    )
     self.runtime = assemble_test_runtime(
-      config=AppConfig(
-        agent_library=make_builtin_agent_library(), model=ModelConfig(), mcp=McpConfig()
-      ),
+      config=self.config,
       agent=self.graph,
       chat_store=self.store,
     )
@@ -263,7 +273,9 @@ class FailurePartialMessageTests(unittest.IsolatedAsyncioTestCase):
 
   async def test_interrupted_is_not_failed_partial_save(self):
     paused = PausingGraph(pause=True)
-    self.runtime.agents.create_run_agent.return_value = paused
+    self.runtime.agents.create_run_agent.return_value = RunAgentAssembly(
+      agent=paused, tool_bindings={}
+    )
     execution = await self.runtime.runs.start_run(self.thread, "审批")
     await asyncio.wait_for(paused.ready.wait(), 3)
     paused.release.set()
@@ -311,7 +323,9 @@ class FailurePartialMessageTests(unittest.IsolatedAsyncioTestCase):
     )
     self.assertEqual(self.graph.calls, 1)
 
-  async def test_failed_settlement_retry_allows_cancellation_and_late_usage(self):
+  async def test_failed_settlement_retry_preserves_error_after_cancel_and_late_usage(
+    self,
+  ):
     await self.start()
     failed = asyncio.Event()
 
@@ -332,26 +346,121 @@ class FailurePartialMessageTests(unittest.IsolatedAsyncioTestCase):
       try:
         self.graph.release.set()
         await asyncio.wait_for(failed.wait(), 3)
-        snapshot = await asyncio.wait_for(
-          self.runtime.runs.cancel_run(self.thread, self.run_id), 2
-        )
-        self.assertEqual(snapshot["status"], "cancelled")
-        self.assertIsNone(snapshot["error"])
-        messages = await self.runtime.runs.list_run_messages(self.thread, self.run_id)
-        self.assertTrue(
-          all(m["content"]["generation_status"] == "cancelled" for m in messages[1:])
-        )
-        result = await asyncio.wait_for(self.runtime.runs.wait_run(self.execution), 5)
-        self.assertEqual(result["status"], "cancelled")
-        self.assertFalse(result["usage_pending"], "迟到用量仍结算")
-        self.assertIsNone(result["error_code"])
+        with self.assertRaises(RecoveryUnavailable) as cancellation_failure:
+          await asyncio.wait_for(
+            self.runtime.runs.cancel_run(self.thread, self.run_id), 2
+          )
+        self.assertIsInstance(cancellation_failure.exception.__cause__, sqlite3.Error)
+        snapshot = await self.runtime.runs.get_run_snapshot(self.thread, self.run_id)
+        self.assertEqual(snapshot["status"], "running", "错误结算未提交，保留原状态")
         self.assertEqual(
-          await self.runtime.runs.list_run_messages(self.thread, self.run_id), messages
+          len(await self.runtime.runs.list_run_messages(self.thread, self.run_id)), 1
         )
       finally:
         database.execute("DROP TRIGGER fail_error")
         database.commit()
+    result = await asyncio.wait_for(self.runtime.runs.wait_run(self.execution), 5)
+    self.assertEqual(result["status"], "error")
+    self.assertEqual(result["error"], ERROR)
+    self.assertEqual(result["error_code"], "execution_failed")
+    self.assertFalse(result["usage_pending"], "迟到用量仍结算")
+    messages = await self.runtime.runs.list_run_messages(self.thread, self.run_id)
+    self.assertEqual(len(messages), 3)
+    self.assertTrue(
+      all(m["content"]["generation_status"] == "error" for m in messages[1:])
+    )
+    facts = await self.runtime.runs.list_run_events(self.thread, self.run_id)
+    self.assertEqual(sum(event["event_type"] == "run_error" for event in facts), 1)
+    self.assertFalse(any(event["event_type"] == "run_cancelled" for event in facts))
+    self.assertEqual(self.graph.calls, 1)
+    self.assertEqual(
+      await self.runtime.runs.cancel_run(self.thread, self.run_id), result
+    )
     await observer
+
+  async def test_cancel_after_execution_failure_keeps_checkpoint_and_messages_in_error(
+    self,
+  ):
+    async with AsyncSqliteSaver.from_conn_string(str(self.path)) as checkpointer:
+      self.graph.checkpointer = checkpointer
+      self.graph.committed = [
+        AIMessage(
+          id="request",
+          content="工具请求",
+          tool_calls=[{"id": "pending-tool", "name": "read", "args": {}}],
+        )
+      ]
+      self.runtime = assemble_test_runtime(
+        config=self.config, agent=self.graph, chat_store=self.store
+      )
+
+      async def cancel_after_failure(*args, execution, **kwargs):
+        outcome = await execute_agent_loop(*args, execution=execution, **kwargs)
+        self.assertEqual(outcome.reason, ExecutionReason.FAILED)
+        execution.request_cancel()
+        return outcome
+
+      try:
+        with patch(
+          "shikigen.runtime.run_execution.execute_agent_loop",
+          side_effect=cancel_after_failure,
+        ):
+          await self.start()
+          history = await self.runtime.runs.list_run_messages(self.thread, self.run_id)
+          checkpoint = empty_checkpoint()
+          checkpoint["channel_values"] = {
+            "messages": [
+              HumanMessage(id=history[0]["content"]["message_id"], content="原文"),
+              *self.graph.committed,
+            ],
+            "branch:to:tools": True,
+          }
+          checkpoint["channel_versions"] = {
+            channel: "1" for channel in checkpoint["channel_values"]
+          }
+          await checkpointer.aput(
+            {"configurable": {"thread_id": self.thread, "checkpoint_ns": ""}},
+            checkpoint,
+            {"source": "loop", "step": 0, "run_id": self.run_id},
+            checkpoint["channel_versions"],
+          )
+          self.graph.release.set()
+          result = await self.runtime.runs.wait_run(self.execution)
+        self.assertEqual(result["status"], "error")
+        self.assertEqual(result["error"], ERROR)
+        snapshot = await read_checkpoint(checkpointer, self.thread)
+        assert snapshot is not None
+        self.assertEqual(snapshot.metadata.get("run_status"), "error")
+        self.assertEqual(snapshot.pending_writes, [])
+        self.assertNotIn("branch:to:tools", snapshot.checkpoint["channel_values"])
+        messages = await self.runtime.runs.list_run_messages(self.thread, self.run_id)
+        partial_messages = [
+          message["content"]
+          for message in messages
+          if message["content"]["type"] == "ai"
+          and message["content"]["message_id"] in ("a", "b")
+        ]
+        self.assertEqual(len(partial_messages), 2)
+        self.assertTrue(
+          all(message["generation_status"] == "error" for message in partial_messages)
+        )
+        tool_result = next(
+          message["content"]
+          for message in messages
+          if message["content"]["type"] == "tool"
+        )
+        self.assertEqual(tool_result["tool_call_id"], "pending-tool")
+        self.assertEqual(
+          tool_result["content"], "运行已结束，此工具调用未返回结果，不再继续。"
+        )
+        await validate_run_checkpoint_consistency(
+          self.store, checkpointer, thread_id=self.thread, run_id=self.run_id
+        )
+        facts = await self.runtime.runs.list_run_events(self.thread, self.run_id)
+        self.assertFalse(any(event["event_type"] == "run_cancelled" for event in facts))
+        self.assertEqual(self.graph.calls, 1)
+      finally:
+        await self.runtime.lifecycle.shutdown()
 
   async def test_failure_wins_duplicate_and_cancel_do_not_change_reason(self):
     await self.start()
@@ -429,7 +538,7 @@ class FailurePartialMessageTests(unittest.IsolatedAsyncioTestCase):
       await self.runtime.runs.list_run_messages(self.thread, self.run_id), original
     )
 
-  async def test_shutdown_stops_retry_owner_without_fake_terminal(self):
+  async def test_shutdown_cancels_retry_owner_after_failed_error_settlement(self):
     await self.start()
     failed = asyncio.Event()
 
@@ -452,7 +561,8 @@ class FailurePartialMessageTests(unittest.IsolatedAsyncioTestCase):
     await observer
     task = self.execution.task
     assert task is not None
-    self.assertTrue(task.cancelled())
+    self.assertTrue(task.done())
+    self.assertTrue(task.cancelled(), "错误结算持续失败时只停止重试，不伪造取消成功")
     self.assertIsNone(self.runtime.executions.get(self.thread, self.run_id))
     self.assertEqual(
       (await self.runtime.runs.get_run_snapshot(self.thread, self.run_id))["status"],
@@ -460,6 +570,12 @@ class FailurePartialMessageTests(unittest.IsolatedAsyncioTestCase):
     )
     self.assertEqual(
       len(await self.runtime.runs.list_run_messages(self.thread, self.run_id)), 1
+    )
+    self.assertFalse(
+      any(
+        event["event_type"] == "run_cancelled"
+        for event in await self.runtime.runs.list_run_events(self.thread, self.run_id)
+      )
     )
 
   async def test_start_failure_rollback_hands_off_owner_and_allows_shutdown(self):
@@ -495,6 +611,7 @@ class FailurePartialMessageTests(unittest.IsolatedAsyncioTestCase):
       self.assertEqual(self.graph.calls, 0)
       await asyncio.wait_for(self.runtime.lifecycle.shutdown(), 2)
     self.assertIsNone(self.runtime.executions.get(self.thread, run_id))
+    self.assertTrue(owner.task.done())
     self.assertTrue(owner.task.cancelled())
     self.assertEqual(
       (await self.runtime.runs.get_run_snapshot(self.thread, run_id))["status"],

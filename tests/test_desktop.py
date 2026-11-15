@@ -10,6 +10,7 @@ from unittest.mock import patch
 
 import httpx
 from agent_fixtures import make_builtin_agent_library
+from sse_fixtures import parse_sse_frames
 
 from app.desktop_network import get_desktop_frontend_origins
 
@@ -75,8 +76,7 @@ class DesktopTests(unittest.IsolatedAsyncioTestCase):
           "model": {},
           "agent_library": make_builtin_agent_library().model_dump(mode="json"),
           "mcp": {},
-          "checkpointer": {"type": "memory"},
-          "database": {"path": str(Path(self.directory.name) / "chat.db")},
+          "storage": {"path": str(Path(self.directory.name) / "chat.db")},
         }
       ),
       encoding="utf-8",
@@ -420,10 +420,34 @@ class DesktopTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(process.returncode, 0, stderr.decode())
         self.assertEqual(stdout, b"")
         body = await response.aread()
-        self.assertIn(b'"code":"execution_stopped"', body)
+        frames = parse_sse_frames(body.decode())
+        run_id = next(
+          frame["data"]["run_id"] for frame in frames if frame["event"] == "metadata"
+        )
+        self.assertTrue(
+          any(
+            frame["event"] == "event"
+            and frame["data"]["category"] == "lifecycle"
+            and frame["data"]["payload"]["status"] == "cancelled"
+            for frame in frames
+          )
+        )
+        self.assertNotIn(b'"code":"execution_stopped"', body)
         self.assertTrue((Path(self.directory.name) / "cleaning").exists())
     successor = await self.launch()
-    await self.ready(await self.bound(successor))
+    successor_port = await self.bound(successor)
+    await self.ready(successor_port)
+    async with httpx.AsyncClient(trust_env=False) as client:
+      base = f"http://127.0.0.1:{successor_port}"
+      response = await client.get(base + f"/api/threads/{thread_id}/runs/{run_id}")
+      self.assertEqual(response.json()["data"]["status"], "cancelled")
+      response = await client.post(
+        base + f"/api/threads/{thread_id}/stream", json={"message": "again"}
+      )
+      self.assertEqual(response.status_code, 200, response.text)
+      self.assertEqual(
+        parse_sse_frames(response.text)[-1]["data"]["status"], "completed"
+      )
     successor.stdin.close()
     await asyncio.wait_for(successor.wait(), 20)
 

@@ -110,7 +110,8 @@ class ChatStore:
     async with self._database.lock:
       try:
         await self._connection.execute("BEGIN IMMEDIATE")
-        yield RunTransaction(self._runs, self._events)
+        transaction = RunTransaction(self._runs, self._events)
+        yield transaction
         await self._connection.commit()
       except aiosqlite.IntegrityError as error:
         await self._connection.rollback()

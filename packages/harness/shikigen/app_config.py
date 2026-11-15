@@ -85,21 +85,13 @@ class SubagentsConfig(BaseModel):
   )
 
 
-class CheckpointerConfig(BaseModel):
-  """Checkpoint 后端；path 仅用于 sqlite，相对路径以工作目录为准。"""
-
-  model_config = ConfigDict(extra="forbid")
-
-  type: Literal["sqlite", "memory"] = "sqlite"
-  path: str = Field(default=".shikigen/data/shikigen.db", min_length=1)
-
-
-class DatabaseConfig(BaseModel):
-  """应用聊天存储配置，相对路径以工作目录为准。"""
+class StorageConfig(BaseModel):
+  """聊天数据与 checkpoint 的统一存储，相对路径以工作目录为准。"""
 
   model_config = ConfigDict(extra="forbid")
 
   path: str = Field(default=".shikigen/data/shikigen.db", min_length=1)
+  type: Literal["sqlite"] = "sqlite"
 
 
 class BackendConfig(BaseModel):
@@ -125,8 +117,7 @@ class AppConfig(BaseModel):
   mcp: McpConfig
   workspace_root: str = Field(default=".", min_length=1)
   subagents: SubagentsConfig = Field(default_factory=SubagentsConfig)
-  checkpointer: CheckpointerConfig = Field(default_factory=CheckpointerConfig)
-  database: DatabaseConfig = Field(default_factory=DatabaseConfig)
+  storage: StorageConfig = Field(default_factory=StorageConfig)
   backend: BackendConfig = Field(default_factory=BackendConfig)
   tool_library: ToolLibraryConfig = Field(default_factory=ToolLibraryConfig)
   agent_library: AgentLibraryConfig | None = None
@@ -158,13 +149,17 @@ def _resolve_env_vars(value: object, path: tuple[str | int, ...] = ()) -> object
   return os.environ[variable_name]
 
 
-def load_app_config(path: str | Path | None = None) -> AppConfig:
+def load_app_config(
+  path: str | Path | None = None, *, defer_library_validation: bool = False
+) -> AppConfig:
   """
   Load the application configuration from a file.
 
   Args:
       path (str | Path | None): The configuration file path. If None, use the
           project-root config file.
+        defer_library_validation: Let runtime library readers report invalid agent
+          or tool libraries, so valid startup settings can still open history.
 
   Returns:
       AppConfig: The loaded application configuration.
@@ -177,7 +172,30 @@ def load_app_config(path: str | Path | None = None) -> AppConfig:
   try:
     content = config_path.read_text(encoding="utf-8")
     raw_config = json.loads(content)
-    config = AppConfig.model_validate_json(json.dumps(_resolve_env_vars(raw_config)))
+    resolved_config = _resolve_env_vars(raw_config)
+    try:
+      config = AppConfig.model_validate_json(json.dumps(resolved_config))
+    except ValidationError as error:
+      if not defer_library_validation or not isinstance(resolved_config, dict):
+        raise
+      unavailable_libraries = {
+        failure["loc"][0]
+        for failure in error.errors()
+        if failure["loc"] and failure["loc"][0] in {"agent_library", "tool_library"}
+      }
+      if not unavailable_libraries:
+        raise
+      # 仅启动视图忽略无效库；原文件不变，各库仍从原文件读取并明确报错。
+      # todo_11-12-01 这里只是把有问题的过滤掉了，后面要处理这里这么通知到前端，让用户感知到
+      config = AppConfig.model_validate_json(
+        json.dumps(
+          {
+            key: value
+            for key, value in resolved_config.items()
+            if key not in unavailable_libraries
+          }
+        )
+      )
     config._source_path = config_path.resolve()
     return config
   except FileNotFoundError as exc:

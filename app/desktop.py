@@ -104,7 +104,7 @@ async def run(control: ControlChannel, config_path: Path, start_port: int) -> in
   control.start()
   try:
     load_dotenv(PROJECT_ROOT / ".env", override=False)
-    config = load_app_config(config_path)
+    config = load_app_config(config_path, defer_library_validation=True)
     with bind_listener(start_port) as listener:
       bound_port = listener.getsockname()[1]
       control.send("bound", port=bound_port)

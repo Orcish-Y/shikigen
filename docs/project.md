@@ -13,10 +13,10 @@
 | 模块 | 职责与 API |
 | --- | --- |
 | [装配](../packages/harness/shikigen/runtime/composition.py) | `open_runtime()` 装配依赖、启动恢复并管理关闭；HTTP / Python / CLI 共用 |
-| [Run 服务](../packages/harness/shikigen/runtime/runs.py) | `RunService` 创建、等待、查询、观察、恢复、取消；`RunTransitions` 决定事务内状态转换 |
+| [Run 服务](../packages/harness/shikigen/runtime/runs.py) | `RunService` 创建、等待、查询、观察、恢复、取消；`RunTransitions` 主持结算／取消事务及状态转换 |
 | [本地执行协调](../packages/harness/shikigen/runtime/run_execution.py) | `RunExecutionCoordinator` 统一启动接线、启动失败结算、取消与结算后的发布、等待及资源回收 |
 | [Graph 适配](../packages/harness/shikigen/core/graph_events.py) | `GraphEventAdapter` 转换根图预览与完整消息候选，不访问存储 |
-| [事件接入](../packages/harness/shikigen/runtime/run_events.py) | `RunEventIngestor` 预留 seq、接入消息并在提交后发布 |
+| [事件接入](../packages/harness/shikigen/runtime/run_events.py) | `RunEventIngestor` 预留 seq、接入消息、锁定缓冲及提交后发布；`RunMessageBuffer` 提供事务内正文写入能力 |
 | [存储](../packages/harness/shikigen/persistence/chat_store.py) | `ChatStore.transaction()` 与组合 stores 负责事务、约束和查询 |
 | [HTTP](../app/routes/run.py) / [SSE](../app/run_contract.py) | 请求校验、错误映射、编码和订阅释放，不自行编排 Graph 或事务 |
 
@@ -44,14 +44,16 @@ checkpoint 由 Graph 与注入的 saver 管理；工厂不隐式创建 checkpoin
 | 读取历史 | `runs.list_run_messages()` / `list_run_events()` | 返回已提交消息或全部事实 |
 | 观察任务 | `runs.observe_run(thread_id, run_id)` | 返回只读 RunObservation，不启动 Graph |
 | 审批恢复 | `runs.resume_run(thread_id, run_id, responses)` | 返回新的执行对象，沿用原 run_id |
-| 取消任务 | `runs.cancel_run(thread_id, run_id)` | 返回已提交 RunSnapshot，不等同于工具副作用已经停止 |
+| 取消任务 | `runs.cancel_run(thread_id, run_id)` | 等待本地 Graph 退出与结算，返回实际已提交的 RunSnapshot；保留已有执行错误和外部副作用 |
 
 启动时先完成恢复扫描，再交付 Runtime；关闭时先收尾执行资源，再释放存储和 checkpointer。
 创建、恢复、取消共用 Thread 协调，已接受的后台操作由应用生命周期持有，请求断开不会撤销操作。
 本地执行的锁由 `RunExecutionCoordinator` 持有，覆盖提交、发布和关闭；`RunExecution`
 只暴露执行句柄，`ExecutionRegistry` 只索引执行身份。创建与恢复共用启动接线和失败结算。
 Task 未开始即取消时，done callback 也经过同一关闭协议；应用关闭先等待已接受操作，
-再由执行协调者停止 Task、等待收尾并释放 Stream。直接使用 Runtime 的调用方通过
+再由执行协调者用 `abort_event` 请求取消本地运行，等待 Graph 退出、执行结果结算并释放 Stream。
+按钮取消与应用关闭共用这一信号；收尾写入失败时保留原持久状态并记录错误，再回收本地任务。
+直接使用 Runtime 的调用方通过
 `runtime.lifecycle.shutdown()` 关闭，注册表不再提供 `shutdown()`。
 观察方在 `finally` 中调用 `await observation.aclose()` 或 `await subscription.aclose()`；
 即使未开始迭代也能释放注册，重复关闭安全。单个订阅不支持与进行中的 `anext()` 并发关闭。
@@ -64,8 +66,8 @@ Task 未开始即取消时，done callback 也经过同一关闭协议；应用�
 - **状态与事务**：每个 Thread 最多一个非终态 Run；running、interrupted 都占用名额。业务状态与相关事实原子提交后才发布，观察失败不改变已提交状态。
 - **消息归属**：Thread 内稳定消息身份唯一；重放保留原 Run、seq 和时间，内容或 metadata 冲突显式报错。不增加调用前 checkpoint baseline。身份模型见 [messages.py](../packages/harness/shikigen/contracts/messages.py)。
 - **审批恢复**：保存准确 checkpoint 坐标及全部 Interrupt，不回退到最新 checkpoint。响应精确覆盖当前请求，只支持 approve/reject；resolved 与 running 提交后才恢复同一个 Run。旧 Task 收尾后再安装新执行，旧审批和旧 invocation 不能影响新执行。
-- **取消竞争**：先提交 cancelled 再请求停止执行；暂停取消同时使审批失效。先提交的有效终态获胜，迟到结果不得覆盖；取消不保证工具外部副作用已停止。
-- **用量**：每次执行独立采集，按本次 running 事实 seq 幂等累计。自然完成／暂停／错误与已知用量一起提交；取消用量可在清理后补交，`wait_run()` 等待收尾。`usage_pending=false` 不保证供应商计费完整，崩溃未知用量不补零。
+- **取消竞争**：请求停止并等待本地 Graph 退出，再统一提交工具结果、审批失效、cancelled 和 checkpoint；先提交的有效终态获胜。收尾未完成时会话继续占用，已发生的外部副作用不撤销。
+- **用量**：每次执行独立采集，按本次 running 事实 seq 幂等累计。完成／暂停／错误／执行中取消与本次已知用量一起提交；`wait_run()` 等待收尾。`usage_pending=false` 不保证供应商计费完整，崩溃未知用量不补零。
 - **兼容范围**：历史库已放弃，无迁移、旧库检查或 schema marker；无 JSONL、协议版本切换，`event_version` 不升级。
 
 ## 持久化数据与业务事务
@@ -213,6 +215,11 @@ responses 的键必须准确覆盖全部 Interrupt ID；每个 decisions 数组�
 数量、动作及 review_configs 都要匹配。同名工具的多次调用分别处理；reject 可带 message，
 不接受 edit/respond。恢复前精确读取保存的 checkpoint，不回退到最新 checkpoint。
 
+`AgentService.create_run_agent(configuration)` 返回 `RunAgentAssembly`，包含执行图 `agent`
+与同次工具装配生成的 `tool_bindings`，不接收待审批记录。`prepare_resume` 使用该装配结果
+校验原审批动作的工具身份、审批规则与参数，再检查图结构及 checkpoint；全部通过后才接收
+审批并恢复执行。新运行直接使用装配结果中的执行图，工具不重复装配。
+
 接受审批事务再次检查当前 pending 请求，原子写入 resolved 和 running，提交后才通过
 Command(resume=...) 恢复原 run_id。等待旧 Task 收尾后安装新资源，支持连续暂停。
 重复或旧响应冲突；事务失败不消费审批。接受后 Task 启动失败保留 resolved 并尝试记录
@@ -221,16 +228,46 @@ resume_start_failed；接受后进程崩溃则由启动恢复处理为 invocatio
 
 ### 取消竞争
 
-| 首次有效提交 | 最终语义 |
+| 执行结果或提交顺序 | 最终语义 |
 | --- | --- |
-| 取消先于审批 | cancelled，审批冲突，不恢复 Graph |
-| 审批先于取消 | resolved → running → cancelled，停止恢复后的执行 |
-| 正常完成先于取消 | 保留 completed，取消返回已有状态 |
-| 取消先于迟到完成／失败／暂停 | 保留 cancelled，不写相反终态或新审批 |
+| 取消先提交，审批后到 | cancelled，审批冲突，不恢复 Graph |
+| 审批先提交，恢复执行未失败时收到取消 | resolved → running → cancelled，停止恢复后的执行 |
+| completed 已提交后收到取消 | 保留 completed，取消返回已有状态 |
+| Graph 已返回 FAILED，结算提交前收到取消 | 保留原始错误及错误码，按 error 结算；checkpoint 和中止正文同样标为 error |
+| 取消已提交后收到迟到完成／失败／暂停 | 保留 cancelled，不写相反终态或新审批 |
 
-暂停取消在同一事务写 invalidated 与 cancelled。取消、执行结算、事实发布和关闭进行本地协调，
-提交并发布后才请求停止。新 Run 等旧执行清理，避免并发操作同一 checkpoint。
+暂停取消在业务事务中写工具中止结果、invalidated 与 cancelled；checkpoint 独立保存自己的
+终结快照。执行中的取消先请求停止并等待本地 Graph 退出，再分别保存和核对。
+业务事务失败仍由原执行重试，不重新执行 Graph；checkpoint 失败也不阻止业务侧尝试提交。
+调用方得到错误后应读取核实，已经成功提交的一方不会因另一方失败而回滚。
+错误结算回滚后收到取消，原执行继续重试错误结算，取消不能改写原始异常；存储故障向取消调用方报告。
+关闭时若错误仍无法保存，则停止重试任务并保留实际持久状态，不提交替代性的取消事实。
+新 Run 不承担旧 Run 的 checkpoint 收尾，未处理的差异会阻止新执行。
 无执行句柄也可持久取消；已关闭的暂停流不重新打开，调用方重建 GET 流读取结果。
+
+存储配置统一为 `storage.path` 与 `storage.type`（当前仅支持 `sqlite`）。SQLite 的聊天数据与
+checkpoint 共用 `storage.path`，继续使用 `AsyncSqliteSaver` 的表结构、序列化和提交能力，
+保留原 checkpoint；共用文件不代表共用事务。内存 checkpoint 也独立更新。
+checkpoint 收尾不依赖智能体配置、模型或当前工具仍然可用；执行失败、配置不兼容与启动恢复
+失败使用相同的独立保存与只读核对规则。
+
+`RunTransitions` 主持结算和取消：先经 `freeze_messages` 锁定接入，再在一个业务事务内校验
+Run 与 invocation、保存中止正文、状态、事件和用量。事务内入口可接收已锁定的
+`RunMessageBuffer` 写入能力，不接收原始正文；缓冲身份必须与本次 Run 一致。
+终态提交后由业务层确认封口，回滚和暂停保留缓冲。协调器只调用结算接口，消息模块不再
+接收结算回调和独立目标状态，也不负责开启结算事务或决定 Run 能否转换。
+`RunEventIngestor.finish_messages` 从本次 Run 的事件中补齐工具结束结果。
+`checkpoint/reader.py` 读取 checkpoint，并合并快照与 pending writes 中的消息。
+`checkpoint/finalization.py` 使用这些消息补齐工具结果、清除调度状态，
+通过 SDK 写新快照，不访问业务历史。删除 `CheckpointStore` 与外层共享事务适配。
+执行收尾、取消、恢复入口及下一轮开始前的检查显式组合两类校验：
+`validate_run_event_consistency` 检查 Run 终态与生命周期事件、审批结束状态，
+不访问 checkpoint，差异抛 `RunEventMismatch`；
+`validate_run_checkpoint_consistency` 比较 Run 与 checkpoint 的结束标记、消息身份与结果、
+待执行状态，差异抛 `RunCheckpointMismatch`。执行流分别报告 `run_event_inconsistent`
+和 `run_checkpoint_inconsistent`，新一轮开始前任一差异仍映射为存储冲突并阻止执行。
+显示用的中止正文允许不在 checkpoint 中，不要求整段历史逐字相等。
+检查仅报告差异，不补写、不回滚，也不提供进程在校验前崩溃时的原子提交保证。
 
 ### 用量结算
 
@@ -240,8 +277,8 @@ resume_start_failed；接受后进程崩溃则由启动恢复处理为 invocatio
 查询汇总 input/output/tokens、calls 和 by_model。
 
 未结算时 usage 为 null；resume 后 usage_pending 重新为 true，已累计值仍保留。
-自然完成、暂停、错误通知到达时，本次已知用量已与状态一起提交。取消通知可能先到，
-Graph 清理后补交用量；wait_run 等待收尾。未报告的模型用量和崩溃前仅在内存中的统计无法恢复。
+自然完成、暂停、错误或执行中取消通知到达时，本次已知用量已与状态一起提交。
+wait_run 等待收尾。未报告的模型用量和崩溃前仅在内存中的统计无法恢复。
 usage_pending=false 仅表示各次执行已知用量已保存；calls 是收到完成回调的次数，不是准确计费凭证。
 用量事务失败会报告 run_persistence_failed 并记录堆栈，不发布未提交的 usage 或成功终态。
 

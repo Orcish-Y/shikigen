@@ -2,13 +2,16 @@
 
 import asyncio
 import uuid
-from collections.abc import Callable, Coroutine
+from collections.abc import AsyncIterator, Callable, Coroutine
+from contextlib import asynccontextmanager
 from typing import Any
 from weakref import WeakValueDictionary
 
 from langchain_core.messages import HumanMessage
+from langgraph.checkpoint.base import BaseCheckpointSaver
 from langgraph.types import Command
 
+from shikigen.checkpoint.reader import read_checkpoint
 from shikigen.contracts.agents import AgentUnavailable
 from shikigen.contracts.events import (
   ApprovalInvalidated,
@@ -32,6 +35,7 @@ from shikigen.contracts.runs import (
   RunSnapshot,
   RunStatus,
   RunWriteResult,
+  StorageConflict,
   ThreadBusy,
   ThreadNotFound,
 )
@@ -49,7 +53,15 @@ from shikigen.persistence.database import committed_query
 from shikigen.runtime.agents import AgentService
 from shikigen.runtime.lifecycle import ApplicationLifecycle
 from shikigen.runtime.recovery import RunRecoveryCoordinator
-from shikigen.runtime.run_events import RunEventIngestor
+from shikigen.runtime.run_checkpoint_consistency import (
+  RunCheckpointMismatch,
+  validate_run_checkpoint_consistency,
+)
+from shikigen.runtime.run_event_consistency import (
+  RunEventMismatch,
+  validate_run_event_consistency,
+)
+from shikigen.runtime.run_events import RunEventIngestor, RunMessageBuffer
 from shikigen.runtime.run_execution import RunExecutionCoordinator
 from shikigen.runtime.run_observation import RunObservation
 from shikigen.utils.text_safety import replace_surrogates
@@ -59,11 +71,36 @@ class RunTransitions:
   """持久 Run 的状态变更；检查、状态与事件在同一事务内完成。
 
   不启动 Graph 或停止本地任务。独立入口返回已提交结果；事务内入口由
-  调用方提交后发布。消息使用 EventStore 的统一写入入口。
+  调用方提交后发布。结算和取消在消息锁内提交正文、状态与事实；
+  消息使用 EventStore 的统一写入入口。
   """
 
-  def __init__(self, store: ChatStore) -> None:
+  def __init__(
+    self, store: ChatStore, *, message_ingestor: RunEventIngestor | None = None
+  ) -> None:
     self._store = store
+    self._message_ingestor = message_ingestor
+
+  @asynccontextmanager
+  async def _freeze_messages(
+    self, thread_id: str, run_id: str
+  ) -> AsyncIterator[RunMessageBuffer | None]:
+    if self._message_ingestor is None:
+      yield None
+      return
+    async with self._message_ingestor.freeze_messages(
+      thread_id=thread_id, run_id=run_id
+    ) as message_buffer:
+      yield message_buffer
+
+  @staticmethod
+  def _validate_message_buffer(
+    message_buffer: RunMessageBuffer | None, *, thread_id: str, run_id: str
+  ) -> None:
+    if message_buffer is not None and (
+      message_buffer.thread_id != thread_id or message_buffer.run_id != run_id
+    ):
+      raise InvalidRunState("Message buffer belongs to another Run")
 
   async def create_run(
     self,
@@ -127,16 +164,21 @@ class RunTransitions:
     usage: UsageData | None = None,
   ) -> CommittedRunState:
     """独立结算入口；事务成功退出后返回已提交的状态与事实。"""
-    async with self._store.transaction() as transaction:
-      return await self.settle_execution_in_transaction(
-        transaction,
-        thread_id=thread_id,
-        run_id=run_id,
-        outcome=outcome,
-        error_code=error_code,
-        invocation_seq=invocation_seq,
-        usage=usage,
-      )
+    async with self._freeze_messages(thread_id, run_id) as message_buffer:
+      async with self._store.transaction() as transaction:
+        settlement = await self.settle_execution_in_transaction(
+          transaction,
+          thread_id=thread_id,
+          run_id=run_id,
+          outcome=outcome,
+          error_code=error_code,
+          invocation_seq=invocation_seq,
+          usage=usage,
+          message_buffer=message_buffer,
+        )
+      if message_buffer is not None and settlement.status.terminal:
+        message_buffer.seal_after_commit()
+      return settlement
 
   async def settle_execution_in_transaction(
     self,
@@ -148,8 +190,10 @@ class RunTransitions:
     error_code: str | None = None,
     invocation_seq: int | None = None,
     usage: UsageData | None = None,
+    message_buffer: RunMessageBuffer | None = None,
   ) -> CommittedRunState:
-    """事务内结算状态；不提交、不接入消息，调用方提交后才能发布结果。"""
+    """事务内校验后保存正文与状态；缓冲必须已锁定，由调用方提交并封口。"""
+    self._validate_message_buffer(message_buffer, thread_id=thread_id, run_id=run_id)
     target = {
       ExecutionReason.COMPLETED: RunStatus.COMPLETED,
       ExecutionReason.ABORTED: RunStatus.CANCELLED,
@@ -169,12 +213,13 @@ class RunTransitions:
         {
           "checkpoint": outcome.pause.checkpoint,
           "interrupts": list(outcome.pause.interrupts),
+          "graph_signature": outcome.pause.graph_signature,
         }
       )
       if approval.checkpoint.configurable.thread_id != thread_id:
         raise ValueError("Approval checkpoint belongs to another Thread")
-    row = await transaction.runs.read_run(run_id, thread_id)
-    if row is None:
+    run_snapshot = await transaction.runs.read_run(run_id, thread_id)
+    if run_snapshot is None:
       raise RunNotFound("Run not found")
     history = await transaction.events.read_events(thread_id, run_id)
     running_event = next(
@@ -195,22 +240,22 @@ class RunTransitions:
         )
     total_usage, _ = await transaction.runs.read_usage(run_id, thread_id)
     settlement_key = f"settled:{run_id}:{running_event['seq']}"
-    if row["status"] != RunStatus.RUNNING:
+    if run_snapshot["status"] != RunStatus.RUNNING:
       event = None
-      if row["status"] == RunStatus.CANCELLED:
+      if run_snapshot["status"] == RunStatus.CANCELLED:
         event = await transaction.events.event_by_key(
           thread_id, run_id, f"cancelled:{run_id}"
         )
       if event is None:
         event = await transaction.events.event_by_key(thread_id, run_id, settlement_key)
-      if event is None or event["content"].get("status") != row["status"]:
+      if event is None or event["content"].get("status") != run_snapshot["status"]:
         raise InvalidRunState("Run is missing its matching settlement fact")
       events = [event]
-      if row["status"] == RunStatus.CANCELLED:
+      if run_snapshot["status"] == RunStatus.CANCELLED:
         events = [
           e for e in history if e["event_type"] == "approval_invalidated"
         ] + events
-      if row["status"] == RunStatus.INTERRUPTED:
+      if run_snapshot["status"] == RunStatus.INTERRUPTED:
         events = [
           e
           for e in history
@@ -219,15 +264,29 @@ class RunTransitions:
         if len(events) != 2:
           raise InvalidRunState("Paused Run is missing its approval fact")
       settlement = CommittedRunState(
-        RunStatus(row["status"]),
-        row["error"],
-        row["error_code"],
+        RunStatus(run_snapshot["status"]),
+        run_snapshot["error"],
+        run_snapshot["error_code"],
         tuple(events),
         changed=False,
         usage=total_usage,
       )
       return settlement
-    events = []
+    message_events = (
+      await message_buffer.write_in_transaction(
+        transaction,
+        generation_status="error" if target is RunStatus.ERROR else "cancelled",
+      )
+      if message_buffer is not None and target in (RunStatus.ERROR, RunStatus.CANCELLED)
+      else ()
+    )
+    events = list(message_events)
+    if target.terminal:
+      events.extend(
+        await RunEventIngestor.finish_messages(
+          transaction.events, thread_id=thread_id, run_id=run_id, status=target
+        )
+      )
     changed = await transaction.runs.update_state(
       run_id,
       thread_id,
@@ -274,7 +333,12 @@ class RunTransitions:
     )
 
   async def fail_recovery(
-    self, expected: RunSnapshot, error_code: str, message: str
+    self,
+    expected: RunSnapshot,
+    error_code: str,
+    message: str,
+    *,
+    approval: ApprovalRequired | None = None,
   ) -> RunSnapshot:
     """恢复失败与错误事实共同提交；检查扫描后的状态没有被其他操作改变。"""
     thread_id, run_id = expected["thread_id"], expected["id"]
@@ -284,6 +348,28 @@ class RunTransitions:
         raise RunNotFound("Run not found")
       if run != expected or RunStatus(run["status"]).terminal:
         return run
+      await RunEventIngestor.finish_messages(
+        tx.events, thread_id=thread_id, run_id=run_id, status="error"
+      )
+      if approval is not None:
+        invalidated = ApprovalInvalidated(
+          checkpoint=approval.checkpoint,
+          interrupt_ids=[pending.id for pending in approval.interrupts],
+          reason=(
+            "configuration_changed"
+            if error_code == "configuration_incompatible"
+            else "checkpoint_corrupt"
+          ),
+        )
+        await RunEventIngestor.write_in_transaction(
+          tx,
+          thread_id,
+          run_id,
+          "approval_invalidated",
+          "approval",
+          f"approval:invalidated:{approval.checkpoint.configurable.checkpoint_id}",
+          invalidated.model_dump(mode="json"),
+        )
       await RunEventIngestor.write_in_transaction(
         tx,
         thread_id,
@@ -309,10 +395,17 @@ class RunTransitions:
 
   async def cancel_run(self, *, thread_id: str, run_id: str) -> RunWriteResult:
     """独立取消入口；事务成功退出后返回实际已提交的状态与事实。"""
-    async with self._store.transaction() as transaction:
-      return await self.cancel_run_in_transaction(
-        transaction, thread_id=thread_id, run_id=run_id
-      )
+    async with self._freeze_messages(thread_id, run_id) as message_buffer:
+      async with self._store.transaction() as transaction:
+        cancellation = await self.cancel_run_in_transaction(
+          transaction,
+          thread_id=thread_id,
+          run_id=run_id,
+          message_buffer=message_buffer,
+        )
+      if message_buffer is not None and RunStatus(cancellation.run["status"]).terminal:
+        message_buffer.seal_after_commit()
+      return cancellation
 
   async def cancel_run_in_transaction(
     self,
@@ -320,13 +413,28 @@ class RunTransitions:
     *,
     thread_id: str,
     run_id: str,
+    message_buffer: RunMessageBuffer | None = None,
   ) -> RunWriteResult:
-    """事务内取消运行或暂停；不提交、不接入消息，已有终态原样返回。"""
+    """事务内校验后保存中止正文与取消事实；调用方提交并封口。"""
+    self._validate_message_buffer(message_buffer, thread_id=thread_id, run_id=run_id)
     run = await transaction.runs.read_run(run_id, thread_id)
     if run is None:
       raise RunNotFound("Run not found")
     if RunStatus(run["status"]).terminal:
       return RunWriteResult(run, ())
+    buffered_events = (
+      await message_buffer.write_in_transaction(
+        transaction, generation_status="cancelled"
+      )
+      if message_buffer is not None
+      else ()
+    )
+    message_events = (
+      *buffered_events,
+      *await RunEventIngestor.finish_messages(
+        transaction.events, thread_id=thread_id, run_id=run_id, status="cancelled"
+      ),
+    )
     history = await transaction.events.read_events(thread_id, run_id)
     keys = []
     if run["status"] == "interrupted":
@@ -371,7 +479,7 @@ class RunTransitions:
     await transaction.runs.touch_thread(thread_id)
     updated = await transaction.runs.read_run(run_id, thread_id)
     assert updated is not None
-    events = []
+    events = list(message_events)
     for key in keys:
       event = await transaction.events.event_by_key(thread_id, run_id, key)
       assert event is not None
@@ -453,6 +561,7 @@ class RunService:
     transitions: RunTransitions,
     coordinator: RunExecutionCoordinator,
     agents: AgentService,
+    checkpointer: BaseCheckpointSaver | None = None,
   ) -> None:
     self._thread_locks: WeakValueDictionary[str, asyncio.Lock] = WeakValueDictionary()
     self._store = store
@@ -461,11 +570,13 @@ class RunService:
     self._transitions = transitions
     self._coordinator = coordinator
     self._agents = agents
+    self._checkpointer = checkpointer
     self.recovery = RunRecoveryCoordinator(
       agents=agents,
       store=store,
       executions=executions,
       transitions=self._transitions,
+      checkpointer=checkpointer,
     )
 
   async def _accept[T](
@@ -481,25 +592,49 @@ class RunService:
   async def start_run(self, thread_id: str, message: str) -> RunExecution:
     async def start() -> RunExecution:
       agent_id = await self._store.get_thread_agent_id(thread_id)
-      # 持久取消先释放产品槽位，但旧 Graph 必须退出后才能使用同一 checkpoint。
+      # 终态的旧执行必须退出后，才可复用同一会话的 checkpoint。
       for previous in self._executions.for_thread(thread_id):
         run = await self._read_run(thread_id, previous.run_id)
         if RunStatus(run["status"]).terminal:
           await self._coordinator.drain(previous)
+      if self._checkpointer is not None:
+        snapshot = await read_checkpoint(self._checkpointer, thread_id)
+        previous_run_id = snapshot.metadata.get("run_id") if snapshot else None
+        if previous_run_id is not None:
+          previous_run = await self._store.get_run(previous_run_id, thread_id)
+          if previous_run is not None and RunStatus(previous_run["status"]).terminal:
+            # 只核对、不补写，差异未处理前不能带着旧任务开始新执行。
+            try:
+              await validate_run_event_consistency(
+                self._store,
+                thread_id=thread_id,
+                run_id=previous_run_id,
+              )
+              await validate_run_checkpoint_consistency(
+                self._store,
+                self._checkpointer,
+                thread_id=thread_id,
+                run_id=previous_run_id,
+              )
+            except (RunEventMismatch, RunCheckpointMismatch) as error:
+              raise StorageConflict(str(error)) from error
       run_id = uuid.uuid4().hex
       entry = HumanMessage(id=uuid.uuid4().hex, content=replace_surrogates(message))
       async with self._agents.coordinate_execution():
+        configuration = None
         if agent_id is not None:
-          await self._agents.resolve_agent(agent_id, purpose="new_execution")
+          configuration = await self._agents.resolve_agent(
+            agent_id, purpose="new_execution"
+          )
         created = await self._transitions.create_run(
           run_id=run_id,
           thread_id=thread_id,
           entry_message=entry,
         )
       try:
-        if agent_id is None:
+        if configuration is None:
           raise AgentUnavailable("会话尚未关联智能体，无法装配执行")
-        agent = await self._agents.create_run_agent(agent_id)
+        assembly = await self._agents.create_run_agent(configuration)
       except Exception as error:
         return await self._coordinator.settle_start_failure(
           error=error,
@@ -508,7 +643,7 @@ class RunService:
           initial_events=created.events,
         )
       return await self._coordinator.start(
-        agent=agent,
+        agent=assembly.agent,
         message=entry,
         thread_id=thread_id,
         run_id=run_id,
@@ -531,33 +666,17 @@ class RunService:
 
     async def resume() -> RunExecution:
       run = await self._read_run(thread_id, run_id)
-      agent_id = await self._store.get_thread_agent_id(thread_id)
-      if agent_id is not None:
-        await self._agents.resolve_agent(agent_id, purpose="continuation")
       if run["status"] != "interrupted":
         raise ApprovalConflict("Run is not waiting for approval; read current facts")
       previous = self._executions.get(thread_id, run_id)
       if previous is not None:
         await self.wait_run(previous)
-      checked = await self.recovery.reconcile_run(thread_id, run_id)
-      if checked["status"] != "interrupted":
-        raise InvalidRunState("Approval state is corrupt; read current facts")
-      history = await self._store.list_run_events(thread_id, run_id)
-      # 这里存疑：是否需要判断最新的数据是不是当前待判断的 interrupt？
-      # 找最后一个 approval 好像没什么用吧。
-      pending = next(
-        (e for e in reversed(history) if e["category"] == "approval"), None
-      )
-      if pending is None or pending["event_type"] != "approval_required":
-        raise ApprovalConflict("Pending approval changed; read current facts")
-      required = ApprovalRequired.model_validate(pending["content"])
-      validate_responses(required, submission)
-      if agent_id is None:
-        raise AgentUnavailable("会话尚未关联智能体，无法装配执行")
-      agent = await self._agents.create_run_agent(agent_id, pending_approval=required)
-      accepted = await self._transitions.accept_approval_decisions(
-        thread_id=thread_id, run_id=run_id, submission=submission
-      )
+      async with self._agents.coordinate_execution():
+        agent, required = await self.recovery.prepare_resume(run)
+        validate_responses(required, submission)
+        accepted = await self._transitions.accept_approval_decisions(
+          thread_id=thread_id, run_id=run_id, submission=submission
+        )
       return await self._coordinator.start(
         agent=agent,
         message=Command(resume=accepted.resume),
@@ -570,7 +689,7 @@ class RunService:
     return await self._accept(thread_id, resume)
 
   async def cancel_run(self, thread_id: str, run_id: str) -> RunSnapshot:
-    """先提交取消，再通知本地协作停止；终态返回已有结果。"""
+    """停止本地执行，两边独立收尾后校验；已有终态不重复写入。"""
 
     return await self._accept(
       thread_id, lambda: self._coordinator.cancel(thread_id, run_id)

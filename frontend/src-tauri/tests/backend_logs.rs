@@ -178,7 +178,7 @@ fn stderr_read_failure_preserves_the_original_error_and_allows_retry_and_exit() 
     }));
     wait_logs(&manager, |logs| logs.read_error.is_some());
     let failed = wait_for(&manager, "failed");
-    assert_eq!(failed.error.unwrap().code, "RuntimeDataInUseError");
+    assert_eq!(failed.error.unwrap().code, "RuntimeStorageInUse");
     assert!(failed.can_retry);
     assert!(manager.retry().accepted);
     wait_for(&manager, "ready");

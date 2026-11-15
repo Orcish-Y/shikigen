@@ -13,8 +13,13 @@ export function ApprovalCard({record, draft, isCurrent, canEdit, canSubmit, canC
 }) {
   const requestModel = parseApproval(record.request);
   const selectionCount = draft ? Object.values(draft.choices).flat().filter(choice=>choice.type).length : 0;
+  const invalidationTitle = record.resolution?.status === 'invalidated' ? {
+    run_cancelled:'运行已取消，审批失效',
+    configuration_changed:'配置已变化，审批失效',
+    checkpoint_corrupt:'恢复状态异常，审批失效',
+  }[record.resolution.reason] : null;
   const title = record.resolution?.status === 'resolved' ? '已处理'
-    : record.resolution?.status === 'invalidated' ? '运行已取消，审批失效'
+    : invalidationTitle ? invalidationTitle
     : hasEnded ? '运行已结束，审批不可操作' : isAccepted ? '决策已接收，等待处理记录'
     : isCurrent ? '等待审批' : '审批尚未核实';
   const viewParameters = (view:ContentView) => onView({...view, approval:{runId:record.runId, identity:record.identity}});

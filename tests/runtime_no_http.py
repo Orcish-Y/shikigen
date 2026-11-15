@@ -3,6 +3,7 @@
 import asyncio
 import importlib.abc
 import sys
+from pathlib import Path
 from unittest.mock import patch
 
 from agent_fixtures import make_builtin_agent_library
@@ -18,32 +19,13 @@ class NoHttp(importlib.abc.MetaPathFinder):
 
 sys.meta_path.insert(0, NoHttp())
 
+from langchain.agents import create_agent  # noqa: E402
 from langchain_core.messages import AIMessage  # noqa: E402
-from langgraph.graph import END, START, MessagesState, StateGraph  # noqa: E402
-from langgraph.types import interrupt  # noqa: E402
-from runtime_fixtures import deterministic_agent  # noqa: E402
+from langchain_core.tools import tool  # noqa: E402
+from runtime_fixtures import ToolModel, deterministic_agent  # noqa: E402
 from shikigen.app_config import AppConfig, McpConfig, ModelConfig  # noqa: E402
+from shikigen.core.context import AgentRunContext  # noqa: E402
 from shikigen.runtime import open_runtime  # noqa: E402
-
-
-async def approval_agent(
-  *, config, middlewares, checkpointer, tool_registry, system_prompt=None
-):
-  def approve(state):
-    response = interrupt(
-      {
-        "action_requests": [{"name": "demo", "args": {}, "description": "review"}],
-        "review_configs": [{"action_name": "demo", "allowed_decisions": ["approve"]}],
-      }
-    )
-    assert response == {"decisions": [{"type": "approve"}]}
-    return {"messages": [AIMessage(id="approved", content="approved")]}
-
-  graph = StateGraph(MessagesState)
-  graph.add_node("approve", approve)
-  graph.add_edge(START, "approve")
-  graph.add_edge("approve", END)
-  return graph.compile(checkpointer=checkpointer)
 
 
 async def main():
@@ -52,8 +34,7 @@ async def main():
     agent_library=make_builtin_agent_library(),
     model=ModelConfig(),
     mcp=McpConfig(),
-    database={"path": path},
-    checkpointer={"type": "sqlite", "path": path},
+    storage={"path": path},
   )
   with patch("shikigen.runtime.composition.create_lead_agent", new=deterministic_agent):
     async with open_runtime(config) as runtime:
@@ -79,6 +60,39 @@ async def main():
       assert facts == await runtime.runs.list_run_events(thread, execution.run_id)
       assert await runtime.runs.read_run(thread, execution.run_id) == result
       assert await runtime.runs.list_run_messages(thread, execution.run_id) == messages
+  effect_path = Path(path).with_name("approved-effect.txt")
+  model = ToolModel(
+    responses=[
+      AIMessage(
+        content="",
+        tool_calls=[
+          {
+            "id": "approved-write",
+            "name": "write_file",
+            "args": {"path": str(effect_path), "content": "approved"},
+          }
+        ],
+      ),
+      AIMessage(id="approved", content="approved"),
+    ]
+  )
+
+  @tool
+  def write_file(path: str, content: str) -> str:
+    """Record an approved effect without importing an HTTP application."""
+    Path(path).write_text(content)
+    return "written"
+
+  async def approval_agent(*, checkpointer, middlewares, **kwargs):
+    # 使用项目审批 middleware 保存工具身份，而非手写不完整的 interrupt。
+    return create_agent(
+      model,
+      tools=[write_file],
+      middleware=middlewares,
+      context_schema=AgentRunContext,
+      checkpointer=checkpointer,
+    )
+
   # 关闭全部资源后，重新装配相同 Graph，从 SQLite 中的准确暂停位置恢复。
   with patch("shikigen.runtime.composition.create_lead_agent", new=approval_agent):
     async with open_runtime(config) as runtime:
@@ -99,7 +113,10 @@ async def main():
       assert result["status"] == "completed"
       assert result["usage"] is not None and not result["usage_pending"]
       messages = await runtime.runs.list_run_messages(thread, resumed.run_id)
-      assert [e["content"]["content"] for e in messages] == ["approval", "approved"]
+      assert [m["content"]["type"] for m in messages] == ["human", "ai", "tool", "ai"]
+      assert messages[0]["content"]["content"] == "approval"
+      assert messages[-1]["content"]["content"] == "approved"
+      assert effect_path.read_text() == "approved"
   with patch("shikigen.runtime.composition.create_lead_agent", new=approval_agent):
     async with open_runtime(config) as runtime:
       thread = await runtime.threads.create_thread()

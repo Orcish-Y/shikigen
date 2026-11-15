@@ -131,8 +131,7 @@ with patch("shikigen.runtime.composition.create_lead_agent", new=agent):
       "agent_library": make_builtin_agent_library().model_dump(mode="json"),
       "model": {},
       "mcp": {},
-      "database": {"path": str(self.root / "chat.db")},
-      "checkpointer": {"type": "memory"},
+      "storage": {"path": str(self.root / "chat.db"), "type": "sqlite"},
       "backend": {
         "port": 45200,
         "startup_timeout_seconds": 20,

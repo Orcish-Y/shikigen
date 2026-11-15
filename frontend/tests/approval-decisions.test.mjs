@@ -88,6 +88,30 @@ function chooseAll(app) {
   return identity;
 }
 
+test('配置不兼容后核实失效事实与失败原因，旧审批不能再次提交', async()=> {
+  let hasFailed=false;
+  const invalidation={category:'approval',event_type:'invalidated',seq:7,created_at:date,
+    payload:{status:'invalidated',checkpoint:request.checkpoint,interrupt_ids:['i-a','i-b'],reason:'configuration_changed'}};
+  const failure={category:'lifecycle',event_type:'status_changed',seq:8,created_at:date,
+    payload:{status:'error',message:'配置变化：工具已移除',error_code:'configuration_incompatible'}};
+  const app=await createWorkbench(({setStatus})=>{
+    hasFailed=true;setStatus('error');return Response.json({detail:{message:'配置变化：工具已移除'}},{status:409});
+  },{replayEventsFn:count=>count===1?[approvalRequestEvent]:[approvalRequestEvent,invalidation,failure],
+    readSnapshotFn:()=>Response.json({data:{id:'r',thread_id:'t',status:hasFailed?'error':'interrupted',
+      ...(hasFailed?{error:'配置变化：工具已移除',error_code:'configuration_incompatible'}:{})}})});
+  try {
+    const identity=chooseAll(app);
+    assert.equal(app.store.submitApproval(identity),true);
+    await waitForState(()=>collectApprovalRecords(app.readView().events)[0]?.resolution?.status==='invalidated');
+    await waitForState(()=>app.readView().run.error_code==='configuration_incompatible');
+    assert.equal(app.readView().run.status,'error');
+    assert.equal(app.readView().run.error_code,'configuration_incompatible');
+    assert.equal(app.readView().run.error,'配置变化：工具已移除');
+    assert.equal(app.store.canSubmitApproval(identity),false);
+    assert.equal(app.posts.length,1);
+  } finally {app.closeWorkbench();}
+});
+
 test('全部选完一次 POST；pending 锁编辑／取消，本次有效 metadata 即解锁而不等 EOF', async()=> {
   const app = await createWorkbench();
   try {

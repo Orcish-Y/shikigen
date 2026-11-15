@@ -8,7 +8,7 @@ from unittest.mock import patch
 
 from agent_fixtures import make_builtin_agent_library
 from runtime_fixtures import deterministic_agent
-from shikigen.app_config import AppConfig, DatabaseConfig, McpConfig, ModelConfig
+from shikigen.app_config import AppConfig, McpConfig, ModelConfig, StorageConfig
 from shikigen.core.stream import Stream
 from shikigen.runtime.composition import open_runtime
 from shikigen.runtime.run_events import RunEventIngestor
@@ -24,8 +24,7 @@ class RunEventTests(unittest.IsolatedAsyncioTestCase):
       agent_library=make_builtin_agent_library(),
       model=ModelConfig(),
       mcp=McpConfig(),
-      database=DatabaseConfig(path=str(self.path)),
-      checkpointer={"type": "sqlite", "path": str(self.path)},
+      storage=StorageConfig(path=str(self.path)),
     )
 
   async def test_every_published_fact_is_committed_and_matches_query(self):

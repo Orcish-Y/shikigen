@@ -51,13 +51,12 @@ async def main():
         pass
       else:
         raise AssertionError("chat connection remains open")
-      if config.checkpointer.type == "sqlite":
-        try:
-          await runtime.checkpointer.conn.execute("SELECT 1")
-        except ValueError:
-          pass
-        else:
-          raise AssertionError("checkpoint connection remains open")
+      try:
+        await runtime.checkpointer.conn.execute("SELECT 1")
+      except ValueError:
+        pass
+      else:
+        raise AssertionError("checkpoint connection remains open")
       report(status="closed")
   except Exception as error:
     report(status="failed", error=type(error).__name__, message=str(error))

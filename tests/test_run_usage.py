@@ -10,7 +10,7 @@ from langchain.agents import create_agent
 from langchain_core.messages import AIMessage, HumanMessage
 from langchain_core.tools import tool
 from langgraph.checkpoint.memory import InMemorySaver
-from runtime_fixtures import ToolModel, assemble_test_runtime
+from runtime_fixtures import ToolModel, assemble_test_runtime, make_tool_bindings
 from shikigen.app_config import AppConfig, McpConfig, ModelConfig
 from shikigen.contracts.runs import InvalidRunState
 from shikigen.core.approval import build_approval_middleware
@@ -52,13 +52,14 @@ class RunUsageTests(unittest.IsolatedAsyncioTestCase):
     self.addAsyncCleanup(self.store.close)
     await self.store.create_thread("t", agent_id="builtin-assistant")
 
-  def runtime(self, agent):
+  def runtime(self, agent, *, tool_bindings=None):
     runtime = assemble_test_runtime(
       config=AppConfig(
         agent_library=make_builtin_agent_library(), model=ModelConfig(), mcp=McpConfig()
       ),
       agent=agent,
       chat_store=self.store,
+      tool_bindings=tool_bindings,
     )
     self.addAsyncCleanup(runtime.lifecycle.shutdown)
     return runtime
@@ -108,6 +109,7 @@ class RunUsageTests(unittest.IsolatedAsyncioTestCase):
       """Write a file."""
       return "ok"
 
+    tool_bindings = make_tool_bindings([write_file])
     agent = create_agent(
       ToolModel(
         responses=[
@@ -116,10 +118,12 @@ class RunUsageTests(unittest.IsolatedAsyncioTestCase):
         ]
       ),
       tools=[write_file],
-      middleware=[build_approval_middleware(["write_file", "bash"])],
+      middleware=[
+        build_approval_middleware(["write_file", "bash"], tool_bindings=tool_bindings)
+      ],
       checkpointer=InMemorySaver(),
     )
-    runtime = self.runtime(agent)
+    runtime = self.runtime(agent, tool_bindings=tool_bindings)
     first = await runtime.runs.start_run("t", "work")
     result = await runtime.runs.wait_run(first)
     self.assertEqual(result["usage"]["total_tokens"], 10)
@@ -179,7 +183,7 @@ class RunUsageTests(unittest.IsolatedAsyncioTestCase):
     self.assertTrue(result["usage_pending"])
     self.assertEqual(result["status"], "running")
 
-  async def test_cancel_commits_before_cleanup_then_known_usage_arrives(self):
+  async def test_cancel_waits_for_cleanup_and_commits_known_usage(self):
     entered, release = asyncio.Event(), asyncio.Event()
 
     async def loop(*args, execution, token_tracker, **kwargs):
@@ -201,10 +205,19 @@ class RunUsageTests(unittest.IsolatedAsyncioTestCase):
     with patch("shikigen.runtime.run_execution.execute_agent_loop", side_effect=loop):
       execution = await runtime.runs.start_run("t", "work")
       await entered.wait()
-      cancelled = await runtime.runs.cancel_run("t", execution.run_id)
-      self.assertTrue(cancelled["usage_pending"])
-      self.assertIsNone(cancelled["usage"])
-      release.set()
+      cancellation = asyncio.create_task(runtime.runs.cancel_run("t", execution.run_id))
+      try:
+        await execution.abort_event.wait()
+        self.assertFalse(cancellation.done())
+        self.assertEqual(
+          (await runtime.runs.get_run_snapshot("t", execution.run_id))["status"],
+          "running",
+        )
+      finally:
+        release.set()
+      cancelled = await cancellation
+      self.assertFalse(cancelled["usage_pending"])
+      self.assertEqual(cancelled["usage"], usage())
       result = await runtime.runs.wait_run(execution)
     self.assertEqual(result["status"], "cancelled")
     self.assertEqual(result["usage"], usage())
@@ -268,12 +281,22 @@ class RunUsageTests(unittest.IsolatedAsyncioTestCase):
     self.assertTrue(result["usage_pending"])
     self.assertEqual(result["status"], "running")
 
-  async def test_shutdown_does_not_turn_unsettled_usage_into_zero(self):
+  async def test_shutdown_commits_usage_reported_before_cancellation(self):
     entered = asyncio.Event()
 
-    async def loop(*args, **kwargs):
+    async def loop(*args, execution, token_tracker, **kwargs):
+      await token_tracker.on_llm_end(
+        SimpleNamespace(
+          generations=[],
+          llm_output={
+            "model_name": "demo",
+            "token_usage": {"prompt_tokens": 7, "completion_tokens": 3},
+          },
+        )
+      )
       entered.set()
-      await asyncio.Event().wait()
+      await execution.abort_event.wait()
+      return ExecutionOutcome(ExecutionReason.ABORTED)
 
     runtime = self.runtime(None)
     with patch("shikigen.runtime.run_execution.execute_agent_loop", side_effect=loop):
@@ -281,5 +304,6 @@ class RunUsageTests(unittest.IsolatedAsyncioTestCase):
       await entered.wait()
       await runtime.lifecycle.shutdown()
     result = await runtime.runs.read_run("t", execution.run_id)
-    self.assertIsNone(result["usage"])
-    self.assertTrue(result["usage_pending"])
+    self.assertEqual(result["status"], "cancelled")
+    self.assertEqual(result["usage"], usage())
+    self.assertFalse(result["usage_pending"])

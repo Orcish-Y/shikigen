@@ -14,7 +14,8 @@ async def main() -> None:
   parser.add_argument("--config", default="config.json")
   parser.add_argument("--thread-id", help="沿用已有 Thread；缺省时创建")
   args = parser.parse_args()
-  async with open_runtime(load_app_config(args.config)) as runtime:
+  config = load_app_config(args.config, defer_library_validation=True)
+  async with open_runtime(config) as runtime:
     thread_id = args.thread_id or await runtime.threads.create_thread()
     execution = await runtime.runs.start_run(thread_id, args.message)
     print(json.dumps({"thread_id": thread_id, "run_id": execution.run_id}), flush=True)

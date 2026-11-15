@@ -3,7 +3,7 @@
 import json
 import tempfile
 import unittest
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, nullcontext
 from pathlib import Path
 from unittest.mock import patch
 
@@ -26,8 +26,7 @@ class AgentApiFixture(unittest.IsolatedAsyncioTestCase):
       model=ModelConfig(default="fixture-model", provider="openai"),
       mcp=McpConfig(),
       workspace_root=str(root),
-      database={"path": str(root / "chat.db")},
-      checkpointer={"type": "sqlite", "path": str(root / "chat.db")},
+      storage={"path": str(root / "chat.db")},
     )
     self.config_path = root / "config.json"
     self.config_path.write_text(config.model_dump_json(), encoding="utf-8")
@@ -40,7 +39,9 @@ class AgentApiFixture(unittest.IsolatedAsyncioTestCase):
     self.config_path.write_text(json.dumps(raw, ensure_ascii=False), encoding="utf-8")
 
   @asynccontextmanager
-  async def client(self, responses=None, *, model=None):
+  async def client(
+    self, responses=None, *, model=None, create_model=None, load_from_source=False
+  ):
     chat_model = (
       model
       if model is not None
@@ -48,8 +49,16 @@ class AgentApiFixture(unittest.IsolatedAsyncioTestCase):
     )
     app = create_app()
     with (
-      patch("shikigen.runtime.composition.load_app_config", return_value=self.config),
-      patch("shikigen.core.agent.create_chat_model", return_value=chat_model),
+      nullcontext()
+      if load_from_source
+      else patch(
+        "shikigen.runtime.composition.load_app_config", return_value=self.config
+      ),
+      patch("shikigen.app_config.DEFAULT_CONFIG_PATH", self.config_path),
+      patch(
+        "shikigen.core.agent.create_chat_model",
+        side_effect=create_model if create_model is not None else lambda _: chat_model,
+      ),
     ):
       async with (
         app.router.lifespan_context(app),

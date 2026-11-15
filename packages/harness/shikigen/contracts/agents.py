@@ -139,5 +139,9 @@ class AgentUnavailable(StorageConflict):
   """智能体已删除或不可用，不能接受新执行。"""
 
 
+class AgentDisabled(AgentUnavailable):
+  """智能体停用；保留已有待审批运行，重新启用后可重试。"""
+
+
 class AgentConfigurationUnavailable(QueryUnavailable):
   """配置来源暂不可读或无效；修复文件后可以重试。"""

@@ -22,7 +22,13 @@ class WaitingModel(ToolModel):
 
 
 async def waiting_agent(
-  *, config, middlewares, checkpointer, tool_registry, system_prompt=None
+  *,
+  config,
+  middlewares,
+  checkpointer,
+  tool_registry,
+  system_prompt=None,
+  delegation_enabled=True,
 ):
   return create_agent(
     WaitingModel(responses=[AIMessage(content="unused")]),

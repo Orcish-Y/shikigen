@@ -17,6 +17,7 @@ from shikigen.app_config import AppConfig, McpConfig, ModelConfig
 from shikigen.contracts.runs import RunStatus
 from shikigen.core.execution import ExecutionOutcome, ExecutionPause, ExecutionReason
 from shikigen.persistence import ChatStore
+from shikigen.runtime.agents import RunAgentAssembly
 from shikigen.runtime.composition import assemble_runtime
 from shikigen.runtime.runs import RunTransitions
 
@@ -499,7 +500,9 @@ class ThreadPaginationTests(unittest.IsolatedAsyncioTestCase):
     self.assertEqual(after_reads["updated_at"], before["updated_at"])
 
     with patch.object(
-      self.runtime.agents, "create_run_agent", return_value=_BlockedDeltaAgent()
+      self.runtime.agents,
+      "create_run_agent",
+      return_value=RunAgentAssembly(agent=_BlockedDeltaAgent(), tool_bindings={}),
     ):
       execution = await self.runtime.runs.start_run("read-only", "test delta")
     started = next(

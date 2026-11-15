@@ -7,13 +7,13 @@ from unittest.mock import AsyncMock, patch
 import httpx
 from agent_fixtures import make_builtin_agent_library
 from langchain.agents import create_agent
-from langchain_core.messages import AIMessage, AnyMessage, HumanMessage
+from langchain_core.messages import AIMessage, AnyMessage, HumanMessage, ToolMessage
 from langchain_core.tools import tool
 from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.graph import END, START, StateGraph, add_messages
 from langgraph.types import interrupt
-from runtime_fixtures import ToolModel, assemble_test_runtime
-from shikigen.app_config import AppConfig, DatabaseConfig, McpConfig, ModelConfig
+from runtime_fixtures import ToolModel, assemble_test_runtime, make_tool_bindings
+from shikigen.app_config import AppConfig, McpConfig, ModelConfig, StorageConfig
 from shikigen.contracts.runs import ThreadBusy
 from shikigen.contracts.tool_catalog import ToolReference
 from shikigen.core.approval import build_approval_middleware
@@ -35,10 +35,29 @@ class State(TypedDict):
   messages: Annotated[list[AnyMessage], add_messages]
 
 
+NESTED_TOOL_BINDINGS = {
+  name: {
+    "tool_reference": {"catalog": "runtime", "id": name},
+    "input_schema": {
+      "type": "object",
+      "properties": {"path": {"type": "string"}},
+      "required": ["path"],
+    },
+  }
+  for name in ("write_file", "bash")
+}
+
+
 def payload(name):
   return {
     "action_requests": [
-      {"name": name, "args": {"path": "example.txt"}, "description": "review"}
+      {
+        "name": name,
+        "args": {"path": "example.txt"},
+        "description": "review",
+        "tool_call_id": f"nested:{name}",
+        **NESTED_TOOL_BINDINGS[name],
+      }
     ],
     "review_configs": [
       {"action_name": name, "allowed_decisions": ["approve", "reject"]}
@@ -47,23 +66,41 @@ def payload(name):
 
 
 def nested_graph():
+  def request_tools(state):
+    return {
+      "messages": [
+        AIMessage(
+          id="nested-tool-request",
+          content="",
+          tool_calls=[
+            {"id": f"nested:{name}", "name": name, "args": {"path": "example.txt"}}
+            for name in ("write_file", "bash")
+          ],
+        )
+      ]
+    }
+
   def root(state):
     interrupt(payload("write_file"))
-    return {}
+    return {
+      "messages": [ToolMessage(content="reviewed", tool_call_id="nested:write_file")]
+    }
 
   def child(state):
     interrupt(payload("bash"))
-    return {}
+    return {"messages": [ToolMessage(content="reviewed", tool_call_id="nested:bash")]}
 
   nested = StateGraph(State)
   nested.add_node("child", child)
   nested.add_edge(START, "child")
   nested.add_edge("child", END)
   graph = StateGraph(State)
+  graph.add_node("request_tools", request_tools)
   graph.add_node("root", root)
   graph.add_node("nested", nested.compile())
+  graph.add_edge(START, "request_tools")
   for node in ("root", "nested"):
-    graph.add_edge(START, node)
+    graph.add_edge("request_tools", node)
     graph.add_edge(node, END)
   return graph.compile(checkpointer=InMemorySaver())
 
@@ -76,13 +113,14 @@ class ApprovalPauseTests(unittest.IsolatedAsyncioTestCase):
     self.store = await ChatStore.open(self.path)
     self.addAsyncCleanup(self.store.close)
 
-  def runtime(self, agent, store=None):
+  def runtime(self, agent, store=None, *, tool_bindings=None):
     runtime = assemble_test_runtime(
       config=AppConfig(
         agent_library=make_builtin_agent_library(), model=ModelConfig(), mcp=McpConfig()
       ),
       agent=agent,
       chat_store=store or self.store,
+      tool_bindings=tool_bindings,
     )
     self.addAsyncCleanup(runtime.lifecycle.shutdown)
     return runtime
@@ -102,6 +140,7 @@ class ApprovalPauseTests(unittest.IsolatedAsyncioTestCase):
       calls.append(command)
       return "done"
 
+    tool_bindings = make_tool_bindings([write_file, bash])
     agent = create_agent(
       ToolModel(
         responses=[
@@ -115,10 +154,12 @@ class ApprovalPauseTests(unittest.IsolatedAsyncioTestCase):
         ]
       ),
       tools=[write_file, bash],
-      middleware=[build_approval_middleware(["write_file", "bash"])],
+      middleware=[
+        build_approval_middleware(["write_file", "bash"], tool_bindings=tool_bindings)
+      ],
       checkpointer=InMemorySaver(),
     )
-    runtime = self.runtime(agent)
+    runtime = self.runtime(agent, tool_bindings=tool_bindings)
     thread = await runtime.threads.create_thread()
     execution = await runtime.runs.start_run(thread, "do work")
     row = await runtime.runs.wait_run(execution)
@@ -147,7 +188,7 @@ class ApprovalPauseTests(unittest.IsolatedAsyncioTestCase):
     # Graph/checkpointer 仍归原 Runtime 所有；这不会重启已结束的执行。
     reopened = await ChatStore.open(self.path)
     self.addAsyncCleanup(reopened.close)
-    restored = self.runtime(agent, reopened)
+    restored = self.runtime(agent, reopened, tool_bindings=tool_bindings)
     with patch.object(app.state, "runtime", restored, create=True):
       async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=app), base_url="http://test"
@@ -257,10 +298,9 @@ class ApprovalPauseTests(unittest.IsolatedAsyncioTestCase):
       model=ModelConfig(),
       mcp=McpConfig(),
       workspace_root=str(self.path.parent),
-      database=DatabaseConfig(path=str(self.path.with_name("selected.db"))),
+      storage=StorageConfig(path=str(self.path.with_name("selected.db"))),
       checkpointer={
         "type": "sqlite",
-        "path": str(self.path.with_name("selected-checkpoints.db")),
       },
     )
     target = self.path.parent / "selected-write.txt"
@@ -321,10 +361,9 @@ class ApprovalPauseTests(unittest.IsolatedAsyncioTestCase):
       agent_library=make_builtin_agent_library(),
       model=ModelConfig(),
       mcp=McpConfig(),
-      database=DatabaseConfig(path=str(self.path)),
+      storage=StorageConfig(path=str(self.path)),
       checkpointer={
         "type": "sqlite",
-        "path": str(self.path.with_name("checkpoints.db")),
       },
     )
     with (
@@ -338,7 +377,10 @@ class ApprovalPauseTests(unittest.IsolatedAsyncioTestCase):
     ):
       async with open_runtime(config) as runtime:
         factory.assert_not_called()
-        await runtime.agents.create_run_agent("builtin-assistant")
+        configuration = await runtime.agents.resolve_agent(
+          "builtin-assistant", purpose="new_execution"
+        )
+        await runtime.agents.create_run_agent(configuration)
         options = factory.call_args.kwargs
         self.assertIn("bash", options["tool_registry"].names)
         self.assertIn("write_file", options["tool_registry"].names)

@@ -15,6 +15,7 @@ from shikigen.app_config import AppConfig, McpConfig, ModelConfig
 from shikigen.contracts.runs import StorageConflict
 from shikigen.core.execution import RunExecution
 from shikigen.persistence import ChatStore
+from shikigen.runtime.agents import RunAgentAssembly
 from shikigen.runtime.composition import open_runtime
 from shikigen.runtime.run_observation import RunObservation
 from shikigen.runtime.runs import RunTransitions
@@ -39,8 +40,7 @@ class LifespanTests(unittest.IsolatedAsyncioTestCase):
         agent_library=make_builtin_agent_library(),
         model=ModelConfig(),
         mcp=McpConfig(),
-        database={"path": str(Path(directory) / "runs.db")},
-        checkpointer={"type": "memory"},
+        storage={"path": str(Path(directory) / "runs.db")},
       )
       app = create_app()
       with (
@@ -244,7 +244,9 @@ class ServerTests(unittest.IsolatedAsyncioTestCase):
     )
 
   async def test_create_and_get_send_failure_release_unstarted_observation(self):
-    self.runtime.agents.create_run_agent.return_value = BlockingAgent()
+    self.runtime.agents.create_run_agent.return_value = RunAgentAssembly(
+      agent=BlockingAgent(), tool_bindings={}
+    )
     for source in ("create", "reconnect"):
       with self.subTest(source=source):
         thread = await self.runtime.threads.create_thread()
@@ -275,7 +277,9 @@ class ServerTests(unittest.IsolatedAsyncioTestCase):
 
   async def test_busy_thread_returns_conflict(self):
     thread = await self.runtime.threads.create_thread()
-    self.runtime.agents.create_run_agent.return_value = BlockingAgent()
+    self.runtime.agents.create_run_agent.return_value = RunAgentAssembly(
+      agent=BlockingAgent(), tool_bindings={}
+    )
     execution = await self.runtime.runs.start_run(thread, "first")
     response = await self.client.post(
       f"/api/threads/{thread}/stream", json={"message": "second"}
@@ -301,9 +305,8 @@ class ServerTests(unittest.IsolatedAsyncioTestCase):
     for cancel_consumer in (False, True):
       with self.subTest(cancel_consumer=cancel_consumer):
         entered, release, received = asyncio.Event(), asyncio.Event(), asyncio.Event()
-        ingestor = self.runtime.runs._coordinator._ingestor
-        assert ingestor is not None
-        original = ingestor.settle
+        transitions = self.runtime.runs._transitions
+        original = transitions.settle_execution
 
         async def settle(
           *args, entered=entered, release=release, original=original, **kwargs
@@ -312,7 +315,7 @@ class ServerTests(unittest.IsolatedAsyncioTestCase):
           await release.wait()
           return await original(*args, **kwargs)
 
-        with patch.object(ingestor, "settle", side_effect=settle):
+        with patch.object(transitions, "settle_execution", side_effect=settle):
           thread = await self.runtime.threads.create_thread()
           response = await stream_chat(
             thread,
@@ -371,8 +374,7 @@ class ServerTests(unittest.IsolatedAsyncioTestCase):
       agent_library=make_builtin_agent_library(),
       model=ModelConfig(),
       mcp=McpConfig(),
-      database={"path": str(Path(self.directory.name) / "real.db")},
-      checkpointer={"type": "memory"},
+      storage={"path": str(Path(self.directory.name) / "real.db")},
     )
     with patch(
       "shikigen.runtime.composition.create_lead_agent", new=deterministic_agent

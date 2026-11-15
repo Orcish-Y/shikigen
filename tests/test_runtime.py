@@ -9,7 +9,7 @@ from agent_fixtures import make_builtin_agent_library
 from langchain.agents.middleware import HumanInTheLoopMiddleware
 from langchain_core.messages import HumanMessage
 from runtime_fixtures import assemble_test_runtime, deterministic_agent
-from shikigen.app_config import AppConfig, DatabaseConfig, McpConfig, ModelConfig
+from shikigen.app_config import AppConfig, McpConfig, ModelConfig, StorageConfig
 from shikigen.contracts.runs import (
   ExecutionStopped,
   RunNotFound,
@@ -17,8 +17,9 @@ from shikigen.contracts.runs import (
   ThreadNotFound,
 )
 from shikigen.core.execution import ExecutionOutcome, ExecutionReason
-from shikigen.core.tool_assembly import create_agent_tool_registry
+from shikigen.core.tool_assembly import create_builtin_registry
 from shikigen.persistence import ChatStore
+from shikigen.runtime.agents import RunAgentAssembly
 from shikigen.runtime.composition import Runtime, open_runtime
 from shikigen.runtime.runs import RunTransitions
 from test_loop import BlockingAgent, FailingAgent, MessageAgent
@@ -69,16 +70,15 @@ class RuntimeTests(unittest.IsolatedAsyncioTestCase):
 
   async def test_waiter_cancellation_does_not_stop_execution_or_settlement(self):
     entered, release = asyncio.Event(), asyncio.Event()
-    ingestor = self.runtime.runs._coordinator._ingestor
-    assert ingestor is not None
-    original = ingestor.settle
+    transitions = self.runtime.runs._transitions
+    original = transitions.settle_execution
 
     async def settle(*args, **kwargs):
       entered.set()
       await release.wait()
       return await original(*args, **kwargs)
 
-    with patch.object(ingestor, "settle", side_effect=settle):
+    with patch.object(transitions, "settle_execution", side_effect=settle):
       execution = await self.runtime.runs.start_run(self.thread_id, "hello")
       waiter = asyncio.create_task(self.runtime.runs.wait_run(execution))
       await asyncio.wait_for(entered.wait(), 2)
@@ -142,7 +142,9 @@ class RuntimeTests(unittest.IsolatedAsyncioTestCase):
     )
 
   async def test_graph_error_is_a_committed_product_result(self):
-    self.runtime.agents.create_run_agent.return_value = FailingAgent()
+    self.runtime.agents.create_run_agent.return_value = RunAgentAssembly(
+      agent=FailingAgent(), tool_bindings={}
+    )
     execution = await self.runtime.runs.start_run(self.thread_id, "hello")
     row = await self.runtime.runs.wait_run(execution)
     self.assertEqual(row["status"], "error")
@@ -172,17 +174,23 @@ class RuntimeTests(unittest.IsolatedAsyncioTestCase):
       (await self.runtime.runs.wait_run(next_execution))["status"], "completed"
     )
 
-  async def test_shutdown_does_not_pretend_to_commit_user_cancellation(self):
-    self.runtime.agents.create_run_agent.return_value = BlockingAgent()
+  async def test_shutdown_commits_cancellation_and_releases_execution(self):
+    self.runtime.agents.create_run_agent.return_value = RunAgentAssembly(
+      agent=BlockingAgent(), tool_bindings={}
+    )
     execution = await self.runtime.runs.start_run(self.thread_id, "hello")
     await self.runtime.lifecycle.shutdown()
     await self.runtime.lifecycle.shutdown()
-    with self.assertRaises(ExecutionStopped):
-      await self.runtime.runs.wait_run(execution)
+    self.assertEqual(
+      (await self.runtime.runs.wait_run(execution))["status"], "cancelled"
+    )
     self.assertEqual(
       (await self.runtime.runs.read_run(self.thread_id, execution.run_id))["status"],
-      "running",
+      "cancelled",
     )
+    self.assertTrue(execution.abort_event.is_set())
+    facts = await self.runtime.runs.list_run_events(self.thread_id, execution.run_id)
+    self.assertEqual(sum(fact["event_type"] == "run_cancelled" for fact in facts), 1)
     self.assertIsNone(self.runtime.executions.get(self.thread_id, execution.run_id))
     with self.assertRaisesRegex(RuntimeError, "shutting down"):
       await self.runtime.runs.start_run(self.thread_id, "again")
@@ -192,12 +200,36 @@ class RuntimeTests(unittest.IsolatedAsyncioTestCase):
       await self.runtime.runs.start_run("missing", "hello")
     with self.assertRaises(RunNotFound):
       await self.runtime.runs.read_run(self.thread_id, "missing")
-    self.runtime.agents.create_run_agent.return_value = BlockingAgent()
+    self.runtime.agents.create_run_agent.return_value = RunAgentAssembly(
+      agent=BlockingAgent(), tool_bindings={}
+    )
     execution = await self.runtime.runs.start_run(self.thread_id, "hello")
     with self.assertRaises(ThreadBusy):
       await self.runtime.runs.start_run(self.thread_id, "again")
     with self.assertRaises(RunNotFound):
       await self.runtime.runs.read_run("other", execution.run_id)
+
+  async def test_agent_preparation_failure_settles_run_and_releases_thread(self):
+    self.runtime.agents.create_run_agent.side_effect = OSError("agent unavailable")
+    execution = await self.runtime.runs.start_run(self.thread_id, "hello")
+    snapshot = await self.runtime.runs.wait_run(execution)
+    self.assertEqual(snapshot["status"], "error")
+    events = await self.runtime.runs.list_run_events(self.thread_id, execution.run_id)
+    self.assertEqual(
+      [e["event_type"] for e in events], ["run_running", "human_message", "run_error"]
+    )
+    messages = await self.runtime.runs.list_run_messages(
+      self.thread_id, execution.run_id
+    )
+    self.assertEqual([m["content"]["content"] for m in messages], ["hello"])
+    self.runtime.agents.create_run_agent.side_effect = None
+    self.runtime.agents.create_run_agent.return_value = RunAgentAssembly(
+      agent=MessageAgent(), tool_bindings={}
+    )
+    following = await self.runtime.runs.start_run(self.thread_id, "try again")
+    self.assertEqual(
+      (await self.runtime.runs.wait_run(following))["status"], "completed"
+    )
 
 
 class TransactionTests(unittest.IsolatedAsyncioTestCase):
@@ -341,19 +373,18 @@ class CompositionTests(unittest.IsolatedAsyncioTestCase):
             model=ModelConfig(),
             mcp=McpConfig(),
             workspace_root=str(root),
-            database=DatabaseConfig(path=str(root / "runs.db")),
-            checkpointer={"type": "memory"},
+            storage=StorageConfig(path=str(root / "runs.db")),
           )
         )
       registries = []
 
-      async def capture_tools(config):
-        registry = await create_agent_tool_registry(config)
+      def capture_tools(workspace_root):
+        registry = create_builtin_registry(workspace_root)
         registries.append(registry)
         return registry
 
       with patch(
-        "shikigen.runtime.composition.create_agent_tool_registry", new=capture_tools
+        "shikigen.runtime.composition.create_builtin_registry", new=capture_tools
       ):
         async with open_runtime(configs[0]), open_runtime(configs[1]):
           self.assertEqual(
@@ -377,8 +408,7 @@ class CompositionTests(unittest.IsolatedAsyncioTestCase):
       agent_library=make_builtin_agent_library(),
       model=ModelConfig(),
       mcp=McpConfig(),
-      database=DatabaseConfig(path=str(self.path)),
-      checkpointer={"type": "sqlite", "path": str(self.path)},
+      storage=StorageConfig(path=str(self.path)),
     )
 
   async def test_independent_process_blocks_http_imports(self):

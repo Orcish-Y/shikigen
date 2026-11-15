@@ -30,14 +30,13 @@ class DesktopLifecycleTests(unittest.IsolatedAsyncioTestCase):
         "agent_library": make_builtin_agent_library(),
         "model": {},
         "mcp": {},
-        "database": {"path": str(Path(root) / "chat.db")},
-        "checkpointer": {"type": "sqlite", "path": str(Path(root) / "checkpoint.db")},
+        "storage": {"path": str(Path(root) / "chat.db")},
       }
     )
 
   async def test_cancel_at_each_initialization_boundary_unwinds_storage_and_locks(self):
-    # 启动边界为聊天库、checkpoint、MCP、Runtime准备及恢复查询；Graph按需创建。
-    for phase in ("chat", "checkpoint", "mcp", "runtime", "recovery"):
+    # 覆盖聊天库、checkpoint、工具源码清理、Runtime准备及恢复查询。
+    for phase in ("chat", "checkpoint", "tool_cleanup", "runtime", "recovery"):
       with self.subTest(phase=phase):
         await self.cancel_during(self.config, phase)
       # The owner process is still alive: a new runtime can reuse both stores.
@@ -84,8 +83,8 @@ class DesktopLifecycleTests(unittest.IsolatedAsyncioTestCase):
         patches.enter_context(patch.object(AsyncSqliteSaver, "setup", new=blocked))
       else:
         target = (
-          "shikigen.core.tool_assembly.load_mcp_tools"
-          if phase == "mcp"
+          "shikigen.tools.tool_library.ToolLibrary.cleanup_unused_python_sources"
+          if phase == "tool_cleanup"
           else "shikigen.runtime.composition.Runtime.prepare_startup"
         )
         patches.enter_context(patch(target, new=blocked))
