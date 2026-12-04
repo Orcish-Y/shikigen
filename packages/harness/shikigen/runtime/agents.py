@@ -17,6 +17,7 @@ from shikigen.contracts.agents import (
   AgentNotFound,
   AgentUnavailable,
 )
+from shikigen.contracts.runs import StorageConflict
 from shikigen.core.agent_assembly import RunAgentAssembly
 from shikigen.persistence.agent_store import AgentLibrarySnapshot, AgentStore
 
@@ -152,6 +153,39 @@ class AgentService:
 
     async with self.coordinate_execution():
       await self._store.update_configuration(version, change_availability)
+
+  def _require_deletable_agent(
+    self, library: AgentLibraryConfig, agent_id: str
+  ) -> AgentConfiguration:
+    configuration = self._require_configuration(library, agent_id)
+    if configuration.is_builtin:
+      raise AgentUnavailable("内置智能体不能删除")
+    if library.default_agent_id == agent_id:
+      raise AgentUnavailable("默认智能体不能删除，请先切换默认智能体")
+    return configuration
+
+  async def validate_agent_deletion(self, agent_id: str, version: str) -> None:
+    """在接收锁内校验配置，先于任何关联运行的取消。"""
+    snapshot = await self._store.read_snapshot()
+    self._require_deletable_agent(snapshot.library, agent_id)
+    if snapshot.version != version:
+      raise StorageConflict("配置已变化，请重新读取后再确认删除")
+
+  async def mark_agent_deleted(self, agent_id: str, version: str) -> None:
+    """调用方持有智能体接收锁，并已完成关联待审批 Run 的收尾。"""
+
+    def mark_deleted(library: AgentLibraryConfig) -> AgentLibraryConfig:
+      configuration = self._require_deletable_agent(library, agent_id)
+      replacement = configuration.model_copy(update={"is_deleted": True})
+      return library.model_copy(
+        update={
+          "agents": [
+            replacement if agent.id == agent_id else agent for agent in library.agents
+          ]
+        }
+      )
+
+    await self._store.update_configuration(version, mark_deleted)
 
   async def create_agent(self, draft: AgentCreate) -> str:
     agent_id = str(uuid4())

@@ -3,7 +3,9 @@
 import json
 
 from shikigen.contracts.runs import (
+  ActiveRun,
   RunSnapshot,
+  RunStatus,
 )
 from shikigen.contracts.stream import UsageData
 from shikigen.persistence.database import Database, _now
@@ -96,6 +98,22 @@ class RunStore:
       "VALUES (?, ?, ?, ?)",
       (thread_id, run_id, invocation_seq, json.dumps(usage)),
     )
+
+  async def list_active_runs_for_agent(self, agent_id: str) -> list[ActiveRun]:
+    async with self._db.lock:
+      cursor = await self._db.connection.execute(
+        """
+        SELECT runs.id, runs.thread_id, runs.status
+        FROM runs JOIN threads ON threads.id = runs.thread_id
+        WHERE threads.agent_id = ? AND runs.status IN ('running', 'interrupted')
+        ORDER BY runs.thread_id
+        """,
+        (agent_id,),
+      )
+      return [
+        ActiveRun(row["id"], row["thread_id"], RunStatus(row["status"]))
+        for row in await cursor.fetchall()
+      ]
 
   async def list_nonterminal_runs(self) -> list[RunSnapshot]:
     async with self._db.lock:

@@ -2,7 +2,12 @@ from typing import Annotated
 
 from fastapi import APIRouter, HTTPException, Query, Request, Response
 from shikigen.contracts.runs import StorageConflict
-from shikigen.contracts.threads import InvalidThreadCursor, ThreadCreate, ThreadPage
+from shikigen.contracts.threads import (
+  InvalidThreadCursor,
+  ThreadCreate,
+  ThreadDetail,
+  ThreadPage,
+)
 from shikigen.runtime import Runtime
 
 from app.routes.queries import query_response_policy
@@ -17,7 +22,7 @@ router = APIRouter(prefix="/api/threads")
   response_description="会话列表",
   tags=["Threads"],
 )
-async def get_thread(
+async def list_threads(
   request: Request,
   response: Response,
   limit: Annotated[int, Query(gt=0)],
@@ -50,6 +55,16 @@ async def create_thread(
   except StorageConflict as error:
     raise HTTPException(status_code=409, detail=str(error)) from error
   return {"thread_id": thread_id}
+
+
+@router.get("/{thread_id}", summary="获取会话详情", tags=["Threads"])
+async def get_thread(
+  thread_id: str, request: Request, response: Response
+) -> dict[str, ThreadDetail]:
+  runtime: Runtime = request.app.state.runtime
+  with query_response_policy(response):
+    thread = await runtime.threads.get_thread(thread_id)
+  return {"data": thread}
 
 
 @router.get(

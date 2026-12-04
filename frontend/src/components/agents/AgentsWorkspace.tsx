@@ -1,4 +1,4 @@
-import {useEffect,useImperativeHandle,useRef,useState,type Ref} from 'react';
+import {useEffect,useImperativeHandle,useMemo,useRef,useState,type Ref} from 'react';
 import * as stylex from '@stylexjs/stylex';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
@@ -11,6 +11,7 @@ import {Button} from '../ui/button';
 import {Input} from '../ui/input';
 import {controlStyles} from '../ui/control-styles';
 import {CopyContent} from '../ContentViewer';
+import {Overlay} from '../Overlay';
 import {useAgentActions} from './useAgentActions';
 import {AgentEditor,type AgentEditorHandle,type AgentEditorSession} from './AgentEditor';
 
@@ -51,6 +52,8 @@ const styles = stylex.create({
   toolEntry:{display:'flex',flexDirection:'column',gap:6,minWidth:0},
   toolName:{fontSize:12,fontWeight:600},
   message:{padding:24,color:theme['--muted'],fontSize:13,lineHeight:1.7},
+  dialogCopy:{overflowWrap:'anywhere',lineHeight:1.6},
+  dialogActions:{display:'flex',justifyContent:'flex-end',gap:8,marginTop:16},
   mobileHidden:{display:{default:null,'@media (max-width: 767px)':'none'}},
   mobileOnly:{display:{default:'none','@media (max-width: 767px)':'inline-flex'}},
 });
@@ -124,9 +127,10 @@ function AgentDetails({agent,isDefault,onOpenToolLibrary}:{agent:AgentPreview;is
   </div>;
 }
 
-type ManagementSession=Pick<BackendSession,'listAgents'> & Partial<AgentEditorSession>;
+type ManagementSession=Pick<BackendSession,'listAgents'> & Partial<AgentEditorSession & Pick<BackendSession,'deleteAgent'>>;
 type EditorState=AgentConfigurationRead & {preview:AgentPreview;sourceAgentId?:string};
-export function AgentsWorkspace({session,onNavigation,onOpenToolLibrary,ref}:{session:ManagementSession | null;onNavigation?:()=>void;onOpenToolLibrary?:()=>void;ref?:Ref<AgentEditorHandle>}) {
+type AgentDeleteConfirmation = {agentId:string; name:string; version:string};
+export function AgentsWorkspace({session,onNavigation,onOpenToolLibrary,onAgentDeletionObserved,pendingAgentDeletions,ref}:{session:ManagementSession | null;onNavigation?:()=>void;onOpenToolLibrary?:()=>void;onAgentDeletionObserved?:(agentId:string,isDeleted:boolean)=>void;pendingAgentDeletions?:Set<string>;ref?:Ref<AgentEditorHandle>}) {
   const editorRef=useRef<AgentEditorHandle>(null);
   const editorRequestId=useRef(0);
   const [editor,setEditor]=useState<EditorState|null>(null);
@@ -144,16 +148,29 @@ export function AgentsWorkspace({session,onNavigation,onOpenToolLibrary,ref}:{se
   const [isPreviewLoading,setIsPreviewLoading]=useState(false);
   const [reload,setReload]=useState(0);
   const [isListVisible,setIsListVisible]=useState(true);
-  const actions=useAgentActions(session,catalog=>setCatalog(catalog));
+  const [deleteConfirmation,setDeleteConfirmation]=useState<AgentDeleteConfirmation|null>(null);
+  const localDeletionChecks = useMemo(() => new Set<string>(), [session]);
+  const deletionsToVerify = pendingAgentDeletions ?? localDeletionChecks;
+  function applyCatalog(nextCatalog:AgentCatalog) {
+    for(const agentId of deletionsToVerify) {
+      const isDeleted=!nextCatalog.data.some(agent=>agent.id===agentId);
+      onAgentDeletionObserved?.(agentId,isDeleted);
+      if(isDeleted)deletionsToVerify.delete(agentId);
+    }
+    setCatalog(nextCatalog);
+    setSelectedId(id=>id&&!nextCatalog.data.some(agent=>agent.id===id)?nextCatalog.default_agent_id:id);
+  }
+  const actions=useAgentActions(session,applyCatalog);
   const isActionBlocked=actions.isPending||actions.requiresRefresh;
   useEffect(()=>{
     const controller=new AbortController();
     editorRequestId.current++;
+    setDeleteConfirmation(null);
     setIsPreviewLoading(false);
     setEditor(null);setEditorError(null);setCatalog(null);setSelectedId(null);setError(null);setIsLoading(Boolean(session));setIsListVisible(true);
     if (session) void session.listAgents(controller.signal).then(result=>{
       if(controller.signal.aborted)return;
-      setCatalog(result);setSelectedId(result.default_agent_id);setIsLoading(false);
+      applyCatalog(result);setSelectedId(result.default_agent_id);setIsLoading(false);
     }).catch(failure=>{
       if(controller.signal.aborted)return;
       setError(`读取智能体失败：${failure instanceof Error ? failure.message : String(failure)}`);setIsLoading(false);
@@ -166,6 +183,26 @@ export function AgentsWorkspace({session,onNavigation,onOpenToolLibrary,ref}:{se
     && (enabledFilter==='all' || agent.is_enabled === (enabledFilter==='enabled')))
     .sort((left,right)=>Number(right.id===catalog?.default_agent_id)-Number(left.id===catalog?.default_agent_id));
   const selectedAgent=catalog?.data.find(agent=>agent.id===selectedId);
+  function confirmAgentDeletion() {
+    if(!deleteConfirmation||!session?.deleteAgent||isActionBlocked)return;
+    const {agentId,version}=deleteConfirmation;
+    setDeleteConfirmation(null);
+    editorRequestId.current++;
+    setIsPreviewLoading(false);
+    void actions.performAction(async()=>{
+      try {
+        await session.deleteAgent!(agentId,version);
+      } catch(failure) {
+        if(currentSession.current===session)deletionsToVerify.add(agentId);
+        throw failure;
+      }
+      if(currentSession.current!==session)return;
+      deletionsToVerify.delete(agentId);
+      onAgentDeletionObserved?.(agentId,true);
+      setCatalog(current=>current?{...current,data:current.data.filter(agent=>agent.id!==agentId)}:current);
+      setSelectedId(current=>current===agentId?catalog?.default_agent_id??null:current);
+    },'智能体已删除。');
+  }
   async function openEditor() {
     if(isActionBlocked||!session?.getAgent||!selectedAgent)return;
     const selectedSession=session,agentId=selectedAgent.id,requestId=++editorRequestId.current;
@@ -191,7 +228,7 @@ export function AgentsWorkspace({session,onNavigation,onOpenToolLibrary,ref}:{se
     setEditor(null);setIsListVisible(false);
     if(!session)return;
     const selectedSession=session,requestId=++editorRequestId.current;
-    void session.listAgents().then(result=>{if(currentSession.current===selectedSession&&editorRequestId.current===requestId){setCatalog(result);setEditorError(null);}}).catch(failure=>{if(currentSession.current===selectedSession&&editorRequestId.current===requestId)setEditorError(`预览读取失败，现有内容可能已过期：${String(failure)}`);});
+    void session.listAgents().then(result=>{if(currentSession.current===selectedSession&&editorRequestId.current===requestId){applyCatalog(result);setEditorError(null);}}).catch(failure=>{if(currentSession.current===selectedSession&&editorRequestId.current===requestId)setEditorError(`预览读取失败，现有内容可能已过期：${String(failure)}`);});
   }
   async function openCreatedPreview(agentId:string) {
     if(!session?.getAgent||currentSession.current!==session)return;
@@ -246,6 +283,7 @@ export function AgentsWorkspace({session,onNavigation,onOpenToolLibrary,ref}:{se
       {selectedAgent&&catalog&&<div {...stylex.props(styles.tags)}>
         {session?.setDefaultAgent&&<Button variant="outline" disabled={isActionBlocked||!selectedAgent.is_enabled||selectedAgent.id===catalog.default_agent_id} title={!selectedAgent.is_enabled?'已停用的智能体不能设为默认':undefined} onClick={()=>void actions.performAction(()=>session.setDefaultAgent!(selectedAgent.id,catalog.version),'已设置默认智能体。')}>{selectedAgent.id===catalog.default_agent_id?'默认智能体':'设为默认智能体'}</Button>}
         {session?.setAgentEnabled&&<Button variant="outline" disabled={isActionBlocked||selectedAgent.id===catalog.default_agent_id} onClick={()=>void actions.performAction(()=>session.setAgentEnabled!(selectedAgent.id,!selectedAgent.is_enabled,catalog.version),selectedAgent.is_enabled?'智能体已停用。':'智能体已启用。')}>{selectedAgent.is_enabled?'停用智能体':'启用智能体'}</Button>}
+        {session?.deleteAgent&&!selectedAgent.is_builtin&&<Button variant="outline" disabled={isActionBlocked||selectedAgent.id===catalog.default_agent_id} onClick={()=>setDeleteConfirmation({agentId:selectedAgent.id,name:selectedAgent.name,version:catalog.version})}>删除智能体</Button>}
         {selectedAgent.id===catalog.default_agent_id&&<p {...stylex.props(styles.note)}>默认智能体不能停用或删除，请先切换默认智能体。</p>}
         {!selectedAgent.is_enabled&&<p {...stylex.props(styles.note)}>已停用的智能体不能设为默认。</p>}
         {actions.isPending&&<p role="status">正在提交…</p>}
@@ -254,5 +292,12 @@ export function AgentsWorkspace({session,onNavigation,onOpenToolLibrary,ref}:{se
       {isPreviewLoading ? <p {...stylex.props(styles.message)} role="status">正在读取智能体详情…</p> : selectedAgent ? <AgentDetails agent={selectedAgent} isDefault={selectedAgent.id===catalog?.default_agent_id} onOpenToolLibrary={onOpenToolLibrary}/>
         : <p {...stylex.props(styles.message)}>{catalog?.default_agent_id===null ? '未指定默认智能体，请从列表选择。' : '选择智能体，查看已保存配置。'}</p>}
     </section>
+    {deleteConfirmation&&<Overlay title="删除智能体" onClose={()=>setDeleteConfirmation(null)} initialFocus="[data-cancel-agent-deletion]">
+      <p {...stylex.props(styles.dialogCopy)}>删除「{deleteConfirmation.name}」？历史会话仍可阅读。等待审批的任务会被取消。</p>
+      <div {...stylex.props(styles.dialogActions)}>
+        <Button variant="outline" data-cancel-agent-deletion onClick={()=>setDeleteConfirmation(null)}>取消</Button>
+        <Button variant="destructive" disabled={isActionBlocked} onClick={confirmAgentDeletion}>确认删除</Button>
+      </div>
+    </Overlay>}
   </div>;
 }

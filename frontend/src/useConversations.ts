@@ -81,6 +81,7 @@ export function useConversations(session: BackendSession | null, previewMode = f
       setPreviewId(conversation.id);
     },
     createWithAgent:(agent:ConversationAgent)=>store.create(undefined,agent),
+    observeAgentDeletion:(agentId:string,isDeleted:boolean)=>{if(session)store.observeAgentDeletion(session,agentId,isDeleted);},
     send: (message: string) => store.send(message),
     submission: state.submissions[activeId],
     confirmSend: (seq:number, id:string) => store.confirmSend(seq, id),

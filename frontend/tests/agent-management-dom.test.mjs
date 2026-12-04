@@ -10,6 +10,7 @@ globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 const React = await import('react');
 const {render,cleanup,screen,fireEvent,within,waitFor,act} = await import('@testing-library/react');
 const {AgentsWorkspace} = await import('../src/components/agents/AgentsWorkspace.tsx');
+const {NewConversationButton} = await import('../src/components/agents/NewConversationButton.tsx');
 const {BackendRequestError} = await import('../src/backend-client.ts');
 afterEach(cleanup);
 
@@ -27,6 +28,89 @@ test('历史归属显示已删除状态并保留稳定 ID', async () => {
 });
 
 const assistant = {id:'builtin-assistant',name:'内置助手',icon:'🤖',description:'日常聊天与任务',system_prompt:'## 工作方式\n\n保留 **历史**。',model_name:'fixture-model',model_provider:'openai',is_builtin:true,is_enabled:true,is_deleted:false,delegation_enabled:true,tools:[{catalog:'runtime',id:'add',name:'add',kind:'native',tags:['计算'],unavailable_reason:null}],approval_tools:['bash','write_file'],goal_max_continuations:5};
+
+test('自建智能体确认后删除，预览回到默认项并通知历史会话', async()=>{
+  const other={...assistant,id:'other',name:'备用助手',is_builtin:false};
+  let catalog={data:[assistant,other],default_agent_id:assistant.id,version:'v1'};
+  const deletions=[], confirmedAgentIds=[];
+  let finishDeletion;
+  const session={listAgents:async()=>catalog,deleteAgent:async(id,version)=>{
+    deletions.push([id,version]);
+    await new Promise(resolve=>{finishDeletion=resolve;});
+    catalog={...catalog,data:[assistant],version:'v2'};
+  }};
+  render(React.createElement(React.Fragment,null,
+    React.createElement(AgentsWorkspace,{session,onAgentDeletionObserved:(agentId,isDeleted)=>{if(isDeleted)confirmedAgentIds.push(agentId);}}),
+    React.createElement(NewConversationButton,{session,disabled:false,onCreate:()=>{},onManage:()=>{}}),
+  ));
+  await screen.findByRole('heading',{name:'内置助手',level:1});
+  const conversationPicker=screen.getByRole('button',{name:'选择智能体开聊'});
+  fireEvent.click(conversationPicker);
+  await screen.findByRole('menuitem',{name:/备用助手/});
+  fireEvent.click(conversationPicker);
+  assert.equal(screen.queryByRole('button',{name:'删除智能体'}),null);
+  fireEvent.click(screen.getByRole('button',{name:/^备用助手/}));
+  fireEvent.click(screen.getByRole('button',{name:'删除智能体'}));
+  const dialog=await screen.findByRole('dialog');
+  assert.match(dialog.textContent,/备用助手.*历史会话.*等待审批/);
+  fireEvent.click(within(dialog).getByRole('button',{name:'取消'}));
+  assert.deepEqual(deletions,[]);
+  fireEvent.click(screen.getByRole('button',{name:'删除智能体'}));
+  fireEvent.click(screen.getByRole('button',{name:'确认删除'}));
+  assert.deepEqual(deletions,[['other','v1']]);
+  assert.deepEqual(confirmedAgentIds,[]);
+  await act(async()=>finishDeletion());
+  await screen.findByText('智能体已删除。');
+  assert.deepEqual(confirmedAgentIds,['other']);
+  assert.ok(screen.getByRole('heading',{name:'内置助手',level:1}));
+  assert.equal(screen.queryByRole('button',{name:/^备用助手/}),null);
+  fireEvent.click(conversationPicker);
+  await screen.findByRole('menuitem',{name:/内置助手/});
+  assert.equal(screen.queryByRole('menuitem',{name:/备用助手/}),null);
+});
+
+test('默认自建项保护、运行中拒绝与删除结果不明均可核实',async()=>{
+  const other={...assistant,id:'other',name:'备用助手',is_builtin:false};
+  let catalog={data:[assistant,other],default_agent_id:other.id,version:'v1'};
+  let requests=0;
+  const observedDeletions=[];
+  const pendingAgentDeletions=new Set();
+  const session={listAgents:async()=>catalog,deleteAgent:async()=>{
+    requests++;
+    if(requests===1)throw new BackendRequestError(409,'智能体有运行中的任务',null);
+    throw new Error('删除响应丢失');
+  }};
+  const managementPage=React.createElement(AgentsWorkspace,{session,pendingAgentDeletions,onAgentDeletionObserved:(agentId,isDeleted)=>observedDeletions.push({agentId,isDeleted})});
+  const workspace=render(managementPage);
+  await screen.findByRole('heading',{name:'备用助手',level:1});
+  assert.equal(screen.getByRole('button',{name:'删除智能体'}).disabled,true);
+  assert.ok(screen.getByText(/先切换默认智能体/));
+  catalog={...catalog,default_agent_id:assistant.id,version:'v2'};
+  fireEvent.click(screen.getByRole('button',{name:'刷新'}));
+  await screen.findByRole('heading',{name:'内置助手',level:1});
+  fireEvent.click(screen.getByRole('button',{name:/^备用助手/}));
+  fireEvent.click(screen.getByRole('button',{name:'删除智能体'}));
+  fireEvent.click(screen.getByRole('button',{name:'确认删除'}));
+  assert.match((await screen.findByRole('alert')).textContent,/运行中的任务/);
+  assert.deepEqual(observedDeletions,[]);
+  fireEvent.click(screen.getByRole('button',{name:'读取最新状态'}));
+  await screen.findByText('已读取最新保存状态，请核对后再操作。');
+  assert.deepEqual(observedDeletions,[{agentId:'other',isDeleted:false}]);
+  fireEvent.click(screen.getByRole('button',{name:'删除智能体'}));
+  fireEvent.click(screen.getByRole('button',{name:'确认删除'}));
+  assert.match((await screen.findByRole('alert')).textContent,/结果待核实/);
+  assert.equal(screen.getByRole('button',{name:'删除智能体'}).disabled,true);
+  fireEvent.click(screen.getByRole('button',{name:'核实操作结果'}));
+  await screen.findByText('已读取最新保存状态，请核对后再操作。');
+  assert.deepEqual(observedDeletions.slice(1),[{agentId:'other',isDeleted:false}]);
+  assert.ok(screen.getByRole('heading',{name:'备用助手',level:1}));
+  workspace.unmount();
+  catalog={...catalog,data:[assistant],version:'v3'};
+  render(managementPage);
+  await screen.findByRole('heading',{name:'内置助手',level:1});
+  assert.deepEqual(observedDeletions.at(-1),{agentId:'other',isDeleted:true});
+  assert.equal(requests,2);
+});
 
 function previewAgentConfiguration(configuration) {
   return {...assistant,...configuration,model_name:configuration.model_name??'fixture-model',tools:configuration.tools.map(reference=>({kind:null,tags:[],unavailable_reason:'工具已删除',...assistant.tools.find(tool=>tool.catalog===reference.catalog&&tool.id===reference.id),...reference}))};

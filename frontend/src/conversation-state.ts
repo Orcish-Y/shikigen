@@ -5,7 +5,7 @@ import { MessageDrafts, type DraftStorage, type MessageDraft, type MessageSubmis
 import { ObservationRecovery, StreamObservationError, UnexpectedObservationEnd, observationFailure, retryAfterTime, waitUntil, type ObservationState, type ObservationFailure, type RecoveryUpdate } from './observation-recovery.ts';
 import { collectApprovalRecords, createApprovalIdentity, buildApprovalResponses, parseApproval, updateApprovalChoice, type ApprovalChoice, type ApprovalDraft } from './approval-decisions.ts';
 import { ApprovalDrafts, type ApprovalBackup } from './approval-drafts.ts';
-import { RunEventHistoryReader, emptyEventRead, type EventRead } from './run-event-history.ts';
+import { RunEventHistoryReader, emptyEventRead, type EventRead, type EventTarget } from './run-event-history.ts';
 import { UsageVerificationCoordinator, emptyUsageVerification, createUsageTargetKey, type UsageVerification } from './usage-verification.ts';
 import { ConversationTitles } from './conversation-titles.ts';
 import type {ConversationAgent} from './agent-management';
@@ -102,6 +102,7 @@ export class ConversationStore {
   };
   private listeners = new Set<() => void>();
   private session: BackendSession | null = null;
+  private deletedAgentIds = new Set<string>();
   private visible = true;
   private pollTimer: ReturnType<typeof setTimeout> | null = null;
   private entryQueued = false;
@@ -136,7 +137,7 @@ export class ConversationStore {
       const threadId=this.state.activeId;
       if(threadId && this.state.views[threadId]) this.updateView(threadId,{usageVerification:verification});
     });
-  private eventHistory=new RunEventHistoryReader((target,events)=>{
+  private mergeRunEvents(target:EventTarget,events:RunEvent[]) {
     const projection=this.projection(target.threadId);
     projection.mergeEvents(target.runId,events);
     this.titles.observeMessages(target.threadId, projection.snapshot().messages);
@@ -144,7 +145,8 @@ export class ConversationStore {
     const approval=projection.approval(projection.snapshot().events[target.runId] ?? [],false);
     this.updateView(target.threadId,{...projection.snapshot(),approval:approval
       ? {...approval,verified:Boolean(previousApproval?.verified && sameFact(previousApproval.request,approval.request))} : null});
-  },(target,eventRead)=>{
+  }
+  private eventHistory=new RunEventHistoryReader((target,events)=>this.mergeRunEvents(target,events),(target,eventRead)=>{
     if(this.state.activeId===target.threadId && this.state.views[target.threadId]?.run?.run_id===target.runId)
       this.updateView(target.threadId,{eventRead});
   });
@@ -293,6 +295,7 @@ export class ConversationStore {
     if (this.session === session) return;
     this.session?.signal.removeEventListener("abort", this.revoke);
     this.revoke();
+    this.deletedAgentIds.clear();
     this.session = session;
     if (!session || session.signal.aborted) return;
     session.signal.addEventListener("abort", this.revoke, { once: true });
@@ -343,21 +346,29 @@ export class ConversationStore {
     this.pollTimer = setTimeout(() => {this.pollTimer = null; void this.loadThreads();}, Math.min(delay, 2_147_483_647));
   }
 
-  private mergeThreads(items: Thread[], versions: Map<string, number>) {
+  private mergeThreads(threads: Thread[], versions: Map<string, number>) {
     const merged = new Map(this.state.threads.map(thread => [thread.id, thread]));
-    for (const item of items) {
-      const previous = merged.get(item.id);
-      if (previous && previous.updated_at && item.updated_at < previous.updated_at) continue;
-      const protectedStatus = previous && (this.observing?.metadata && this.observing.threadId === item.id
-        || versions.get(item.id) !== this.statusVersions.get(item.id)
-        || previous.run_id === item.run_id && previous.run_status !== null
-          && ['completed','cancelled','error'].includes(previous.run_status) && previous.run_status !== item.run_status);
-      merged.set(item.id, protectedStatus ? { ...item,
-        run_id: previous.run_id, run_status: previous.run_status } : item);
+    for (const thread of threads) {
+      if(thread.agent_is_deleted && thread.agent_id)this.deletedAgentIds.add(thread.agent_id);
+      const previous = merged.get(thread.id);
+      if (previous && previous.updated_at && thread.updated_at < previous.updated_at) continue;
+      const protectedStatus = previous && (this.observing?.metadata && this.observing.threadId === thread.id
+        || versions.get(thread.id) !== this.statusVersions.get(thread.id)
+        || previous.run_id === thread.run_id && previous.run_status !== null
+          && ['completed','cancelled','error'].includes(previous.run_status) && previous.run_status !== thread.run_status);
+      merged.set(thread.id, protectedStatus ? { ...thread,
+        run_id: previous.run_id, run_status: previous.run_status } : thread);
     }
-    this.publishState({ threads: [...merged.values()].sort((a, b) =>
-      a.updated_at === b.updated_at ? (a.id === b.id ? 0 : a.id > b.id ? -1 : 1)
+    this.publishState({ threads: [...merged.values()]
+      .map(thread => thread.agent_id && this.deletedAgentIds.has(thread.agent_id) ? {...thread,agent_is_deleted:true} : thread)
+      .sort((a, b) => a.updated_at === b.updated_at ? (a.id === b.id ? 0 : a.id > b.id ? -1 : 1)
         : a.updated_at > b.updated_at ? -1 : 1) });
+  }
+
+  private async readThreadDetails(session:BackendSession, threadId:string, controller:AbortController) {
+    const versions = new Map(this.statusVersions);
+    const thread = await session.getThread(threadId,controller.signal);
+    if(this.live(session,controller))this.mergeThreads([thread],versions);
   }
 
   private syncRun(threadId: string, run: Run) {
@@ -409,6 +420,21 @@ export class ConversationStore {
 
   refreshThreads = () => this.loadThreads();
   reloadThreads = () => this.loadThreads(true);
+
+  observeAgentDeletion(session: BackendSession, agentId: string, isDeleted: boolean) {
+    if(this.session!==session || session.signal.aborted)return;
+    if(isDeleted && !this.deletedAgentIds.has(agentId)) {
+      this.deletedAgentIds.add(agentId);
+      const threads=this.state.threads.map(thread=>thread.agent_id===agentId?{...thread,agent_is_deleted:true}:thread);
+      this.publishState({threads});
+    }
+    void this.reloadThreads();
+    const threadId=this.state.activeId;
+    const activeThread=this.state.threads.find(thread=>thread.id===threadId);
+    if(activeThread?.agent_id===agentId && (isDeleted || this.state.views[threadId]?.run?.status==='interrupted')) {
+      void this.openSelected(true);
+    }
+  }
 
   loadMore = async (retry = false) => {
     const session = this.session;
@@ -474,23 +500,27 @@ export class ConversationStore {
     const creation = this.creation = {};
     this.publishState({ creating: true, notice: null });
     try {
-      const { thread_id } = await session.createThread(agent?.id);
+      const {thread_id} = await session.createThread(agent?.id);
       if (this.creation !== creation || this.session !== session || session.signal.aborted) return;
       if (!this.state.threads.some(thread => thread.id === thread_id)) {
         // 创建响应不提供时间，不制造本地时间冒充服务端事实。
-        this.publishState({ threads: [{ id: thread_id, user_id: null, title: null, created_at: "", updated_at: "", run_id: null, run_status: null,...(agent?{agent_id:agent.id,agent_name:agent.name,agent_icon:agent.icon,agent_is_deleted:false}:{}) }, ...this.state.threads] });
+        this.publishState({threads:[{
+          id:thread_id,user_id:null,title:null,created_at:'',updated_at:'',run_id:null,run_status:null,
+          agent_id:agent?.id??null,agent_name:agent?.name??null,agent_icon:agent?.icon??null,
+          agent_is_deleted:Boolean(agent && this.deletedAgentIds.has(agent.id)),
+        },...this.state.threads]});
       }
+      const listRefresh=this.reloadThreads();
       if (intent === this.intent) {
         if (firstMessage) {
           // 创建期间仍可编辑；迁移最新草稿，仅提交点击发送时捕获的原文与版本。
           this.inputs.transferNewConversationDraft(thread_id);
           this.activateConversation(thread_id);
-          this.updateView(thread_id, {history:'ready', verified:true});
-          this.startSend(firstMessage.text, firstMessage.version);
+          await this.sendFirstMessage(session,thread_id,firstMessage);
         } else this.select(thread_id);
       }
       else this.publishState({ notice: `会话已创建（${thread_id}），已保留在列表中，继续当前会话。` });
-      await this.loadThreads();
+      await listRefresh;
       return thread_id;
     } catch (error) {
       if (this.creation !== creation || this.session !== session || session.signal.aborted) return;
@@ -502,6 +532,22 @@ export class ConversationStore {
         this.creation = null;
         this.publishState({ creating: false });
       }
+    }
+  }
+
+  private async sendFirstMessage(session:BackendSession,threadId:string,firstMessage:MessageDraft) {
+    const controller=this.selection=new AbortController();
+    this.updateView(threadId,{history:'loading',verified:false});
+    try {
+      await this.readThreadDetails(session,threadId,controller);
+      if(!this.live(session,controller) || this.state.activeId!==threadId)return;
+      this.updateView(threadId,{history:'ready',verified:true});
+      const thread=this.state.threads.find(thread=>thread.id===threadId);
+      if(thread?.agent_id && !thread.agent_is_deleted) {
+        this.startSend(firstMessage.text,firstMessage.version);
+      }
+    } catch(error) {
+      if(this.live(session,controller))this.updateView(threadId,{history:'error',verified:false,error:`会话已创建，详情读取失败。草稿仍在，请刷新后发送：${String(error)}`});
     }
   }
 
@@ -519,8 +565,9 @@ export class ConversationStore {
 
   private canStartRun() {
     const view = this.state.views[this.state.activeId];
-    const isAgentDeleted = this.state.threads.find(thread => thread.id === this.state.activeId)?.agent_is_deleted;
-    return Boolean(!isAgentDeleted && this.visible && this.session && !this.session.signal.aborted && view?.history === "ready"
+    const thread = this.state.threads.find(thread => thread.id === this.state.activeId);
+    const isAwaitingAgentIdentity = thread?.created_at === '' && thread.agent_id === null;
+    return Boolean(!isAwaitingAgentIdentity && !thread?.agent_is_deleted && this.visible && this.session && !this.session.signal.aborted && view?.history === "ready"
       && view.verified && !view.sending && !view.write && !this.state.creating
       && (!view.run || ["completed", "cancelled", "error"].includes(view.run.status)));
   }
@@ -909,7 +956,7 @@ export class ConversationStore {
     }
   }
 
-  private async openSelected() {
+  private async openSelected(shouldVerifyCancelledApproval=false) {
     const session = this.session;
     const threadId = this.state.activeId;
     if (!this.visible || !session || session.signal.aborted || !threadId) return;
@@ -919,7 +966,11 @@ export class ConversationStore {
     let historyRead = false;
     try {
       await waitUntil(this.inputs.submissions[threadId]?.retryAt ?? 0, AbortSignal.any([controller.signal, session.signal]));
-      const messages = await session.messages(threadId, controller.signal);
+      const thread = this.state.threads.find(thread=>thread.id===threadId);
+      const [messages] = await Promise.all([
+        session.messages(threadId, controller.signal),
+        thread?.agent_id !== undefined ? this.readThreadDetails(session,threadId,controller).catch(()=>{}) : Promise.resolve(),
+      ]);
       if (!this.live(session, controller)) return;
       historyRead = true;
       const projection = this.projection(threadId);
@@ -934,6 +985,11 @@ export class ConversationStore {
         projection.metadata(snapshot);
       }
       await this.restoreSelectedRun(session, controller, threadId);
+      const run=this.state.views[threadId]?.run;
+      if(shouldVerifyCancelledApproval && run?.status==='cancelled' && !this.isDetailsOpen && this.live(session,controller)) {
+        const events=await session.getRunEvents(threadId,run.run_id,controller.signal);
+        if(this.live(session,controller))this.mergeRunEvents({session,threadId,runId:run.run_id},events);
+      }
     } catch (error) {
       if (this.live(session, controller)) this.updateView(threadId, {
         history: this.state.views[threadId].history === "loading" ? "error" : "ready",

@@ -21,11 +21,13 @@ async function until(probe) {
 
 test('deleted agent history remains readable while sending is blocked without a write request', async () => {
   const paths = [];
+  const deletedThread={...thread('t'),agent_id:'deleted',agent_name:'旧助手',agent_is_deleted:true};
   const client = new BackendClient(async (url, options) => {
     const path = new URL(url).pathname;
     paths.push(path);
     assert.notEqual(options?.method, 'POST');
-    if (path === '/api/threads') return Response.json({data:[{...thread('t'),agent_id:'deleted',agent_name:'旧助手',agent_is_deleted:true}],next_cursor:null});
+    if (path === '/api/threads') return Response.json({data:[deletedThread],next_cursor:null});
+    if (path === '/api/threads/t') return Response.json({data:deletedThread});
     if (path.endsWith('/messages')) return Response.json({data:[message('t','历史正文')]});
     if (path.endsWith('/runs/run-t')) return Response.json({data:{id:'run-t',thread_id:'t',status:'completed',usage:null}});
     assert.fail(path);
@@ -41,8 +43,88 @@ test('deleted agent history remains readable while sending is blocked without a 
   assert.equal(await store.send('不应发送'),false);
   assert.equal(store.getSnapshot().drafts.t,'保留草稿');
   assert.ok(paths.includes('/api/threads/t/messages'));
+  assert.ok(paths.includes('/api/threads/t'));
   store.setSession(null);
   client.update(null);
+});
+
+test('confirmed deletion updates a selected older conversation and survives stale list results', async () => {
+  const olderThread={...thread('older'),agent_id:'removed-agent',agent_name:'旧助手',agent_is_deleted:false};
+  const firstPage=Array.from({length:20},(_,index)=>({
+    ...thread(`thread-${index}`),agent_id:'other-agent',agent_is_deleted:false,
+  }));
+  const client=new BackendClient(async(url,init)=>{
+    const request=new URL(url);
+    assert.notEqual(init?.method,'POST');
+    if(request.pathname==='/api/threads')return request.searchParams.has('cursor')
+      ? Response.json({data:[olderThread],next_cursor:null})
+      : Response.json({data:firstPage,next_cursor:'older-page'});
+    if(request.pathname.endsWith('/messages'))return Response.json({data:[message('older','可读历史')]});
+    if(request.pathname.endsWith('/runs/run-older'))return Response.json({data:{id:'run-older',thread_id:'older',status:'completed',usage:null}});
+    assert.fail(request.pathname);
+  });
+  const store=new ConversationStore();
+  client.update(ready(1));
+  store.setSession(client.session);
+  try {
+    await until(()=>store.getSnapshot().listLoaded);
+    await store.loadMore();
+    store.select('older');
+    await until(()=>store.getSnapshot().views.older?.verified);
+    assert.equal(store.canSend(),true);
+    store.observeAgentDeletion(client.session,'removed-agent',true);
+    await until(()=>!store.getSnapshot().listing && store.getSnapshot().views.older?.verified);
+    await store.loadMore();
+    const history=store.getSnapshot();
+    assert.equal(history.activeId,'older');
+    assert.equal(history.views.older.messages[0].content.content,'可读历史');
+    assert.equal(history.threads.find(thread=>thread.id==='older').agent_is_deleted,true);
+    assert.equal(history.threads.find(thread=>thread.id==='thread-0').agent_is_deleted,false);
+    assert.equal(await store.send('已删除，不发送'),false);
+  } finally {
+    store.setSession(null);
+    client.update(null);
+  }
+});
+
+for(const useDefaultAgent of [false,true])test(`a late ${useDefaultAgent?'default':'explicit'} creation preserves an agent deletion during a failed list refresh`, async () => {
+  let finishCreation, isListUnavailable=false;
+  const sendRequests=[];
+  const client=new BackendClient(async(url,init)=>{
+    const path=new URL(url).pathname;
+    if(path==='/api/threads' && init.method==='POST')return new Promise(resolve=>{finishCreation=resolve;});
+    if(init.method==='POST') {
+      sendRequests.push(path);
+      return new Response('deleted agent',{status:409});
+    }
+    if(path==='/api/threads')return isListUnavailable?new Response('unavailable',{status:503}):Response.json({data:[],next_cursor:null});
+    if(path==='/api/threads/late')return Response.json({data:{...thread('late'),agent_id:'old-agent',agent_name:'旧助手',agent_icon:null,agent_is_deleted:true}});
+    if(path==='/api/threads/late/messages')return Response.json({data:[]});
+    assert.fail(path);
+  });
+  const store=new ConversationStore();
+  client.update(ready(1));
+  store.setSession(client.session);
+  store.setVisible(true);
+  try {
+    await until(()=>store.getSnapshot().listLoaded && store.canCreate());
+    const firstMessage={text:'保留待发送草稿',version:1};
+    if(useDefaultAgent)store.updateDraft(firstMessage.text);
+    const creation=useDefaultAgent?store.create(firstMessage):store.create(undefined,{id:'old-agent',name:'旧助手',icon:null});
+    await until(()=>finishCreation);
+    isListUnavailable=true;
+    store.observeAgentDeletion(client.session,'old-agent',true);
+    finishCreation(Response.json({thread_id:'late'}));
+    await creation;
+    await until(()=>store.getSnapshot().views.late?.verified);
+    assert.equal(store.getSnapshot().threads[0].agent_is_deleted,true);
+    assert.equal(store.canSend(),false);
+    assert.deepEqual(sendRequests,[]);
+    if(useDefaultAgent)assert.equal(store.getSnapshot().drafts.late,firstMessage.text);
+  } finally {
+    store.setSession(null);
+    client.update(null);
+  }
 });
 
 test('opening a terminal conversation preserves complete facts, selection and drafts across a host lease change', async () => {
@@ -151,6 +233,45 @@ const stream = (frames, keepOpen = false) => {
   const body = keepOpen ? new ReadableStream({start(controller) {controller.enqueue(new TextEncoder().encode(text));}}) : text;
   return new Response(body, {headers:{'content-type':'text/event-stream'}});
 };
+
+test('verifying a failed agent deletion refreshes a cancelled approval while retaining the agent', async () => {
+  const checkpoint={configurable:{thread_id:'t',checkpoint_ns:'',checkpoint_id:'pause'}};
+  const request={status:'required',checkpoint,interrupts:[{id:'approval',namespace:'',value:{
+    action_requests:[{name:'write_file',args:{path:'test.txt'}}],review_configs:[{action_name:'write_file',allowed_decisions:['approve','reject']}],
+  }}]};
+  const required={seq:3,created_at:message('t','').created_at,event_type:'required',category:'approval',payload:request};
+  const invalidated={...required,seq:4,event_type:'invalidated',payload:{status:'invalidated',checkpoint,interrupt_ids:['approval'],reason:'run_cancelled'}};
+  let status='interrupted';
+  const client=new BackendClient(async(url,init)=>{
+    assert.notEqual(init.method,'POST');
+    const path=new URL(url).pathname;
+    if(path==='/api/threads')return Response.json({data:[{...thread('t'),run_id:'run-t',run_status:status,agent_id:'retained',agent_name:'测试助手',agent_is_deleted:false}],next_cursor:null});
+    if(path.endsWith('/messages'))return Response.json({data:[message('t','已有任务',status)]});
+    if(path.endsWith('/runs/run-t'))return Response.json({data:{id:'run-t',thread_id:'t',status}});
+    if(path.endsWith('/events'))return Response.json({data:[required,invalidated]});
+    assert.ok(path.endsWith('/stream'),path);
+    return stream([['metadata',{thread_id:'t',run_id:'run-t',status}],['event',required]]);
+  });
+  const store=new ConversationStore();
+  selectConversationWhenListed(store,'t');
+  client.update(ready(1));
+  store.setSession(client.session);
+  try {
+    await until(()=>store.getSnapshot().views.t?.approval?.verified);
+    const identity=store.getSnapshot().views.t.approvalDraft.identity;
+    assert.equal(store.canEditApproval(identity),true);
+    status='cancelled';
+    store.observeAgentDeletion(client.session,'retained',false);
+    await until(()=>store.getSnapshot().views.t?.events['run-t']?.some(event=>event.event_type==='invalidated'));
+    assert.equal(store.getSnapshot().views.t.run.status,'cancelled');
+    assert.equal(store.getSnapshot().threads[0].agent_is_deleted,false);
+    assert.equal(store.canEditApproval(identity),false);
+    assert.equal(store.canSubmitApproval(identity),false);
+  } finally {
+    store.setSession(null);
+    client.update(null);
+  }
+});
 
 test('running and interrupted history reopens the existing stream; replay cannot override metadata', async () => {
   for (const status of ['running', 'interrupted']) {

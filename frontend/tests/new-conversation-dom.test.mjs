@@ -56,6 +56,7 @@ function fixture(t, respond, withAgentSelection=false) {
     requests.push({path, method:init.method ?? 'GET', body:init.body && JSON.parse(init.body)});
     const response=await respond?.(path, init);
     if (response) return response;
+    if (path==='/api/threads/created')return Response.json({data:{...existing,id:'created',title:null,agent_id:'default-agent',agent_name:'默认助手',agent_is_deleted:false}});
     return path==='/api/threads' ? Response.json({data:[existing], next_cursor:null}) : Response.json({data:[]});
   });
   client.update({revision:1, startup_id:'dom', base_url:'http://127.0.0.1:45200', state:'ready', can_retry:false, error:null});
@@ -114,6 +115,8 @@ test('下拉只显示启用项并创建固定归属会话，主按钮继续使�
       return Response.json({thread_id:id});
     }
     if(path==='/api/threads')return Response.json({data:threads,next_cursor:null});
+    const detail=threads.find(thread=>path===`/api/threads/${thread.id}`);
+    if(detail)return Response.json({data:detail});
   },true);
   await until(()=>requests.some(request=>request.path==='/api/threads')&&!screen.getByRole('button',{name:'选择智能体开聊'}).disabled);
   await user.click(screen.getByRole('button',{name:'选择智能体开聊'}));
@@ -123,6 +126,7 @@ test('下拉只显示启用项并创建固定归属会话，主按钮继续使�
   await user.click(option);
   await until(()=>screen.getByLabelText('所属智能体').textContent==='翻译助手');
   assert.equal(screen.getByLabelText('当前会话').textContent,'thread-0');
+  await until(()=>requests.some(request=>request.path==='/api/threads/thread-0'));
   await user.click(screen.getByRole('button',{name:'新建'}));
   await until(()=>screen.getByLabelText('所属智能体').textContent==='日常助手');
   assert.deepEqual(requests.filter(request=>request.method==='POST').map(request=>request.body),[{agent_id:'other'},{agent_id:'default'}]);
@@ -179,6 +183,8 @@ test('欢迎页 Enter 首发创建并发送一次，历史点击与新建入口�
   fireEvent.keyDown(draft, {key:'Enter', keyCode:13});
   await act(async () => {releaseCreation(Response.json({thread_id:'created'}));});
   await until(() => screen.getByLabelText('当前会话').textContent==='created' && draft.value==='');
+  assert.equal(screen.getByLabelText('所属智能体').textContent,'默认助手');
+  assert.ok(requests.some(request=>request.method==='GET'&&request.path==='/api/threads/created'));
   assert.deepEqual(requests.filter(request=>request.method==='POST').map(({path,body})=>({path,body})), [
     {path:'/api/threads',body:undefined}, {path:'/api/threads/created/stream',body:{message:'  首发原文\n    中文  '}},
   ]);

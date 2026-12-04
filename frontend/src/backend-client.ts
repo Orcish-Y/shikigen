@@ -205,6 +205,11 @@ export class BackendSession {
   async setAgentEnabled(agentId:string,isEnabled:boolean,version:string):Promise<void> {
     await this.request(`/api/agents/${encodeURIComponent(agentId)}`,{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({is_enabled:isEnabled,version})});
   }
+  async deleteAgent(agentId: string, version: string): Promise<void> {
+    await this.request(`/api/agents/${encodeURIComponent(agentId)}`, {
+      method: 'DELETE', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({version}),
+    });
+  }
   getAgent(id:string,signal?:AbortSignal) {
     return this.json<AgentDetail>(`/api/agents/${encodeURIComponent(id)}`,{cache:'no-store'},signal);
   }
@@ -356,22 +361,33 @@ export class BackendSession {
         || (page.next_cursor !== null && (typeof page.next_cursor !== "string" || !page.next_cursor))) {
       throw new Error("会话分页格式无效");
     }
-    for (const item of page.data) {
-      if (!item || typeof item.id !== "string" || !item.id.trim()
-          || (item.title !== null && typeof item.title !== "string")
-          || (item.user_id !== null && typeof item.user_id !== "string")
-          || typeof item.created_at !== "string" || !Number.isFinite(Date.parse(item.created_at))
-          || typeof item.updated_at !== "string" || !Number.isFinite(Date.parse(item.updated_at))
-          || !(item.run_id === null && item.run_status === null
-            || typeof item.run_id === "string" && item.run_id.trim() && validStatus(item.run_status))) {
-        throw new Error("会话摘要字段或运行状态无效");
-      }
-    }
+    for (const thread of page.data) this.validateThread(thread);
     return page;
   }
 
+  private validateThread(thread: Thread) {
+    if (!thread || typeof thread.id !== "string" || !thread.id.trim()
+        || (thread.title !== null && typeof thread.title !== "string")
+        || (thread.user_id !== null && typeof thread.user_id !== "string")
+        || typeof thread.created_at !== "string" || !Number.isFinite(Date.parse(thread.created_at))
+        || typeof thread.updated_at !== "string" || !Number.isFinite(Date.parse(thread.updated_at))
+        || !(thread.run_id === null && thread.run_status === null
+          || typeof thread.run_id === "string" && thread.run_id.trim() && validStatus(thread.run_status))) {
+      throw new Error("会话摘要字段或运行状态无效");
+    }
+  }
+
+  async getThread(threadId: string, signal?: AbortSignal): Promise<Thread> {
+    const {data: thread} = await this.json<{data:Thread}>(
+      `/api/threads/${encodeURIComponent(threadId)}`, {cache:'no-store'}, signal,
+    );
+    this.validateThread(thread);
+    if(thread.id!==threadId)throw new Error('会话详情返回了不同的会话身份');
+    return thread;
+  }
+
   async createThread(agentId?:string) {
-    const result = await this.json<{ thread_id: string }>("/api/threads", { method: "POST", ...(agentId?{headers:{'Content-Type':'application/json'},body:JSON.stringify({agent_id:agentId})}:{}) });
+    const result = await this.json<{thread_id:string}>("/api/threads", { method: "POST", ...(agentId?{headers:{'Content-Type':'application/json'},body:JSON.stringify({agent_id:agentId})}:{}) });
     if (typeof result.thread_id !== "string" || !result.thread_id.trim()) throw new Error("新建会话未返回有效身份");
     return result;
   }

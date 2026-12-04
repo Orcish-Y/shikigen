@@ -1,15 +1,18 @@
 """已保存智能体的列表、详情与配置保存。"""
 
-from fastapi import APIRouter, Request, Response
+from fastapi import APIRouter, HTTPException, Request, Response
 from shikigen.contracts.agents import (
   AgentAvailabilityWrite,
   AgentCatalog,
   AgentCreate,
   AgentDefaultWrite,
+  AgentDelete,
   AgentDetail,
   AgentWrite,
 )
+from shikigen.contracts.runs import QueryUnavailable, RecoveryUnavailable
 from shikigen.runtime import Runtime
+from shikigen.runtime.agent_deletion import AgentDeletion
 from shikigen.runtime.agent_previews import build_agent_catalog, build_agent_detail
 
 from app.routes.queries import query_response_policy
@@ -50,6 +53,25 @@ async def save_agent(agent_id: str, body: AgentWrite, request: Request):
   return await runtime.lifecycle.accept(
     runtime.agent_service.save_agent(agent_id, body.configuration, body.version)
   )
+
+
+@router.delete("/{agent_id}", status_code=204)
+async def delete_agent(agent_id: str, body: AgentDelete, request: Request) -> Response:
+  runtime: Runtime = request.app.state.runtime
+  agent_deletion = AgentDeletion(
+    agent_service=runtime.agent_service,
+    runs=runtime.runs,
+    lifecycle=runtime.lifecycle,
+  )
+  try:
+    await agent_deletion.delete_agent(agent_id, body.version)
+  except (QueryUnavailable, RecoveryUnavailable) as error:
+    raise HTTPException(
+      status_code=503,
+      detail=str(error),
+      headers={"Retry-After": "1", "Cache-Control": "no-store"},
+    ) from error
+  return Response(status_code=204)
 
 
 @router.get("")

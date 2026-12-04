@@ -1,7 +1,7 @@
 import { useBackendState } from "./useBackendState";
 import { TrayNotice } from "./TrayNotice";
 import { BackendLogs } from "./BackendLogs";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   IconContext,
   SidebarSimple,
@@ -104,6 +104,7 @@ function Workspace({ session, conversations }: {
   const [query, setQuery] = useState("");
   const [page, setPage] = useState<WorkspacePage>('chat');
   const agentsWorkspace=useRef<AgentEditorHandle>(null);
+  const pendingAgentDeletions = useMemo(() => new Set<string>(), [session]);
   const extensionsWorkspace = useRef<ToolsWorkspaceHandle>(null);
   const [mobilePanel, setMobilePanel] = useState<SidebarView | null>(null);
   const layout = useNavigationLayout(() => setMobilePanel(null));
@@ -298,7 +299,7 @@ function Workspace({ session, conversations }: {
             <ExtensionsWorkspace ref={extensionsWorkspace} session={session} onView={openContent}/>
           </main>}
           {page === 'agents' && <main className="tools-workspace" tabIndex={-1}>
-            <AgentsWorkspace ref={agentsWorkspace} session={session} onNavigation={()=>openSidebar('navigation')} onOpenToolLibrary={()=>navigate('extensions')}/>
+            <AgentsWorkspace ref={agentsWorkspace} session={session} onNavigation={()=>openSidebar('navigation')} onOpenToolLibrary={()=>navigate('extensions')} onAgentDeletionObserved={conversations.observeAgentDeletion} pendingAgentDeletions={pendingAgentDeletions}/>
           </main>}
           <main className="chat-workspace" tabIndex={-1} hidden={page !== 'chat'}>
             <div className="chat-toolbar">

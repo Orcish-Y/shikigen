@@ -9,12 +9,13 @@ from typing import Any
 import aiosqlite
 
 from shikigen.contracts.runs import (
+  ActiveRun,
   CommittedEvent,
   EventWriteResult,
   RunSnapshot,
   ThreadMessage,
 )
-from shikigen.contracts.threads import ThreadPage
+from shikigen.contracts.threads import ThreadDetail, ThreadPage
 from shikigen.persistence.database import Database, integrity_error
 from shikigen.persistence.event_store import EventStore
 from shikigen.persistence.run_store import RunStore
@@ -100,6 +101,9 @@ class ChatStore:
   async def list_threads(self, *, limit: int, cursor: str | None = None) -> ThreadPage:
     return await self._threads.list_threads(limit=limit, cursor=cursor)
 
+  async def get_thread(self, thread_id: str) -> ThreadDetail:
+    return await self._threads.get_thread(thread_id)
+
   @asynccontextmanager
   async def transaction(self) -> AsyncGenerator[RunTransaction, None]:
     """持锁开启写事务；事务内仅调用无需再次加锁的存取方法。
@@ -119,6 +123,9 @@ class ChatStore:
       except BaseException:
         await self._connection.rollback()
         raise
+
+  async def list_active_runs_for_agent(self, agent_id: str) -> list[ActiveRun]:
+    return await self._runs.list_active_runs_for_agent(agent_id)
 
   async def list_nonterminal_runs(self) -> list[RunSnapshot]:
     return await self._runs.list_nonterminal_runs()

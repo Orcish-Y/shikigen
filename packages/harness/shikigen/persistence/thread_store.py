@@ -9,8 +9,39 @@ from datetime import datetime
 import aiosqlite
 
 from shikigen.contracts.runs import ThreadNotFound
-from shikigen.contracts.threads import InvalidThreadCursor, ThreadPage, ThreadSummary
+from shikigen.contracts.threads import InvalidThreadCursor, ThreadDetail, ThreadPage
 from shikigen.persistence.database import Database, _now, integrity_error
+
+# 首次 running 事件的 seq 表示发起顺序，避免旧 Run 晚结算或恢复改变顺序。
+_THREAD_READ_QUERY = """
+SELECT t.*, r.id AS run_id, r.status AS run_status
+FROM threads t
+LEFT JOIN runs r ON r.id = (
+  SELECT candidate.id FROM runs candidate WHERE candidate.thread_id = t.id
+  ORDER BY candidate.status IN ('running', 'interrupted') DESC,
+    (SELECT MIN(e.seq) FROM run_events e
+     WHERE e.thread_id = candidate.thread_id AND e.run_id = candidate.id
+       AND e.event_type = 'run_running') DESC,
+    candidate.created_at DESC, candidate.id DESC
+  LIMIT 1
+)
+"""
+
+
+def _thread_detail(row: aiosqlite.Row) -> ThreadDetail:
+  return ThreadDetail(
+    id=row["id"],
+    user_id=row["user_id"],
+    title=row["title"],
+    created_at=row["created_at"],
+    updated_at=row["updated_at"],
+    run_id=row["run_id"],
+    run_status=row["run_status"],
+    agent_id=row["agent_id"],
+    agent_name=None,
+    agent_icon=None,
+    agent_is_deleted=False,
+  )
 
 
 def _encode_cursor(updated_at: str, thread_id: str) -> str:
@@ -87,44 +118,15 @@ class ThreadStore:
       raise ValueError("limit must be a positive integer")
     boundary = _decode_cursor(cursor) if cursor is not None else None
     async with self._db.lock:
-      # 一个 SELECT 读取摘要与状态。首次 running 事件的 seq 表示发起顺序，
-      # 即使时间相同、旧 Run 晚结算或原 Run 多次恢复，也不会选错最近发起身份。
       # 以十进制文本绑定，再由 SQLite CAST 处理整数范围，避免大 limit 的绑定溢出。
       result = await self._db.connection.execute(
-        """
-        SELECT t.*, r.id AS run_id, r.status AS run_status
-        FROM threads t
-        LEFT JOIN runs r ON r.id = (
-          SELECT candidate.id FROM runs candidate WHERE candidate.thread_id = t.id
-          ORDER BY candidate.status IN ('running', 'interrupted') DESC,
-            (SELECT MIN(e.seq) FROM run_events e
-             WHERE e.thread_id = candidate.thread_id AND e.run_id = candidate.id
-               AND e.event_type = 'run_running') DESC,
-            candidate.created_at DESC, candidate.id DESC
-          LIMIT 1
-        )
-        """
+        _THREAD_READ_QUERY
         + (" WHERE (t.updated_at, t.id) < (?, ?)" if boundary else "")
         + " ORDER BY t.updated_at DESC, t.id DESC LIMIT CAST(? AS INTEGER)",
         (*(boundary or ()), str(limit + 1)),
       )
       rows = list(await result.fetchall())
-      data = [
-        ThreadSummary(
-          id=row["id"],
-          user_id=row["user_id"],
-          title=row["title"],
-          created_at=row["created_at"],
-          updated_at=row["updated_at"],
-          run_id=row["run_id"],
-          run_status=row["run_status"],
-          agent_id=row["agent_id"],
-          agent_name=None,
-          agent_icon=None,
-          agent_is_deleted=False,
-        )
-        for row in rows[:limit]
-      ]
+      data = [_thread_detail(row) for row in rows[:limit]]
       return ThreadPage(
         data=data,
         next_cursor=(
@@ -133,6 +135,16 @@ class ThreadStore:
           else None
         ),
       )
+
+  async def get_thread(self, thread_id: str) -> ThreadDetail:
+    async with self._db.lock:
+      cursor = await self._db.connection.execute(
+        _THREAD_READ_QUERY + " WHERE t.id = ?", (thread_id,)
+      )
+      row = await cursor.fetchone()
+      if row is None:
+        raise ThreadNotFound("Thread not found")
+      return _thread_detail(row)
 
   async def get_thread_agent_id(self, thread_id: str) -> str | None:
     async with self._db.lock:

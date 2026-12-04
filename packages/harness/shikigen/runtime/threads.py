@@ -3,9 +3,13 @@
 import logging
 import uuid
 
-from shikigen.contracts.agents import AgentConfigurationUnavailable, AgentUnavailable
+from shikigen.contracts.agents import (
+  AgentConfiguration,
+  AgentConfigurationUnavailable,
+  AgentUnavailable,
+)
 from shikigen.contracts.runs import ThreadMessage, ThreadNotFound
-from shikigen.contracts.threads import ThreadPage
+from shikigen.contracts.threads import ThreadDetail, ThreadPage
 from shikigen.persistence import ChatStore
 from shikigen.persistence.database import committed_query
 from shikigen.runtime.agents import AgentService
@@ -55,20 +59,35 @@ class ThreadService:
 
   async def list_threads(self, *, limit: int, cursor: str | None = None) -> ThreadPage:
     with committed_query():
-      try:
-        configurations = await self._agent_service.get_history_configurations()
-      except AgentConfigurationUnavailable:
-        # 归属 ID 与聊天事实仍可读；名称未知时不猜测或改绑智能体。
-        logger.warning("thread_agent_configuration_unavailable")
-        configurations = {}
       page = await self._store.list_threads(limit=limit, cursor=cursor)
+      configurations = await self._get_history_configurations()
       for thread in page["data"]:
-        configuration = configurations.get(thread["agent_id"] or "")
-        if configuration is not None:
-          thread["agent_name"] = configuration.name
-          thread["agent_icon"] = configuration.icon
-          thread["agent_is_deleted"] = configuration.is_deleted
+        self._apply_agent_identity(thread, configurations)
       return page
+
+  async def get_thread(self, thread_id: str) -> ThreadDetail:
+    with committed_query():
+      thread = await self._store.get_thread(thread_id)
+      self._apply_agent_identity(thread, await self._get_history_configurations())
+      return thread
+
+  async def _get_history_configurations(self) -> dict[str, AgentConfiguration]:
+    try:
+      return await self._agent_service.get_history_configurations()
+    except AgentConfigurationUnavailable:
+      # 归属 ID 与聊天事实仍可读；名称未知时不猜测或改绑智能体。
+      logger.warning("thread_agent_configuration_unavailable")
+      return {}
+
+  @staticmethod
+  def _apply_agent_identity(
+    thread: ThreadDetail, configurations: dict[str, AgentConfiguration]
+  ) -> None:
+    configuration = configurations.get(thread["agent_id"] or "")
+    if configuration is not None:
+      thread["agent_name"] = configuration.name
+      thread["agent_icon"] = configuration.icon
+      thread["agent_is_deleted"] = configuration.is_deleted
 
   async def list_thread_messages(self, thread_id: str) -> list[ThreadMessage]:
     with committed_query():

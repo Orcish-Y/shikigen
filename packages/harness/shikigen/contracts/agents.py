@@ -121,6 +121,11 @@ class AgentAvailabilityWrite(BaseModel):
   version: str
 
 
+class AgentDelete(BaseModel):
+  model_config = ConfigDict(extra="forbid")
+  version: str
+
+
 class AgentConfigurationRead(BaseModel):
   configuration: AgentConfiguration
   version: str

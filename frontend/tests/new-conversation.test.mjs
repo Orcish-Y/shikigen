@@ -28,6 +28,7 @@ function fixture(t, {storage=memory(), respond} = {}) {
       if (response) return response;
     }
     if (path==='/api/threads') return Response.json({data:[thread('existing')], next_cursor:null});
+    if (path==='/api/threads/created') return Response.json({data:{...thread('created'),agent_id:'default-agent',agent_name:'默认助手',agent_is_deleted:false}});
     if (path.endsWith('/messages')) return Response.json({data:[]});
     assert.fail(`意外请求：${path}`);
   });
@@ -111,6 +112,21 @@ test('没有历史会话也可直接发送，只有有效接受响应才清除�
   await until(() => store.getSnapshot().submissions.created?.status==='accepted');
   assert.equal(store.getSnapshot().drafts.created, '');
   assert.equal(requests.filter(request => request.method==='POST').length, 2);
+});
+
+test('创建成功而详情无法读取时保留首发草稿', async t => {
+  const {store, requests}=fixture(t,{respond:(path,init)=>{
+    if(path==='/api/threads'&&init.method==='POST')return Response.json({thread_id:'created'});
+    if(path==='/api/threads/created')return new Response('unavailable',{status:503});
+  }});
+  await until(()=>store.getSnapshot().listLoaded);
+  store.updateDraft('保留首发');
+  store.send('保留首发');
+  await until(()=>!store.getSnapshot().creating);
+  assert.equal(store.getSnapshot().activeId,'created');
+  assert.equal(store.getSnapshot().drafts.created,'保留首发');
+  assert.match(store.getSnapshot().views.created.error,/详情读取失败/);
+  assert.deepEqual(requests.filter(request=>request.method==='POST').map(request=>request.path),['/api/threads']);
 });
 
 test('创建会话失败保留欢迎页与原文，刷新列表不自动重试创建或发送', async t => {

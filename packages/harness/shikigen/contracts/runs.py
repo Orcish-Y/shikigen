@@ -66,6 +66,13 @@ class InvalidRunState(RunError):
   """持久状态或生命周期事实不支持本次操作。"""
 
 
+@dataclass(frozen=True, slots=True)
+class ActiveRun:
+  run_id: str
+  thread_id: str
+  status: RunStatus
+
+
 class RunSnapshot(TypedDict):
   id: str
   thread_id: str

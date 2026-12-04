@@ -130,13 +130,11 @@ class AgentCreationApiTests(AgentApiFixture):
         {thread["id"]: thread["agent_id"] for thread in page},
         {threads[0]: first["id"], threads[1]: second["id"]},
       )
+      thread_path = f"/api/threads/{threads[0]}"
+      response = await client.patch(thread_path, json={"agent_id": second["id"]})
+      self.assertEqual(response.status_code, 405, response.text)
       self.assertEqual(
-        (
-          await client.patch(
-            f"/api/threads/{threads[0]}", json={"agent_id": second["id"]}
-          )
-        ).status_code,
-        404,
+        (await client.get(thread_path)).json()["data"]["agent_id"], first["id"]
       )
 
   async def test_conflicts_reject_stale_creation_without_side_effects(

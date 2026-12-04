@@ -2,7 +2,8 @@
 
 import asyncio
 import uuid
-from collections.abc import Callable, Coroutine
+from collections.abc import AsyncIterator, Callable, Collection, Coroutine
+from contextlib import AsyncExitStack, asynccontextmanager
 from typing import Any
 from weakref import WeakValueDictionary
 
@@ -17,6 +18,7 @@ from shikigen.contracts.events import (
   InterruptResponse,
 )
 from shikigen.contracts.runs import (
+  ActiveRun,
   ApprovalConflict,
   CommittedEvent,
   ExecutionStopped,
@@ -80,11 +82,26 @@ class RunService:
     self, thread_id: str, operation: Callable[[], Coroutine[Any, Any, T]]
   ) -> T:
     async def coordinated() -> T:
-      lock = self._thread_locks.setdefault(thread_id, asyncio.Lock())
-      async with lock:
+      async with self.coordinate_threads((thread_id,)):
         return await operation()
 
     return await self._lifecycle.accept(coordinated())
+
+  @asynccontextmanager
+  async def coordinate_threads(
+    self, thread_ids: Collection[str]
+  ) -> AsyncIterator[None]:
+    """统一按会话 ID 取锁，再进入智能体接收协调。"""
+    async with AsyncExitStack() as stack:
+      for thread_id in sorted(set(thread_ids)):
+        lock = self._thread_locks.setdefault(thread_id, asyncio.Lock())
+        await stack.enter_async_context(lock)
+      yield
+
+  async def list_active_runs_for_agent(self, agent_id: str) -> list[ActiveRun]:
+    """读取归属该智能体的全部未终结运行，包括无本地句柄的待审批运行。"""
+    with committed_query():
+      return await self._store.list_active_runs_for_agent(agent_id)
 
   async def start_run(self, thread_id: str, message: str) -> RunExecution:
     async def start() -> RunExecution:
@@ -190,8 +207,14 @@ class RunService:
     """停止本地执行，两边独立收尾后校验；已有终态不重复写入。"""
 
     return await self._accept(
-      thread_id, lambda: self._coordinator.cancel(thread_id, run_id)
+      thread_id, lambda: self.cancel_run_in_locked_thread(thread_id, run_id)
     )
+
+  async def cancel_run_in_locked_thread(
+    self, thread_id: str, run_id: str
+  ) -> RunSnapshot:
+    """在调用方已持有会话锁时复用取消与持久化收尾。"""
+    return await self._coordinator.cancel(thread_id, run_id)
 
   async def wait_run(self, execution: RunExecution) -> RunSnapshot:
     """等待这次执行及持久化收尾，返回已提交状态（包括 interrupted）。
@@ -213,8 +236,7 @@ class RunService:
         return await self.recovery.reconcile_run(thread_id, run_id)
       return run
 
-    lock = self._thread_locks.setdefault(thread_id, asyncio.Lock())
-    async with lock:
+    async with self.coordinate_threads((thread_id,)):
       return await read()
 
   async def get_run_snapshot(self, thread_id: str, run_id: str) -> RunSnapshot:
