@@ -21,7 +21,7 @@ from shikigen.contracts.runs import RecoveryUnavailable
 from shikigen.core.execution import RunExecution
 from shikigen.persistence import ChatStore
 from shikigen.runtime.composition import open_runtime
-from shikigen.runtime.runs import RunTransitions
+from shikigen.runtime.run_transitions import RunTransitions
 
 
 class RecoveryTests(unittest.IsolatedAsyncioTestCase):
@@ -334,7 +334,7 @@ class RecoveryTests(unittest.IsolatedAsyncioTestCase):
         self.fail("Runtime exposed before recovery completed")
 
     with (
-      patch("shikigen.runtime.composition.create_lead_agent", new=factory),
+      patch("shikigen.core.agent._create_lead_graph", new=factory),
       patch.object(ChatStore, "list_nonterminal_runs", new=unavailable),
     ):
       task = asyncio.create_task(start())
@@ -343,7 +343,7 @@ class RecoveryTests(unittest.IsolatedAsyncioTestCase):
       with self.assertRaises(asyncio.CancelledError):
         await asyncio.wait_for(task, 5)
     # 资源已退出，可以重新正常打开同库。
-    with patch("shikigen.runtime.composition.create_lead_agent", new=factory):
+    with patch("shikigen.core.agent._create_lead_graph", new=factory):
       async with open_runtime(config):
         pass
 

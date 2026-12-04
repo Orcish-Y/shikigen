@@ -46,8 +46,8 @@ flowchart TD
 | 文件 | 做了什么 | 为什么 |
 | --- | --- | --- |
 | `packages/harness/shikigen/runtime/composition.py` | 在 `open_runtime()` 外层加入所有权上下文，使用 `AsyncExitStack` 管理资源 | 让所有共享入口遵守一致的取得与释放顺序 |
-| `packages/harness/shikigen/runtime/runtime_storage_lock.py`（新增） | 封装锁集合、取锁失败回滚、争用异常和句柄清理 | 把进程级所有权集中在一个模块 |
-| `packages/harness/shikigen/runtime/data_paths.py`（新增） | 校验路径及父目录，解析最终路径，计算资源身份 | 防止不同路径名称绕过同一资源的争用检查 |
+| `packages/harness/shikigen/persistence/runtime_storage_lock.py` | 封装锁集合、取锁失败回滚、争用异常和句柄清理 | 把进程级所有权集中在一个模块 |
+| `packages/harness/shikigen/persistence/data_paths.py` | 校验路径及父目录，解析最终路径，计算资源身份 | 防止不同路径名称绕过同一资源的争用检查 |
 | `packages/harness/pyproject.toml` | 增加 `portalocker==3.2.0`、Windows 条件依赖 `pywin32>=306` | 使用任务规定的原生锁实现 |
 | `pyproject.toml` | 增加开发依赖 `types-pywin32` | 对 Windows API 调用进行类型检查 |
 | `uv.lock` | 更新依赖解析记录 | 保存本次依赖变更 |

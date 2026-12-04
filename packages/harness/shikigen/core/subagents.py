@@ -1,33 +1,52 @@
 import logging
-from typing import Literal
+from collections.abc import Callable
+from dataclasses import replace
+from typing import Annotated, Literal
 
 from langchain.agents import create_agent
 from langchain.messages import HumanMessage
-from langchain.tools import tool
-from langchain_core.tools import BaseTool
+from langchain.tools import ToolRuntime, tool
+from langchain_core.language_models import BaseChatModel
+from langchain_core.tools import BaseTool, InjectedToolArg
+from langgraph.errors import GraphBubbleUp
 
 from shikigen.app_config import SubagentConfig, SubagentsConfig
+from shikigen.contracts.events import DelegationCall
+from shikigen.core.approval import build_approval_middleware, read_execution_checkpoint
+from shikigen.core.context import AgentRunContext, DelegationOrigin
+from shikigen.core.execution import SubagentExecutionError
+from shikigen.core.subagent_capabilities import SubagentTools
 from shikigen.core.tool_registry import ToolRegistry
+from shikigen.middleware.tool_error_handling_middleware import (
+  ToolErrorHandlingMiddleware,
+)
+from shikigen.middleware.tool_exit_middleware import ToolExitMiddleware
 
 logger = logging.getLogger(__name__)
 
 
 def _select_tools(
-  registry: ToolRegistry, config: SubagentConfig, agent_type: str
+  tool_registry: ToolRegistry, config: SubagentConfig, agent_type: str
 ) -> list[BaseTool]:
-  configured = set(config.tools or []) | set(config.disallowed_tools)
-  missing = configured - set(registry.names)
-  if missing:
-    logger.warning("Subagent %s: unavailable tools: %s", agent_type, sorted(missing))
-  allowed = None if config.tools is None else set(config.tools)
-  denied = set(config.disallowed_tools) | {"task"}
-  selected = [
-    t
-    for t in registry.list()
-    if (allowed is None or t.name in allowed) and t.name not in denied
+  configured_tools = [reference.id for reference in (config.tools or [])]
+  configured_tool_names = set(configured_tools) | set(config.disallowed_tools)
+  missing_tool_names = configured_tool_names - set(tool_registry.names)
+  if missing_tool_names:
+    logger.warning(
+      "Subagent %s: unavailable tools: %s", agent_type, sorted(missing_tool_names)
+    )
+  allowed_tool_names = None if config.tools is None else set(configured_tools)
+  denied_tool_names = set(config.disallowed_tools) | {"task"}
+  selected_tools = [
+    tool
+    for tool in tool_registry.list()
+    if (allowed_tool_names is None or tool.name in allowed_tool_names)
+    and tool.name not in denied_tool_names
   ]
-  logger.info("Subagent %s tools: %s", agent_type, [t.name for t in selected])
-  return selected
+  logger.info(
+    "Subagent %s tools: %s", agent_type, [tool.name for tool in selected_tools]
+  )
+  return selected_tools
 
 
 BASH_AGENT_PROMPT = """\
@@ -66,29 +85,68 @@ GENERAL_AGENT_PROMPT = """\
 
 
 def build_task_tool(
-  model, tool_registry: ToolRegistry, *, subagents: SubagentsConfig | None = None
+  model,
+  tool_registry: ToolRegistry,
+  *,
+  subagents: SubagentsConfig | None = None,
+  subagent_tools: dict[str, SubagentTools] | None = None,
+  create_subagent_model: Callable[[str], str | BaseChatModel] | None = None,
 ):
   config = subagents if subagents is not None else SubagentsConfig()
-  tools_by_type = {
-    "general": _select_tools(tool_registry, config.general, "general"),
-    "bash": _select_tools(tool_registry, config.bash, "bash"),
-  }
+  if subagent_tools is None:
+    tools_by_type = {
+      "general": _select_tools(tool_registry, config.general, "general"),
+      "bash": _select_tools(tool_registry, config.bash, "bash"),
+    }
+  else:
+    tools_by_type = {
+      agent_type: capability.tool_registry.list()
+      for agent_type, capability in subagent_tools.items()
+    }
 
-  def _create_subagent(agent_type: Literal["general", "bash"]):
+  def _create_subagent(agent_type: Literal["general", "bash"], delegation=None):
+    if (
+      subagent_tools is not None
+      and (error := subagent_tools[agent_type].availability_error) is not None
+    ):
+      raise error
+    if (
+      getattr(config, agent_type).model_name is not None
+      and create_subagent_model is None
+    ):
+      raise ValueError("子模型覆盖需要显式提供模型解析能力")
     tools = tools_by_type[agent_type]
     prompt = BASH_AGENT_PROMPT if agent_type == "bash" else GENERAL_AGENT_PROMPT
-    available = ", ".join(tool.name for tool in tools) or "无"
+    available_tool_names_text = ", ".join(tool.name for tool in tools) or "无"
     prompt += (
-      f"\n本次实际可用工具：{available}。\n"
+      f"\n本次实际可用工具：{available_tool_names_text}。\n"
       "类型名称不代表额外权限；仅使用本次提供的工具。"
       "没有工具时只能分析已有信息并回答；无法执行的操作应明确报告。\n"
     )
-    return create_agent(model=model, tools=tools, system_prompt=prompt)
+    bindings = (
+      subagent_tools[agent_type].tool_bindings if subagent_tools is not None else None
+    )
+    return create_agent(
+      model=create_subagent_model(agent_type)
+      if create_subagent_model is not None
+      else model,
+      tools=tools,
+      system_prompt=prompt,
+      context_schema=AgentRunContext,
+      middleware=[
+        build_approval_middleware(
+          [tool.name for tool in tools], tool_bindings=bindings, delegation=delegation
+        ),
+        ToolErrorHandlingMiddleware(),
+        ToolExitMiddleware(),
+      ],
+    )
 
   @tool
   async def task(
     description: str,
     agent_type: Literal["general", "bash"] = "general",
+    runtime: Annotated[ToolRuntime[AgentRunContext] | None, InjectedToolArg] = None,
   ) -> str:
     """将任务委派给子 Agent，等待执行完成后返回结果。
 
@@ -97,8 +155,33 @@ def build_task_tool(
         agent_type: 子 Agent 类型。目前支持 "general"（应用配置的子工具集合）和
           "bash"（工作区任务）；两种类型的实际能力分别由应用配置决定。
     """
-    sub_agent = _create_subagent(agent_type)
-    result = await sub_agent.ainvoke({"messages": [HumanMessage(content=description)]})
+    delegation = None
+    context = runtime.context if runtime is not None else None
+    if runtime is not None and isinstance(context, AgentRunContext):
+      if not runtime.tool_call_id:
+        raise ValueError("Delegation requires its original tool-call identity")
+      path = (
+        *context.delegation_path,
+        DelegationCall(tool_call_id=runtime.tool_call_id, agent_type=agent_type),
+      )
+      if (
+        runtime.execution_info is not None
+        and runtime.execution_info.thread_id is not None
+      ):
+        delegation = DelegationOrigin(path, read_execution_checkpoint(runtime))
+      context = replace(context, delegation_path=path)
+    try:
+      sub_agent = _create_subagent(agent_type, delegation)
+      result = await sub_agent.ainvoke(
+        {"messages": [HumanMessage(content=description)]},
+        context=context,
+      )
+    except GraphBubbleUp:
+      raise
+    except Exception as error:
+      raise SubagentExecutionError(
+        f"子智能体 {agent_type} 执行失败：{error}"
+      ) from error
     return result["messages"][-1].text
 
   return task

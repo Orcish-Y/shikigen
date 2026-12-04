@@ -14,8 +14,8 @@ from shikigen.contracts.runs import (
 )
 from shikigen.core.execution import ExecutionOutcome, ExecutionReason
 from shikigen.persistence import ChatStore
-from shikigen.runtime.run_checkpoint_consistency import RunCheckpointMismatch
-from shikigen.runtime.runs import RunTransitions
+from shikigen.runtime.run_consistency import RunCheckpointMismatch
+from shikigen.runtime.run_transitions import RunTransitions
 
 from app.run_contract import RunSseEncoder
 from app.server import app

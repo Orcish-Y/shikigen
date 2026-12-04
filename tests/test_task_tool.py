@@ -71,9 +71,10 @@ class TaskToolTests(unittest.IsolatedAsyncioTestCase):
               AIMessage(content="done"),
             ]
           )
-          agent = await create_lead_agent(
+          assembly = await create_lead_agent(
             model, config=self.app_config, tool_registry=registry, **kwargs
           )
+          agent = assembly.agent
           with patch(
             "shikigen.core.subagents.create_agent", wraps=create_agent
           ) as create_child:
@@ -94,7 +95,8 @@ class TaskToolTests(unittest.IsolatedAsyncioTestCase):
     for kwargs in ({}, {"checkpointer": None}):
       with self.subTest(kwargs=kwargs):
         model = ToolAwareFakeChatModel(responses=[AIMessage(content="done")])
-        agent = await create_lead_agent(model, config=self.app_config, **kwargs)
+        assembly = await create_lead_agent(model, config=self.app_config, **kwargs)
+        agent = assembly.agent
 
         self.assertIsNone(agent.checkpointer)
         result = await agent.ainvoke(
@@ -107,19 +109,22 @@ class TaskToolTests(unittest.IsolatedAsyncioTestCase):
     with TemporaryDirectory() as directory:
       saver = JsonCheckpointer(base_dir=directory)
       model = ToolAwareFakeChatModel(responses=[AIMessage(content="first reply")])
-      agent = await create_lead_agent(model, config=self.app_config, checkpointer=saver)
+      assembly = await create_lead_agent(
+        model, config=self.app_config, checkpointer=saver
+      )
+      agent = assembly.agent
       self.assertIs(agent.checkpointer, saver)
       config = {"configurable": {"thread_id": "explicit-json"}}
       await agent.ainvoke(
         {"messages": [HumanMessage(content="first question")]}, config=config
       )
 
-      restored_agent = await create_lead_agent(
+      restored_assembly = await create_lead_agent(
         ToolAwareFakeChatModel(responses=[AIMessage(content="second reply")]),
         config=self.app_config,
         checkpointer=JsonCheckpointer(base_dir=directory),
       )
-      result = await restored_agent.ainvoke(
+      result = await restored_assembly.agent.ainvoke(
         {"messages": [HumanMessage(content="second question")]}, config=config
       )
 
@@ -176,11 +181,11 @@ class TaskToolTests(unittest.IsolatedAsyncioTestCase):
         AIMessage(content="The delegated task completed."),
       ]
     )
-    lead_agent = await create_lead_agent(
+    assembly = await create_lead_agent(
       model, config=self.app_config, checkpointer=InMemorySaver()
     )
 
-    result = await lead_agent.ainvoke(
+    result = await assembly.agent.ainvoke(
       {"messages": [HumanMessage(content="write and run hello.py")]},
       config={"configurable": {"thread_id": "task-tool-test"}},
     )

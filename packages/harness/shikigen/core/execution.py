@@ -7,6 +7,10 @@ from enum import StrEnum
 from shikigen.core.stream import Stream
 
 
+class SubagentExecutionError(RuntimeError):
+  """子图执行失败，必须交由根运行记录，不能降为普通工具错误继续。"""
+
+
 class ExecutionReason(StrEnum):
   COMPLETED = "completed"
   ABORTED = "aborted"

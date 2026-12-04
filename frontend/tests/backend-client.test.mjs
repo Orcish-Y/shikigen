@@ -54,6 +54,22 @@ test('tool writes accept creation ID and empty update/delete success without JSO
   client.update(null);
 });
 
+test('agent default and availability writes accept empty success responses', async t => {
+  const requests=[];
+  const client=new BackendClient(async(url,init)=>{
+    requests.push({url,method:init.method,body:JSON.parse(init.body)});
+    return new Response(null,{status:204});
+  });
+  t.after(()=>client.update(null));
+  client.update(ready(1,'host','http://test'));
+  assert.equal(await client.session.setDefaultAgent('other','v1'),undefined);
+  assert.equal(await client.session.setAgentEnabled('id / 中文',false,'v2'),undefined);
+  assert.deepEqual(requests,[
+    {url:'http://test/api/agents/default',method:'PUT',body:{agent_id:'other',version:'v1'}},
+    {url:'http://test/api/agents/id%20%2F%20%E4%B8%AD%E6%96%87',method:'PATCH',body:{is_enabled:false,version:'v2'}},
+  ]);
+});
+
 test('history preserves complete records and snapshot identity is normalized and verified', async () => {
   const record = {id: 9, thread_id: 't', run_id: 'r', seq: 7, run_status: 'completed',
     event_type: 'tool_message', category: 'message', event_key: 'tool:x', metadata: {source:'kept'},

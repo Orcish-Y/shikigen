@@ -140,7 +140,9 @@ async def validate_name(
 ):
   response.headers["Cache-Control"] = "no-store"
   try:
-    return {"data": await request.app.state.runtime.tools.validate_name(name, tool_id)}
+    return {
+      "data": await request.app.state.runtime.tool_library.validate_name(name, tool_id)
+    }
   except (ToolLibraryError, PythonSourceError) as error:
     fail(error)
 
@@ -155,11 +157,11 @@ async def list_tools(request: Request, response: Response) -> ToolCatalogRead:
 async def list_library_tools(request: Request, response: Response):
   response.headers["Cache-Control"] = "no-store"
   try:
-    tools, version = await request.app.state.runtime.tools.list_library_tools()
+    tools, version = await request.app.state.runtime.tool_library.list_library_tools()
     return {
       "data": tools,
       "version": version,
-      "reserved_names": request.app.state.runtime.tools.reserved_names,
+      "reserved_names": request.app.state.runtime.tool_library.reserved_names,
     }
   except (ToolLibraryError, PythonSourceError) as error:
     fail(error, headers={"Cache-Control": "no-store"})
@@ -169,7 +171,9 @@ async def list_library_tools(request: Request, response: Response):
 async def get_tool(tool_id: str, request: Request, response: Response):
   response.headers["Cache-Control"] = "no-store"
   try:
-    tool, version = await request.app.state.runtime.tools.get_tool_detail(tool_id)
+    tool, version = await request.app.state.runtime.tool_library.get_tool_detail(
+      tool_id
+    )
     return {"data": tool, "version": version}
   except (ToolLibraryError, PythonSourceError) as error:
     fail(error)
@@ -181,7 +185,7 @@ async def create_tool(payload: dict, request: Request):
     # Preserve omitted-kind creates from the first HTTP API slice at its boundary.
     definition = {"kind": "http", **payload}
     tool, _ = await request.app.state.runtime.lifecycle.accept(
-      request.app.state.runtime.tools.save_tool(definition)
+      request.app.state.runtime.tool_library.save_tool(definition)
     )
     return {"data": {"id": tool.id}}
   except (ToolLibraryError, PythonSourceError) as error:
@@ -203,7 +207,7 @@ class ToolDelete(BaseModel):
 async def delete_tool(tool_id: str, payload: ToolDelete, request: Request):
   try:
     await request.app.state.runtime.lifecycle.accept(
-      request.app.state.runtime.tools.delete_tool(tool_id, payload.version)
+      request.app.state.runtime.tool_library.delete_tool(tool_id, payload.version)
     )
     return Response(status_code=204)
   except (ToolLibraryError, PythonSourceError) as error:
@@ -214,7 +218,7 @@ async def delete_tool(tool_id: str, payload: ToolDelete, request: Request):
 async def update_tool(tool_id: str, payload: ToolUpdate, request: Request):
   try:
     await request.app.state.runtime.lifecycle.accept(
-      request.app.state.runtime.tools.save_tool(
+      request.app.state.runtime.tool_library.save_tool(
         payload.definition,
         tool_id=tool_id,
         version=payload.version,
@@ -239,7 +243,7 @@ class ToolDraftTest(ToolInputs):
 async def start_draft_test(payload: ToolDraftTest, request: Request):
   try:
     snapshot = await request.app.state.runtime.lifecycle.accept(
-      request.app.state.runtime.tools.start_draft_test(
+      request.app.state.runtime.tool_library.start_draft_test(
         payload.definition, payload.inputs, payload.tool_id
       )
     )
@@ -251,7 +255,9 @@ async def start_draft_test(payload: ToolDraftTest, request: Request):
 @router.post("/{tool_id}/execute")
 async def execute_tool(tool_id: str, payload: ToolInputs, request: Request):
   return {
-    "data": await request.app.state.runtime.tools.execute_tool(tool_id, payload.inputs)
+    "data": await request.app.state.runtime.tool_library.execute_tool(
+      tool_id, payload.inputs
+    )
   }
 
 
@@ -259,7 +265,7 @@ async def execute_tool(tool_id: str, payload: ToolInputs, request: Request):
 async def start_test(tool_id: str, payload: ToolInputs, request: Request):
   try:
     snapshot = await request.app.state.runtime.lifecycle.accept(
-      request.app.state.runtime.tools.start_test(tool_id, payload.inputs)
+      request.app.state.runtime.tool_library.start_test(tool_id, payload.inputs)
     )
     return {"data": snapshot}
   except (ToolLibraryError, PythonSourceError) as error:
@@ -270,7 +276,7 @@ async def start_test(tool_id: str, payload: ToolInputs, request: Request):
 async def get_test(test_id: str, request: Request, response: Response):
   response.headers["Cache-Control"] = "no-store"
   try:
-    return {"data": request.app.state.runtime.tools.get_test(test_id)}
+    return {"data": request.app.state.runtime.tool_library.get_test(test_id)}
   except (ToolLibraryError, PythonSourceError) as error:
     fail(error)
 
@@ -279,7 +285,7 @@ async def get_test(test_id: str, request: Request, response: Response):
 async def cancel_test(test_id: str, request: Request):
   try:
     snapshot = await request.app.state.runtime.lifecycle.accept(
-      request.app.state.runtime.tools.cancel_test(test_id)
+      request.app.state.runtime.tool_library.cancel_test(test_id)
     )
     return {"data": snapshot}
   except (ToolLibraryError, PythonSourceError) as error:

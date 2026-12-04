@@ -44,6 +44,6 @@
 - Python 默认读取 cwd 下的 config.json；桌面入口传入项目根配置文件的绝对路径。运行时仅保留解析后的 AppConfig，没有保留配置来源路径。见 [app_config.py](../../../packages/harness/shikigen/app_config.py)、[desktop.py](../../../app/desktop.py)、[backend.rs](../../../frontend/src-tauri/src/backend.rs)。
 - AppConfig 与现有 MCP 子模型禁止额外字段；新增工具库字段需要显式扩展模型。现有 `mcp.servers` 按名字保存连接，并在启动时自动装配到当前 Agent，不是本轮工具库的独立连接集合。见 [app_config.py](../../../packages/harness/shikigen/app_config.py)、[composition.py](../../../packages/harness/shikigen/runtime/composition.py)。
 - 配置加载会递归展开完整字符串 `$ENV_NAME`，运行时还会把部分路径变成绝对路径；直接回写 runtime.config 的 model_dump 会改变环境引用和原相对路径。新工具库中直接输入的字符串、schema 与来源数据需要避免被当作环境占位符展开；既有配置保存应基于原始 JSON 文档更新目标分组。
-- 没有配置保存服务、热重载或多文件一致性协议。portalocker 已用于数据库运行锁，但尚未锁配置。新工具保存串行化、原子替换及代码文件一致性仍需实现。见 [runtime_storage_lock.py](../../../packages/harness/shikigen/runtime/runtime_storage_lock.py)。
+- 没有配置保存服务、热重载或多文件一致性协议。portalocker 已用于数据库运行锁，但尚未锁配置。新工具保存串行化、原子替换及代码文件一致性仍需实现。见 [runtime_storage_lock.py](../../../packages/harness/shikigen/persistence/runtime_storage_lock.py)。
 - [.gitignore](../../../.gitignore) 已忽略 config.json，没有忽略 config/ 下的 Python 源码。代码文件的保存/删除和是否作为本地配置排除由后续生命周期方案决定。
 - 桌面 CORS 当前仅允许 GET、POST；如果新 CRUD 使用 PUT/PATCH/DELETE，开发时应同步扩展允许方法。见 [desktop.py](../../../app/desktop.py)。

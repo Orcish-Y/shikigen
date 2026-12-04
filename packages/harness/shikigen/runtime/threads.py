@@ -16,11 +16,15 @@ logger = logging.getLogger(__name__)
 
 class ThreadService:
   def __init__(
-    self, *, store: ChatStore, lifecycle: ApplicationLifecycle, agents: AgentService
+    self,
+    *,
+    store: ChatStore,
+    lifecycle: ApplicationLifecycle,
+    agent_service: AgentService,
   ) -> None:
     self._store = store
     self._lifecycle = lifecycle
-    self._agents = agents
+    self._agent_service = agent_service
 
   async def create_thread(
     self,
@@ -30,15 +34,15 @@ class ThreadService:
     agent_id: str | None = None,
   ) -> str:
     async def create() -> str:
-      async with self._agents.coordinate_execution():
+      async with self._agent_service.coordinate_execution():
         resolved_agent_id = (
           agent_id
           if agent_id is not None
-          else await self._agents.get_default_agent_id()
+          else await self._agent_service.get_default_agent_id()
         )
         if resolved_agent_id is None:
           raise AgentUnavailable("未指定默认智能体，请选择智能体")
-        configuration = await self._agents.resolve_agent(
+        configuration = await self._agent_service.resolve_agent(
           resolved_agent_id, purpose="new_execution"
         )
         thread_id = uuid.uuid4().hex
@@ -52,7 +56,7 @@ class ThreadService:
   async def list_threads(self, *, limit: int, cursor: str | None = None) -> ThreadPage:
     with committed_query():
       try:
-        configurations = await self._agents.get_history_configurations()
+        configurations = await self._agent_service.get_history_configurations()
       except AgentConfigurationUnavailable:
         # 归属 ID 与聊天事实仍可读；名称未知时不猜测或改绑智能体。
         logger.warning("thread_agent_configuration_unavailable")

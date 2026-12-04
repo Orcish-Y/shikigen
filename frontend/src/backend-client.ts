@@ -199,11 +199,11 @@ export class BackendSession {
     }
     return catalog;
   }
-  setDefaultAgent(agentId:string,version:string) {
-    return this.json<AgentCatalog>('/api/agents/default',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({agent_id:agentId,version})});
+  async setDefaultAgent(agentId:string,version:string):Promise<void> {
+    await this.request('/api/agents/default',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({agent_id:agentId,version})});
   }
-  setAgentEnabled(agentId:string,isEnabled:boolean,version:string) {
-    return this.json<AgentCatalog>(`/api/agents/${encodeURIComponent(agentId)}`,{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({is_enabled:isEnabled,version})});
+  async setAgentEnabled(agentId:string,isEnabled:boolean,version:string):Promise<void> {
+    await this.request(`/api/agents/${encodeURIComponent(agentId)}`,{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({is_enabled:isEnabled,version})});
   }
   getAgent(id:string,signal?:AbortSignal) {
     return this.json<AgentDetail>(`/api/agents/${encodeURIComponent(id)}`,{cache:'no-store'},signal);

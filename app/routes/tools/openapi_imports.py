@@ -30,7 +30,7 @@ class OpenApiImport(OpenApiDocument):
 @router.post("/preview")
 async def preview(payload: OpenApiDocument, request: Request):
   try:
-    _, version = await request.app.state.runtime.tools.list_library_tools()
+    _, version = await request.app.state.runtime.tool_library.list_library_tools()
     return {
       "data": await asyncio.to_thread(preview_openapi, payload.document),
       "version": version,
@@ -43,7 +43,7 @@ async def preview(payload: OpenApiDocument, request: Request):
 async def import_tools(payload: OpenApiImport, request: Request):
   try:
     data = await request.app.state.runtime.lifecycle.accept(
-      request.app.state.runtime.tools.import_openapi_tools(
+      request.app.state.runtime.tool_library.import_openapi_tools(
         payload.document, [item.model_dump() for item in payload.tools], payload.version
       )
     )

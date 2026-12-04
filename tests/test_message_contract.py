@@ -31,7 +31,7 @@ from shikigen.persistence import ChatStore
 from shikigen.runtime.composition import open_runtime
 from shikigen.runtime.run_events import RunEventIngestor
 from shikigen.runtime.run_observation import RunObservation
-from shikigen.runtime.runs import RunTransitions
+from shikigen.runtime.run_transitions import RunTransitions
 from sse_fixtures import parse_sse
 
 from app.routes.run import stream_observation
@@ -46,6 +46,7 @@ async def two_round_agent(
   tool_registry,
   system_prompt=None,
   delegation_enabled=True,
+  subagent_tools=None,
 ):
   class TwoRoundModel(ToolModel):
     def _generate(self, messages, stop=None, run_manager=None, **kwargs):
@@ -222,7 +223,7 @@ class MessageContractTests(unittest.IsolatedAsyncioTestCase):
       mcp=McpConfig(),
       storage=StorageConfig(path=str(self.path)),
     )
-    with patch("shikigen.runtime.composition.create_lead_agent", new=two_round_agent):
+    with patch("shikigen.core.agent._create_lead_graph", new=two_round_agent):
       async with open_runtime(config) as runtime:
         thread = await runtime.threads.create_thread()
         histories = []
@@ -274,10 +275,10 @@ class MessageContractTests(unittest.IsolatedAsyncioTestCase):
         )
         agent_id = await runtime.chat_store.get_thread_agent_id(thread)
         assert agent_id is not None
-        configuration = await runtime.agents.resolve_agent(
+        configuration = await runtime.agent_service.resolve_agent(
           agent_id, purpose="new_execution"
         )
-        assembly = await runtime.agents.create_run_agent(configuration)
+        assembly = await runtime.agent_service.create_run_agent(configuration)
         snapshot = await assembly.agent.aget_state(
           {"configurable": {"thread_id": thread}}
         )

@@ -19,6 +19,7 @@
    - **领域词汇优先于泛型词汇**：杜绝使用 `data`, `info`, `item`, `handle`, `process`, `commit` 等模糊通用词，必须使用贴合具体业务生命周期的领域词汇（如 `settle` 表达结算、`invocation` 表达单次本地执行调用、`draft` 表达草稿）。
    - **实体与标识符命名自洽（Entity-ID Semantic Alignment）**：方法名、入参名、字段名与所属实体必须保持单一名词自洽。严禁在操作某一实体（如 `Connection`）的方法、路由和参数中跨概念借用另一实体的名称（例如在 `McpConnection` 相关的增删查验方法或 URL 路径中使用 `server_id` 替代 `connection_id`）。在 MCP 体系中，严格区分配置档案层（`Connection` / `connection_id`）、运行时会话层（`Session` / `session`）与远端服务定义（`server`）。
    - **既有模糊命名的渐进重构（Opportunistic Refactoring）**：若在阅读、修改或排查代码时发现既有代码中存在上述模糊、词性不符或二义性的命名，可以且应当主动重构并修正原代码中的变量名与入参名（如修正混淆的 `commit` / `committed`、将 `server_id` 修正为自洽的 `connection_id`），并在回复中同步说明，保持全库代码与领域语义自洽。
+6. 不要随便修改todo之类的注释。如果没有修改注释相关的内容，也不要修改注释。
 
 ### 实现任务的验证规则
 

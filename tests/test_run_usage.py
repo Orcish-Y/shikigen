@@ -19,7 +19,7 @@ from shikigen.core.subagents import build_task_tool
 from shikigen.core.tool_registry import ToolRegistry
 from shikigen.middleware.goal_middleware import GoalEvaluator, GoalMiddleware
 from shikigen.persistence import ChatStore
-from shikigen.runtime.runs import RunTransitions
+from shikigen.runtime.run_transitions import RunTransitions
 
 
 def reply(text="done", **kwargs):

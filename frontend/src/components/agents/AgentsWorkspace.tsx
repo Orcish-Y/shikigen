@@ -110,7 +110,7 @@ function AgentDetails({agent,isDefault,onOpenToolLibrary}:{agent:AgentPreview;is
         </section>
         <section {...stylex.props(styles.panel)} aria-label="固定子智能体委派">
           <header {...stylex.props(styles.panelHeading)}><h2 {...stylex.props(styles.panelTitle)}>固定子智能体委派</h2></header>
-          <div {...stylex.props(styles.panelBody)}><span>general / bash</span> · {agent.delegation_enabled ? '已开启' : '未开启'}</div>
+          <div {...stylex.props(styles.panelBody)}><span>general / bash</span> · {agent.delegation_enabled ? '已开启' : '未开启'}<p>开启后可使用子类型独立配置的工具，沿用全局审批。</p></div>
         </section>
         <section {...stylex.props(styles.panel)} aria-label="全局运行信息">
           <header {...stylex.props(styles.panelHeading)}><h2 {...stylex.props(styles.panelTitle)}>全局运行信息</h2></header>
@@ -145,7 +145,7 @@ export function AgentsWorkspace({session,onNavigation,onOpenToolLibrary,ref}:{se
   const [reload,setReload]=useState(0);
   const [isListVisible,setIsListVisible]=useState(true);
   const actions=useAgentActions(session,catalog=>setCatalog(catalog));
-  const isActionBlocked=actions.isPending||actions.isResultUnknown;
+  const isActionBlocked=actions.isPending||actions.requiresRefresh;
   useEffect(()=>{
     const controller=new AbortController();
     editorRequestId.current++;

@@ -67,15 +67,17 @@ core/
   mcp_loader.py            # 将启动配置中的 MCP 工具转换为 LangChain BaseTool
 ```
 
-`create_lead_agent()` 与 `open_runtime()` 共用
-`core.tool_assembly.create_agent_tool_registry()` 组装默认工具。
+`open_runtime()` 为工具目录准备内置工具注册表，并向运行时工厂注入工具库。
+工厂使用当前工作区的内置工具和工具库，按智能体保存的引用装配工具。
+直接调用 `create_lead_agent()` 且省略工具引用和注册表时，
+`core.tool_assembly.create_agent_tool_registry()` 会装配内置工具和启动配置中的 MCP 工具。
 `tools/tool_library.py` 负责持久工具的管理、发现与测试协调，并组装
 `tools` 中的执行器和各类型适配器；执行器与适配器不反向依赖 runtime。
 共享定义和执行协议仍归 `contracts`，源码与配置存取仍归 `persistence`。
 迁移后的内部模块直接使用上述路径，不保留旧路径的兼容导出。
 本次目录归属及后续工具票据使用规则见[工具模块布局](docs/wayfinder/tools-workflow/tool-module-layout.md)。
 
-已保存工具可通过 `runtime.tools.get_tool()`、`build_tools()`、`execute_tool()`
+已保存工具可通过 `runtime.tool_library.get_tool()`、`build_tools()`、`execute_tool()`
 按稳定 ID 读取、装配或直接执行；普通消费者不需要创建 Agent 或 Run。
 装配的工具支持同步 `invoke()` 和异步 `ainvoke()`；同步脚本使用
 `shikigen.tools.tool_library.open_sync_tool_library()` 管理后台循环及资源关闭，
@@ -84,7 +86,9 @@ core/
 后续工具开发从[工具库开发指南](docs/wayfinder/tools-workflow/README.md)进入，按主题查当前契约、14 张开发票及验证记录；页面继续参照工具原型。
 
 公共导入 `from shikigen import create_lead_agent, execute_agent_loop` 和
-`from shikigen.runtime import open_runtime` 保持不变。直接引用旧内部模块的代码
+`from shikigen.runtime import open_runtime` 保持不变。
+`create_lead_agent()` 返回 `RunAgentAssembly`，直接调用方通过 `.agent` 获取执行图。
+直接引用旧内部模块的代码
 需改用 `shikigen.core.*` 或 `shikigen.contracts.*`；例如
 `shikigen.loop` 改为 `shikigen.core.loop`，`shikigen.runtime.run_state`
 改为 `shikigen.contracts.runs`，`shikigen.runtime_context` 改为 `shikigen.core.context`。
@@ -126,8 +130,8 @@ Python 调用方通过 `from shikigen.runtime import open_runtime` 打开异步�
 使用 `runtime.threads` 和 `runtime.runs` 操作会话与运行；退出上下文时回收后台任务和存储连接。
 旧的 `app.run` CLI 入口已迁移至 `shikigen.runtime`。
 
-`runtime/runs.py` 中的 `RunService` 负责本地执行协调，`RunTransitions`
-负责创建、结算、取消和审批恢复等持久状态变更。
+`runtime/runs.py` 中的 `RunService` 负责运行请求和执行协调。
+`runtime/run_transitions.py` 中的 `RunTransitions` 负责创建、结算、取消和审批恢复等持久状态变更。
 这些操作通过 `ChatStore.transaction()` 将状态检查、状态更新与相关事件一起提交。
 事件写入统一经过 `runtime/run_events.py`：生命周期操作调用
 `RunEventIngestor.write_in_transaction()` 使用已有事务，完整消息通过

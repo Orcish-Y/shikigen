@@ -81,6 +81,7 @@ class AgentEdit(BaseModel):
   model_name: str | None = None
   is_enabled: bool = True
   tools: list[ToolReference] = Field(default_factory=list)
+  delegation_enabled: bool = False
 
   @field_validator("tools")
   @classmethod

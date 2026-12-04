@@ -13,7 +13,7 @@ from langchain_core.messages import HumanMessage
 from runtime_fixtures import assemble_test_runtime
 from shikigen.app_config import AppConfig, McpConfig, ModelConfig
 from shikigen.persistence import ChatStore
-from shikigen.runtime.runs import RunTransitions
+from shikigen.runtime.run_transitions import RunTransitions
 from sse_fixtures import parse_sse_frames
 from test_loop import MessageAgent
 

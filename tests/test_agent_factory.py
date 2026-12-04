@@ -13,6 +13,7 @@ from shikigen.app_config import (
   SubagentConfig,
   SubagentsConfig,
 )
+from shikigen.contracts.tool_catalog import ToolReference
 from shikigen.core.agent import create_lead_agent
 from shikigen.core.subagents import build_task_tool
 from shikigen.core.tool_assembly import create_builtin_registry
@@ -93,7 +94,7 @@ class AgentFactoryTests(unittest.IsolatedAsyncioTestCase):
 
     make_model.assert_called_once_with(model_config)
     load_tools.assert_awaited_once_with(mcp)
-    self.assertIs(result, make_agent.return_value)
+    self.assertIs(result.agent, make_agent.return_value)
     self.assertIs(make_agent.call_args.kwargs["model"], model)
     self.assertEqual(
       [t.name for t in make_agent.call_args.kwargs["tools"]],
@@ -136,7 +137,10 @@ class AgentFactoryTests(unittest.IsolatedAsyncioTestCase):
     policy = SubagentsConfig(
       general=SubagentConfig(tools=[]),
       bash=SubagentConfig(
-        tools=["bash", "write_file", "web_search", "task"],
+        tools=[
+          ToolReference(catalog="runtime", id=tool_id, name=tool_id)
+          for tool_id in ("bash", "write_file", "web_search", "task")
+        ],
         disallowed_tools=["write_file"],
       ),
     )
@@ -157,7 +161,15 @@ class AgentFactoryTests(unittest.IsolatedAsyncioTestCase):
       task = build_task_tool(
         model,
         registry,
-        subagents=SubagentsConfig(general=SubagentConfig(tools=["missing_mcp_tool"])),
+        subagents=SubagentsConfig(
+          general=SubagentConfig(
+            tools=[
+              ToolReference(
+                catalog="runtime", id="missing_mcp_tool", name="missing_mcp_tool"
+              )
+            ]
+          )
+        ),
       )
     self.assertIn("missing_mcp_tool", " ".join(logs.output))
     child = AsyncMock()

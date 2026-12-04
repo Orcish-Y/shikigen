@@ -45,7 +45,7 @@ def connection_schema(settings: type[McpStdioSettings | McpStreamableHttpSetting
 async def list_connections(request: Request, response: Response):
   response.headers["Cache-Control"] = "no-store"
   try:
-    data, version = await request.app.state.runtime.tools.list_mcp_connections()
+    data, version = await request.app.state.runtime.tool_library.list_mcp_connections()
     return {"data": data, "version": version}
   except ToolLibraryError as error:
     fail(error)
@@ -55,7 +55,7 @@ async def list_connections(request: Request, response: Response):
 async def get_connection(connection_id: str, request: Request, response: Response):
   response.headers["Cache-Control"] = "no-store"
   try:
-    data, version = await request.app.state.runtime.tools.get_mcp_connection(
+    data, version = await request.app.state.runtime.tool_library.get_mcp_connection(
       connection_id
     )
     return {"data": data, "version": version}
@@ -67,7 +67,7 @@ async def get_connection(connection_id: str, request: Request, response: Respons
 async def create_connection(payload: dict, request: Request):
   try:
     connection_id = await request.app.state.runtime.lifecycle.accept(
-      request.app.state.runtime.tools.save_mcp_connection(payload)
+      request.app.state.runtime.tool_library.save_mcp_connection(payload)
     )
     return {"data": {"id": connection_id}}
   except ToolLibraryError as error:
@@ -91,7 +91,7 @@ async def delete_connection(
 ):
   try:
     await request.app.state.runtime.lifecycle.accept(
-      request.app.state.runtime.tools.delete_mcp_connection(
+      request.app.state.runtime.tool_library.delete_mcp_connection(
         connection_id, payload.version
       )
     )
@@ -104,7 +104,7 @@ async def delete_connection(
 async def test_connection(connection_id: str, request: Request):
   try:
     data = await request.app.state.runtime.lifecycle.accept(
-      request.app.state.runtime.tools.inspect_mcp_connection(
+      request.app.state.runtime.tool_library.inspect_mcp_connection(
         connection_id, discover=False
       )
     )
@@ -117,7 +117,7 @@ async def test_connection(connection_id: str, request: Request):
 async def discover_tools(connection_id: str, request: Request):
   try:
     data = await request.app.state.runtime.lifecycle.accept(
-      request.app.state.runtime.tools.inspect_mcp_connection(
+      request.app.state.runtime.tool_library.inspect_mcp_connection(
         connection_id, discover=True
       )
     )
@@ -142,7 +142,7 @@ class DiscoveryImport(BaseModel):
 async def import_tools(connection_id: str, payload: DiscoveryImport, request: Request):
   try:
     data = await request.app.state.runtime.lifecycle.accept(
-      request.app.state.runtime.tools.import_mcp_tools(
+      request.app.state.runtime.tool_library.import_mcp_tools(
         connection_id,
         payload.discovery_id,
         [tool.model_dump() for tool in payload.tools],
@@ -159,7 +159,7 @@ async def update_connection(
 ):
   try:
     await request.app.state.runtime.lifecycle.accept(
-      request.app.state.runtime.tools.save_mcp_connection(
+      request.app.state.runtime.tool_library.save_mcp_connection(
         payload.definition, connection_id=connection_id, version=payload.version
       )
     )

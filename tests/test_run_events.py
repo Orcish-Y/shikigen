@@ -12,7 +12,7 @@ from shikigen.app_config import AppConfig, McpConfig, ModelConfig, StorageConfig
 from shikigen.core.stream import Stream
 from shikigen.runtime.composition import open_runtime
 from shikigen.runtime.run_events import RunEventIngestor
-from shikigen.runtime.runs import RunTransitions
+from shikigen.runtime.run_transitions import RunTransitions
 
 
 class RunEventTests(unittest.IsolatedAsyncioTestCase):
@@ -41,9 +41,7 @@ class RunEventTests(unittest.IsolatedAsyncioTestCase):
         observed.append(data)
       return original(stream, event, data)
 
-    with patch(
-      "shikigen.runtime.composition.create_lead_agent", new=deterministic_agent
-    ):
+    with patch("shikigen.core.agent._create_lead_graph", new=deterministic_agent):
       async with open_runtime(self.config) as runtime:
         thread = await runtime.threads.create_thread()
         with patch.object(Stream, "publish", publish):
@@ -76,9 +74,7 @@ class RunEventTests(unittest.IsolatedAsyncioTestCase):
             raise OSError("broadcast unavailable")
           return original(stream, event, data)
 
-        with patch(
-          "shikigen.runtime.composition.create_lead_agent", new=deterministic_agent
-        ):
+        with patch("shikigen.core.agent._create_lead_graph", new=deterministic_agent):
           async with open_runtime(self.config) as runtime:
             thread = await runtime.threads.create_thread()
             with (
@@ -96,9 +92,7 @@ class RunEventTests(unittest.IsolatedAsyncioTestCase):
             )
             self.assertFalse(any(e.event == "error" for e in events))
             self.assertIsNone(runtime.executions.get(thread, execution.run_id))
-        with patch(
-          "shikigen.runtime.composition.create_lead_agent", new=deterministic_agent
-        ):
+        with patch("shikigen.core.agent._create_lead_graph", new=deterministic_agent):
           async with open_runtime(self.config) as reopened:
             self.assertEqual(
               await reopened.runs.list_run_events(thread, execution.run_id), facts
@@ -113,9 +107,7 @@ class RunEventTests(unittest.IsolatedAsyncioTestCase):
         raise OSError("observer disconnected")
       return original(stream, event, data)
 
-    with patch(
-      "shikigen.runtime.composition.create_lead_agent", new=deterministic_agent
-    ):
+    with patch("shikigen.core.agent._create_lead_graph", new=deterministic_agent):
       async with open_runtime(self.config) as runtime:
         thread = await runtime.threads.create_thread()
         with (
@@ -132,9 +124,7 @@ class RunEventTests(unittest.IsolatedAsyncioTestCase):
         )
 
   async def test_message_write_failure_does_not_publish_candidate_message(self):
-    with patch(
-      "shikigen.runtime.composition.create_lead_agent", new=deterministic_agent
-    ):
+    with patch("shikigen.core.agent._create_lead_graph", new=deterministic_agent):
       async with open_runtime(self.config) as runtime:
         thread = await runtime.threads.create_thread()
         with patch.object(
@@ -161,9 +151,7 @@ class RunEventTests(unittest.IsolatedAsyncioTestCase):
         raise RuntimeError("notification unavailable")
       return original(stream, event, data)
 
-    with patch(
-      "shikigen.runtime.composition.create_lead_agent", new=deterministic_agent
-    ):
+    with patch("shikigen.core.agent._create_lead_graph", new=deterministic_agent):
       async with open_runtime(self.config) as runtime:
         thread = await runtime.threads.create_thread()
         with (
@@ -192,9 +180,7 @@ class RunEventTests(unittest.IsolatedAsyncioTestCase):
     from shikigen.contracts.runs import MessageConflict
     from shikigen.core.execution import RunExecution
 
-    with patch(
-      "shikigen.runtime.composition.create_lead_agent", new=deterministic_agent
-    ):
+    with patch("shikigen.core.agent._create_lead_graph", new=deterministic_agent):
       async with open_runtime(self.config) as runtime:
         thread = await runtime.threads.create_thread()
         await RunTransitions(runtime.chat_store).create_run(

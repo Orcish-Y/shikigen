@@ -18,8 +18,8 @@ from runtime_fixtures import assemble_test_runtime
 from shikigen.app_config import AppConfig, McpConfig, ModelConfig
 from shikigen.contracts.messages import message_content, normalize_message
 from shikigen.contracts.runs import MessageConflict, RecoveryUnavailable
+from shikigen.core.agent_assembly import RunAgentAssembly
 from shikigen.persistence import ChatStore
-from shikigen.runtime.agents import RunAgentAssembly
 
 from app.server import app
 
@@ -262,7 +262,7 @@ class CancelPartialMessageTests(unittest.IsolatedAsyncioTestCase):
       return stream()
 
     self.graph.astream_events = replay
-    self.runtime.agents.create_run_agent.return_value = RunAgentAssembly(
+    self.runtime.agent_service.create_run_agent.return_value = RunAgentAssembly(
       agent=self.graph, tool_bindings={}
     )
     next_run = await self.runtime.runs.start_run(self.thread, "下一任务")

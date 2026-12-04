@@ -53,7 +53,7 @@ with ExitStack() as stack:
   stack.enter_context(patch("socket.socket.bind", new=bind))
   stack.enter_context(
     patch(
-      "shikigen.runtime.composition.create_lead_agent",
+      "shikigen.core.agent._create_lead_graph",
       new=agent,
     )
   )

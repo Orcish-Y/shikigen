@@ -17,7 +17,7 @@ from shikigen.core.execution import (
 from shikigen.persistence import ChatStore
 from shikigen.runtime.run_events import RunEventIngestor
 from shikigen.runtime.run_observation import RunObservation
-from shikigen.runtime.runs import RunTransitions
+from shikigen.runtime.run_transitions import RunTransitions
 from test_loop import MessageAgent
 
 
@@ -181,7 +181,7 @@ class ObservationTests(unittest.IsolatedAsyncioTestCase):
     )
 
   async def test_real_execution_reconnect_never_calls_graph_again(self):
-    agent = self.runtime.agents.create_run_agent.return_value.agent
+    agent = self.runtime.agent_service.create_run_agent.return_value.agent
     with patch.object(agent, "astream_events", wraps=agent.astream_events) as calls:
       execution = await self.runtime.runs.start_run(self.thread, "hi")
       observation = await self.runtime.runs.observe_run(self.thread, execution.run_id)

@@ -36,7 +36,7 @@ async def main():
     mcp=McpConfig(),
     storage={"path": path},
   )
-  with patch("shikigen.runtime.composition.create_lead_agent", new=deterministic_agent):
+  with patch("shikigen.core.agent._create_lead_graph", new=deterministic_agent):
     async with open_runtime(config) as runtime:
       thread = await runtime.threads.create_thread()
       execution = await runtime.runs.start_run(thread, "1 + 2")
@@ -53,7 +53,7 @@ async def main():
       assert [m["content"]["type"] for m in messages] == ["human", "ai", "tool", "ai"]
       assert messages[-1]["content"]["content"] == "3"
       assert runtime.executions.get(thread, execution.run_id) is None
-  with patch("shikigen.runtime.composition.create_lead_agent", new=deterministic_agent):
+  with patch("shikigen.core.agent._create_lead_graph", new=deterministic_agent):
     async with open_runtime(config) as runtime:
       observation = await runtime.runs.observe_run(thread, execution.run_id)
       facts = [event.data async for event in observation]
@@ -94,14 +94,14 @@ async def main():
     )
 
   # 关闭全部资源后，重新装配相同 Graph，从 SQLite 中的准确暂停位置恢复。
-  with patch("shikigen.runtime.composition.create_lead_agent", new=approval_agent):
+  with patch("shikigen.core.agent._create_lead_graph", new=approval_agent):
     async with open_runtime(config) as runtime:
       thread = await runtime.threads.create_thread()
       execution = await runtime.runs.start_run(thread, "approval")
       assert (await runtime.runs.wait_run(execution))["status"] == "interrupted"
       facts = await runtime.runs.list_run_events(thread, execution.run_id)
       pending = facts[-2]["content"]["interrupts"]
-  with patch("shikigen.runtime.composition.create_lead_agent", new=approval_agent):
+  with patch("shikigen.core.agent._create_lead_graph", new=approval_agent):
     async with open_runtime(config) as runtime:
       resumed = await runtime.runs.resume_run(
         thread,
@@ -117,7 +117,7 @@ async def main():
       assert messages[0]["content"]["content"] == "approval"
       assert messages[-1]["content"]["content"] == "approved"
       assert effect_path.read_text() == "approved"
-  with patch("shikigen.runtime.composition.create_lead_agent", new=approval_agent):
+  with patch("shikigen.core.agent._create_lead_graph", new=approval_agent):
     async with open_runtime(config) as runtime:
       thread = await runtime.threads.create_thread()
       paused = await runtime.runs.start_run(thread, "cancel approval")

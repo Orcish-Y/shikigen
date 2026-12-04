@@ -10,11 +10,17 @@
   },
   "subagents": {
     "general": {
+      "model_name": null,
       "tools": null,
       "disallowed_tools": ["write_file", "bash"]
     },
     "bash": {
-      "tools": ["read_file", "list_dir", "grep"]
+      "model_name": null,
+      "tools": [
+        {"catalog": "runtime", "id": "read_file", "name": "read_file"},
+        {"catalog": "runtime", "id": "list_dir", "name": "list_dir"},
+        {"catalog": "runtime", "id": "grep", "name": "grep"}
+      ]
     }
   },
   "mcp": {

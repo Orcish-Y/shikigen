@@ -55,9 +55,11 @@ class AgentAvailabilityApiTests(AgentApiFixture):
         (await client.get("/api/agents/builtin-assistant")).json(), agent_snapshot
       )
       default_response = await self.set_default(client, agent_id)
-      self.assertEqual(default_response.status_code, 200, default_response.text)
+      self.assertEqual(default_response.status_code, 204, default_response.text)
+      self.assertEqual(default_response.content, b"")
       disable_response = await self.set_enabled(client, "builtin-assistant", False)
-      self.assertEqual(disable_response.status_code, 200, disable_response.text)
+      self.assertEqual(disable_response.status_code, 204, disable_response.text)
+      self.assertEqual(disable_response.content, b"")
       catalog = (await client.get("/api/agents")).json()
       self.assertEqual(catalog["default_agent_id"], agent_id)
       self.assertFalse(
@@ -84,7 +86,7 @@ class AgentAvailabilityApiTests(AgentApiFixture):
       )
       history = (await client.get(f"/api/threads/{thread_id}/messages")).json()
       self.assertEqual(
-        (await self.set_enabled(client, agent_id, False)).status_code, 200
+        (await self.set_enabled(client, agent_id, False)).status_code, 204
       )
       self.assertEqual(
         (await client.post("/api/threads", json={"agent_id": agent_id})).status_code,
@@ -99,9 +101,9 @@ class AgentAvailabilityApiTests(AgentApiFixture):
       )
       self.assertEqual((await self.set_default(client, agent_id)).status_code, 409)
       self.assertEqual(
-        (await self.set_enabled(client, agent_id, True)).status_code, 200
+        (await self.set_enabled(client, agent_id, True)).status_code, 204
       )
-      self.assertEqual((await self.set_default(client, agent_id)).status_code, 200)
+      self.assertEqual((await self.set_default(client, agent_id)).status_code, 204)
       thread_id = (await client.post("/api/threads")).json()["thread_id"]
       threads = (await client.get("/api/threads?limit=20")).json()["data"]
       self.assertEqual(
@@ -122,7 +124,7 @@ class AgentAvailabilityApiTests(AgentApiFixture):
           json={"is_enabled": False, "version": catalog["version"]},
         ),
       )
-      self.assertEqual(sorted(r.status_code for r in responses), [200, 409])
+      self.assertEqual(sorted(r.status_code for r in responses), [204, 409])
       agent_snapshot = (await client.get("/api/agents")).json()
       default_agent = next(
         a
@@ -155,7 +157,7 @@ class AgentAvailabilityApiTests(AgentApiFixture):
         disable_response = await asyncio.wait_for(
           self.set_enabled(client, agent_id, False), 5
         )
-        self.assertEqual(disable_response.status_code, 200, disable_response.text)
+        self.assertEqual(disable_response.status_code, 204, disable_response.text)
       finally:
         release_event.set()
       response = await asyncio.wait_for(execution, 5)
@@ -205,7 +207,7 @@ class AgentAvailabilityApiTests(AgentApiFixture):
           self.assertEqual(frames[-1]["data"]["status"], "interrupted")
           run_id = frames[0]["data"]["run_id"]
           self.assertEqual(
-            (await self.set_enabled(client, agent_id, False)).status_code, 200
+            (await self.set_enabled(client, agent_id, False)).status_code, 204
           )
           if decision == "approve":
             approval_request = next(
@@ -228,7 +230,7 @@ class AgentAvailabilityApiTests(AgentApiFixture):
             ).json()
             self.assertEqual(snapshot["data"]["status"], "interrupted")
             self.assertEqual(
-              (await self.set_enabled(client, agent_id, True)).status_code, 200
+              (await self.set_enabled(client, agent_id, True)).status_code, 204
             )
             response = await client.post(approval_path, json=decisions)
             self.assertEqual(response.status_code, 200, response.text)
@@ -300,7 +302,7 @@ class AgentAvailabilityApiTests(AgentApiFixture):
             self.assertEqual(
               acceptance_response.status_code, 200, acceptance_response.text
             )
-            self.assertEqual(disable_response.status_code, 200, disable_response.text)
+            self.assertEqual(disable_response.status_code, 204, disable_response.text)
             if operation == "run":
               self.assertEqual(
                 parse_sse_frames(acceptance_response.text)[-1]["data"]["status"],
@@ -345,7 +347,7 @@ class AgentAvailabilityApiTests(AgentApiFixture):
         200,
       )
       self.assertEqual(
-        (await self.set_enabled(client, "builtin-assistant", False)).status_code, 200
+        (await self.set_enabled(client, "builtin-assistant", False)).status_code, 204
       )
     async with self.client() as client:
       catalog = (await client.get("/api/agents")).json()

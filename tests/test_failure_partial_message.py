@@ -18,14 +18,14 @@ from shikigen.app_config import AppConfig, McpConfig, ModelConfig
 from shikigen.checkpoint.reader import read_checkpoint
 from shikigen.contracts.messages import message_content
 from shikigen.contracts.runs import RecoveryUnavailable
+from shikigen.core.agent_assembly import RunAgentAssembly
 from shikigen.core.execution import ExecutionOutcome, ExecutionReason
 from shikigen.core.loop import execute_agent_loop
 from shikigen.persistence import ChatStore
-from shikigen.runtime.agents import RunAgentAssembly
-from shikigen.runtime.run_checkpoint_consistency import (
+from shikigen.runtime.run_consistency import (
   validate_run_checkpoint_consistency,
 )
-from shikigen.runtime.runs import RunTransitions
+from shikigen.runtime.run_transitions import RunTransitions
 from test_cancel_partial_message import PausingGraph
 
 from app.server import app
@@ -273,7 +273,7 @@ class FailurePartialMessageTests(unittest.IsolatedAsyncioTestCase):
 
   async def test_interrupted_is_not_failed_partial_save(self):
     paused = PausingGraph(pause=True)
-    self.runtime.agents.create_run_agent.return_value = RunAgentAssembly(
+    self.runtime.agent_service.create_run_agent.return_value = RunAgentAssembly(
       agent=paused, tool_bindings={}
     )
     execution = await self.runtime.runs.start_run(self.thread, "审批")

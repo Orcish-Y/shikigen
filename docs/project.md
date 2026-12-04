@@ -13,11 +13,15 @@
 | 模块 | 职责与 API |
 | --- | --- |
 | [装配](../packages/harness/shikigen/runtime/composition.py) | `open_runtime()` 装配依赖、启动恢复并管理关闭；HTTP / Python / CLI 共用 |
-| [Run 服务](../packages/harness/shikigen/runtime/runs.py) | `RunService` 创建、等待、查询、观察、恢复、取消；`RunTransitions` 主持结算／取消事务及状态转换 |
+| [Run 服务](../packages/harness/shikigen/runtime/runs.py) | `RunService` 接收运行请求，提供等待、查询、观察、恢复和取消接口 |
+| [Run 状态转换](../packages/harness/shikigen/runtime/run_transitions.py) | `RunTransitions` 在事务内提交 Run 状态、消息和事件 |
 | [本地执行协调](../packages/harness/shikigen/runtime/run_execution.py) | `RunExecutionCoordinator` 统一启动接线、启动失败结算、取消与结算后的发布、等待及资源回收 |
 | [Graph 适配](../packages/harness/shikigen/core/graph_events.py) | `GraphEventAdapter` 转换根图预览与完整消息候选，不访问存储 |
 | [事件接入](../packages/harness/shikigen/runtime/run_events.py) | `RunEventIngestor` 预留 seq、接入消息、锁定缓冲及提交后发布；`RunMessageBuffer` 提供事务内正文写入能力 |
 | [存储](../packages/harness/shikigen/persistence/chat_store.py) | `ChatStore.transaction()` 与组合 stores 负责事务、约束和查询 |
+| [存储所有权](../packages/harness/shikigen/persistence/runtime_storage_lock.py) | 打开 Runtime 存储前校验本地路径并获取进程级排他锁 |
+| [工作区资源](../packages/harness/shikigen/workspace.py) | 解析工作区文件、校验资源版本、读取图片。HTTP 状态码由 [工作区路由](../app/routes/workspace.py) 映射 |
+| [智能体预览](../packages/harness/shikigen/runtime/agent_previews.py) | 将保存的智能体配置与最新工具目录组装成管理页面的列表和详情 |
 | [HTTP](../app/routes/run.py) / [SSE](../app/run_contract.py) | 请求校验、错误映射、编码和订阅释放，不自行编排 Graph 或事务 |
 
 harness 不依赖 app 或 FastAPI。完整消息沿 Loop → Adapter → Ingestor 接入，不使用持久化 middleware。
@@ -27,6 +31,12 @@ checkpoint 由 Graph 与注入的 saver 管理；工厂不隐式创建 checkpoin
 沿用主工具集合，显式空集合保持为空；`excluding()` 返回新容器但共享工具实例。
 工具白名单／排除策略由应用配置决定，通用 task 仅另外禁止递归 task。
 仅排除 write_file、bash 不代表后来加入的 MCP 工具也受到副作用限制。
+
+2026-11-16 固定委派：general／bash 已接通子模型覆盖、独立工具、同等审批及精确恢复，取消等待实际工具退出；
+配置、生效时点、checkpoint身份及SDK依赖限制见[实现记录](wayfinder/agent-management/fixed-subagent-implementation.md)。本轮接口约束、下一轮已保存智能体委派的装配、
+执行归属、审批恢复及升级检查，见[智能体委派扩展指南](wayfinder/agent-management/delegation-extension-guide.md)。
+已保存智能体委派与有界多层委派合入[下一轮需求](../.scratch/agent-delegation/PRD.md)，当前不实现递归调度。
+该指南区分现状与待实现设计，不表示已支持将用户创建的智能体作为委派目标。
 
 ## 运行接口与资源生命周期
 
@@ -260,7 +270,7 @@ Run 与 invocation、保存中止正文、状态、事件和用量。事务内�
 `checkpoint/reader.py` 读取 checkpoint，并合并快照与 pending writes 中的消息。
 `checkpoint/finalization.py` 使用这些消息补齐工具结果、清除调度状态，
 通过 SDK 写新快照，不访问业务历史。删除 `CheckpointStore` 与外层共享事务适配。
-执行收尾、取消、恢复入口及下一轮开始前的检查显式组合两类校验：
+执行收尾、取消、恢复和开始下一轮时，分别调用 [Run 一致性模块](../packages/harness/shikigen/runtime/run_consistency.py) 中的两类检查。
 `validate_run_event_consistency` 检查 Run 终态与生命周期事件、审批结束状态，
 不访问 checkpoint，差异抛 `RunEventMismatch`；
 `validate_run_checkpoint_consistency` 比较 Run 与 checkpoint 的结束标记、消息身份与结果、
@@ -328,6 +338,7 @@ HTTP 已由 JSONL 改为 SSE，删除 output_index、旧完成事件及 v2 版�
 - [ ] 增量重连：先定义提交进度与缓存裁剪关系，再提供 cursor。
 - [ ] 多 worker：先实现执行 owner、租约和跨进程事件传递，再调整执行丢失判断。
 - [ ] 崩溃自动续跑：先定义恢复意图、可重放节点和工具副作用幂等。
+- [ ] 已保存智能体委派与有界多层委派：同一[后续需求](../.scratch/agent-delegation/PRD.md)确认目标许可、最大深度、预算及上下文规则；允许目标拥有父未挂载的工具，沿[扩展指南](wayfinder/agent-management/delegation-extension-guide.md)复用按执行者审批、从根恢复及整树取消，不与后台子会话混同。
 - [ ] 后台子 Agent：定义独立身份、历史、通信、取消和恢复；当前 task 等待子 Agent 返回。
 
 ## 验证入口

@@ -18,11 +18,9 @@ from shikigen.app_config import AppConfig, McpConfig, ModelConfig
 from shikigen.contracts.runs import RunNotFound, RunStatus
 from shikigen.core.execution import ExecutionOutcome, ExecutionReason
 from shikigen.persistence import ChatStore
-from shikigen.runtime.run_checkpoint_consistency import (
-  validate_run_checkpoint_consistency,
-)
-from shikigen.runtime.run_event_consistency import (
+from shikigen.runtime.run_consistency import (
   RunEventMismatch,
+  validate_run_checkpoint_consistency,
   validate_run_event_consistency,
 )
 from shikigen.runtime.run_execution import RunExecutionCoordinator
@@ -290,9 +288,9 @@ class RunEventConsistencyTests(unittest.IsolatedAsyncioTestCase):
     with (
       patch.object(app.state, "runtime", self.runtime, create=True),
       patch.object(
-        self.runtime.agents,
+        self.runtime.agent_service,
         "create_run_agent",
-        wraps=self.runtime.agents.create_run_agent,
+        wraps=self.runtime.agent_service.create_run_agent,
       ) as create_agent,
     ):
       async with httpx.AsyncClient(

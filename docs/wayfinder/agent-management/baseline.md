@@ -33,7 +33,7 @@
 - 模型与应用配置：`packages/harness/shikigen/app_config.py:19`、`:65`、`:76`、`:114`；模型创建：`packages/harness/shikigen/core/model.py:6`。
 - 提示词、工具和 middleware：`packages/harness/shikigen/core/agent.py:25`、`:57`、`:63`、`:74`；默认 Runtime 组装：`packages/harness/shikigen/runtime/composition.py:102`。
 - 内置／旧 MCP 工具：`packages/harness/shikigen/core/tool_assembly.py:17`、`:30`。
-- 工作目录：`packages/harness/shikigen/tools/builtin/filesystem.py:9`；`packages/harness/shikigen/runtime/workspace_resources.py:65`；全局资源接口：`app/routes/workspace.py:10`、`:26`。
+- 工作目录：`packages/harness/shikigen/tools/builtin/filesystem.py:9`；工作区资源当前位于 [workspace.py](../../../packages/harness/shikigen/workspace.py)，全局资源接口见 [workspace 路由](../../../app/routes/workspace.py)。
 - 审批：`packages/harness/shikigen/core/approval.py:16`、`:22`；Goal：`packages/harness/shikigen/middleware/goal_middleware.py:72`、`:84`、`:175`。
 - 子 Agent 工具筛选、创建、调用：`packages/harness/shikigen/core/subagents.py:15`、`:68`、`:77`、`:89`。
 - checkpoint：`packages/harness/shikigen/checkpoint/provider.py:13`；产品表：`packages/harness/shikigen/persistence/schema.py:5`。

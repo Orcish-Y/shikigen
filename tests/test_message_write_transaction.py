@@ -20,7 +20,7 @@ from shikigen.core.execution import (
 )
 from shikigen.persistence import ChatStore
 from shikigen.runtime.run_events import RunEventIngestor
-from shikigen.runtime.runs import RunTransitions
+from shikigen.runtime.run_transitions import RunTransitions
 from test_failure_partial_message import FailureGraph
 
 

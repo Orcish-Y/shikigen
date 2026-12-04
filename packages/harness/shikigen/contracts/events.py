@@ -23,6 +23,17 @@ class CheckpointConfig(StrictModel):
   configurable: CheckpointCoordinate
 
 
+class DelegationCall(StrictModel):
+  tool_call_id: Identity
+  agent_type: Literal["general", "bash"]
+
+
+class DelegatedApproval(StrictModel):
+  path: Annotated[list[DelegationCall], Field(min_length=1)]
+  parent_checkpoint: CheckpointConfig
+  checkpoint: CheckpointConfig
+
+
 class PendingInterrupt(StrictModel):
   id: Identity
   namespace: str

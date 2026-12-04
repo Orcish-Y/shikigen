@@ -4,6 +4,7 @@ import logging
 from collections.abc import AsyncGenerator
 from contextlib import AsyncExitStack, asynccontextmanager
 from dataclasses import dataclass
+from functools import partial
 from pathlib import Path
 
 from langgraph.checkpoint.base import BaseCheckpointSaver
@@ -17,16 +18,17 @@ from shikigen.core.tool_assembly import create_builtin_registry
 from shikigen.core.tool_registry import ToolRegistry
 from shikigen.persistence.agent_store import AgentStore
 from shikigen.persistence.chat_store import ChatStore, open_chat_store
+from shikigen.persistence.runtime_storage_lock import hold_runtime_storage_lock
 from shikigen.runtime.agents import AgentService
 from shikigen.runtime.lifecycle import ApplicationLifecycle
 from shikigen.runtime.run_events import RunEventIngestor
 from shikigen.runtime.run_execution import RunExecutionCoordinator
-from shikigen.runtime.runs import RunService, RunTransitions
-from shikigen.runtime.runtime_storage_lock import hold_runtime_storage_lock
+from shikigen.runtime.run_transitions import RunTransitions
+from shikigen.runtime.runs import RunService
 from shikigen.runtime.threads import ThreadService
-from shikigen.runtime.workspace_resources import WorkspaceResources
 from shikigen.tools.catalog import ToolCatalog
 from shikigen.tools.tool_library import ToolLibrary
+from shikigen.workspace import WorkspaceResources
 
 logger = logging.getLogger(__name__)
 
@@ -43,19 +45,19 @@ class Runtime:
   threads: ThreadService
   runs: RunService
   resources: WorkspaceResources
-  tools: ToolLibrary
+  tool_library: ToolLibrary
   tool_catalog: ToolCatalog
-  agents: AgentService
+  agent_service: AgentService
 
   async def prepare_startup(self) -> None:
     """启动时校验配置、补齐历史归属并清理工具文件；业务查询不承担这些写入。"""
     try:
-      await self.agents.get_history_configurations()
+      await self.agent_service.get_history_configurations()
     except AgentConfigurationUnavailable:
       logger.warning("agent_configuration_unavailable_at_startup")
     else:
       await self.chat_store.bind_unassigned_threads(BUILTIN_AGENT_ID)
-    await self.tools.cleanup_unused_python_sources()
+    await self.tool_library.cleanup_unused_python_sources()
 
 
 def assemble_runtime(
@@ -73,22 +75,25 @@ def assemble_runtime(
   coordinator = RunExecutionCoordinator(
     executions, transitions, ingestor, store=chat_store, checkpointer=checkpointer
   )
-  tools = ToolLibrary(config.source_path)
-  tool_registry = (
+  tool_library = ToolLibrary(config.source_path)
+  catalog_tool_registry = (
     tool_registry
     if tool_registry is not None
     else create_builtin_registry(config.workspace_root)
   )
-  tool_catalog = ToolCatalog(tool_registry, tools)
-  lifecycle = ApplicationLifecycle(coordinator, background_shutdown=tools.shutdown)
-  agents = AgentService(
-    AgentStore(config),
-    config,
-    tool_registry=tool_registry,
-    tool_library=tools,
-    tool_catalog=tool_catalog,
-    graph_factory=create_lead_agent,
-    checkpointer=checkpointer,
+  tool_catalog = ToolCatalog(catalog_tool_registry, tool_library)
+  lifecycle = ApplicationLifecycle(
+    coordinator, background_shutdown=tool_library.shutdown
+  )
+  agent_service = AgentService(
+    store=AgentStore(config),
+    config=config,
+    run_agent_factory=partial(
+      create_lead_agent,
+      tool_library=tool_library,
+      checkpointer=checkpointer,
+      **({"tool_registry": tool_registry} if tool_registry is not None else {}),
+    ),
   )
   return Runtime(
     config=config,
@@ -96,20 +101,22 @@ def assemble_runtime(
     chat_store=chat_store,
     executions=executions,
     lifecycle=lifecycle,
-    tools=tools,
+    tool_library=tool_library,
     tool_catalog=tool_catalog,
-    agents=agents,
+    agent_service=agent_service,
     resources=resources
     if resources is not None
     else WorkspaceResources(config.workspace_root),
-    threads=ThreadService(store=chat_store, lifecycle=lifecycle, agents=agents),
+    threads=ThreadService(
+      store=chat_store, lifecycle=lifecycle, agent_service=agent_service
+    ),
     runs=RunService(
       store=chat_store,
       executions=executions,
       lifecycle=lifecycle,
       transitions=transitions,
       coordinator=coordinator,
-      agents=agents,
+      agent_service=agent_service,
       checkpointer=checkpointer,
     ),
   )
@@ -119,7 +126,7 @@ def assemble_runtime(
 async def open_runtime(
   config: AppConfig | None = None,
 ) -> AsyncGenerator[Runtime]:
-  """使用项目 Agent 工厂装配工具、审批和 Runtime，并管理资源生命周期。"""
+  """打开 Runtime 的共享资源，检查待恢复的 Run，退出时释放资源。"""
   app_config = (
     config if config is not None else load_app_config(defer_library_validation=True)
   )
@@ -131,13 +138,11 @@ async def open_runtime(
       open_chat_store(Path(app_config.storage.path).expanduser())
     )
     checkpointer = await stack.enter_async_context(make_checkpointer(app_config))
-    tool_registry = create_builtin_registry(app_config.workspace_root)
     runtime = assemble_runtime(
       config=app_config,
       chat_store=store,
       checkpointer=checkpointer,
       resources=resources,
-      tool_registry=tool_registry,
     )
     try:
       await runtime.prepare_startup()

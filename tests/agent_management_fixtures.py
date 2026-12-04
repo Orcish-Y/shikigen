@@ -82,6 +82,7 @@ class AgentApiFixture(unittest.IsolatedAsyncioTestCase):
         "model_name",
         "is_enabled",
         "tools",
+        "delegation_enabled",
       }
     }
     draft.update(changes)

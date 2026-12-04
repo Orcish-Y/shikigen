@@ -5,7 +5,7 @@ from pathlib import Path
 from langchain_core.messages import HumanMessage
 from shikigen.core.execution import ExecutionOutcome, ExecutionReason
 from shikigen.persistence import ChatStore
-from shikigen.runtime.runs import RunTransitions
+from shikigen.runtime.run_transitions import RunTransitions
 
 
 class ChatStoreTests(unittest.IsolatedAsyncioTestCase):

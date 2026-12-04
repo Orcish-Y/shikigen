@@ -6,6 +6,8 @@ from langchain.messages import ToolMessage
 from langgraph.errors import GraphBubbleUp
 from langgraph.types import Command
 
+from shikigen.core.execution import SubagentExecutionError
+
 
 class ToolErrorHandlingMiddleware(AgentMiddleware[AgentState, Any]):
   """Return a structured tool error so the agent can respond to a failed tool."""
@@ -22,7 +24,7 @@ class ToolErrorHandlingMiddleware(AgentMiddleware[AgentState, Any]):
     try:
       response = handler(request)
       return response
-    except GraphBubbleUp:
+    except (GraphBubbleUp, SubagentExecutionError):
       raise
     except Exception as exc:
       return ToolMessage(
@@ -41,7 +43,7 @@ class ToolErrorHandlingMiddleware(AgentMiddleware[AgentState, Any]):
     try:
       response = await handler(request)
       return response
-    except GraphBubbleUp:
+    except (GraphBubbleUp, SubagentExecutionError):
       raise
     except Exception as exc:
       return ToolMessage(

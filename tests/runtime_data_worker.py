@@ -18,9 +18,7 @@ def report(**data):
 async def main():
   config = AppConfig.model_validate_json(sys.argv[1])
   try:
-    with patch(
-      "shikigen.runtime.composition.create_lead_agent", new=deterministic_agent
-    ):
+    with patch("shikigen.core.agent._create_lead_graph", new=deterministic_agent):
       async with open_runtime(config) as runtime:
         report(status="ready")
         while command := (await asyncio.to_thread(sys.stdin.readline)).strip():

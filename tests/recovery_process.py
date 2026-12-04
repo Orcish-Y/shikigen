@@ -78,7 +78,7 @@ async def main():
       checkpointer=checkpointer,
     )
 
-  with patch("shikigen.runtime.composition.create_lead_agent", new=factory):
+  with patch("shikigen.core.agent._create_lead_graph", new=factory):
     async with open_runtime(config) as runtime:
       if phase == "inspect":
         thread, run_id = json.loads((directory / "identity").read_text())

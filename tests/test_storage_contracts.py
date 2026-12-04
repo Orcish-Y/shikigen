@@ -20,7 +20,7 @@ from shikigen.core.execution import (
   ExecutionReason,
 )
 from shikigen.persistence import ChatStore
-from shikigen.runtime.runs import RunTransitions
+from shikigen.runtime.run_transitions import RunTransitions
 
 
 class StorageContractTests(unittest.IsolatedAsyncioTestCase):

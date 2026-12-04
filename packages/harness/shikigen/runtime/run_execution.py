@@ -36,10 +36,10 @@ from shikigen.core.execution import (
 )
 from shikigen.core.loop import execute_agent_loop
 from shikigen.persistence.chat_store import ChatStore
-from shikigen.runtime.run_checkpoint_consistency import (
+from shikigen.runtime.run_consistency import (
   validate_run_checkpoint_consistency,
+  validate_run_event_consistency,
 )
-from shikigen.runtime.run_event_consistency import validate_run_event_consistency
 from shikigen.runtime.run_events import RunEventIngestor
 
 logger = logging.getLogger(__name__)

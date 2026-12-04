@@ -32,15 +32,39 @@ function previewAgentConfiguration(configuration) {
   return {...assistant,...configuration,model_name:configuration.model_name??'fixture-model',tools:configuration.tools.map(reference=>({kind:null,tags:[],unavailable_reason:'工具已删除',...assistant.tools.find(tool=>tool.catalog===reference.catalog&&tool.id===reference.id),...reference}))};
 }
 
+test('委派开关先修改草稿，保存后预览显示新状态',async()=>{
+  let configuration={...assistant,model_name:null};
+  const writes=[];
+  const session={
+    listAgents:async()=>({data:[previewAgentConfiguration(configuration)],default_agent_id:assistant.id,version:'v1'}),
+    getAgent:async()=>({configuration,version:'v1',global_model_name:'fixture-model',default_agent_id:assistant.id,data:previewAgentConfiguration(configuration)}),
+    saveAgent:async(id,draft)=>{writes.push(draft);configuration={...configuration,...draft};return {configuration,version:'v2',global_model_name:'fixture-model',default_agent_id:assistant.id};},
+  };
+  render(React.createElement(AgentsWorkspace,{session}));
+  await screen.findByRole('heading',{name:'内置助手',level:1});
+  fireEvent.click(screen.getByRole('button',{name:'编辑智能体'}));
+  const toggle=await screen.findByRole('switch',{name:'允许固定子智能体委派'});
+  assert.equal(toggle.checked,true);
+  fireEvent.click(toggle);
+  assert.equal(writes.length,0);
+  assert.equal(configuration.delegation_enabled,true);
+  fireEvent.click(screen.getByRole('button',{name:'保存智能体'}));
+  await screen.findByText('智能体已保存。');
+  assert.equal(writes[0].delegation_enabled,false);
+  fireEvent.click(screen.getByRole('button',{name:'返回预览'}));
+  const delegation=await screen.findByRole('region',{name:'固定子智能体委派'});
+  assert.match(delegation.textContent,/未开启/);
+});
+
 test('默认切换保留当前预览，默认项禁止停用，编辑启停保存后生效',async()=>{
   const other={...assistant,id:'other',name:'备用助手',is_builtin:false};
   let catalog={data:[assistant,other],default_agent_id:assistant.id,version:'v1'};
   let finishDefault;
-  const writes=[];
+  const writes=[],catalogReads=[];
   const session={
-    listAgents:async()=>catalog,
+    listAgents:async()=>{catalogReads.push(catalog.version);return catalog;},
     getAgent:async id=>({configuration:{...catalog.data.find(agent=>agent.id===id),model_name:null},version:catalog.version,global_model_name:'fixture-model',default_agent_id:catalog.default_agent_id,data:catalog.data.find(agent=>agent.id===id)}),
-    setDefaultAgent:async(id,version)=>{writes.push(['default',id,version]);await new Promise(resolve=>{finishDefault=resolve;});catalog={...catalog,default_agent_id:id,version:'v2'};return catalog;},
+    setDefaultAgent:async(id,version)=>{writes.push(['default',id,version]);await new Promise(resolve=>{finishDefault=resolve;});catalog={...catalog,default_agent_id:id,version:'v2'};},
     setAgentEnabled:async()=>{throw new Error('编辑开关不应立即提交');},
     saveAgent:async(id,draft,version)=>{writes.push(['save',id,draft,version]);catalog={...catalog,version:'v3',data:catalog.data.map(agent=>agent.id===id?previewAgentConfiguration({...agent,...draft}):agent)};return {configuration:{...catalog.data.find(agent=>agent.id===id),model_name:null},version:'v3',global_model_name:'fixture-model',default_agent_id:catalog.default_agent_id};},
   };
@@ -50,9 +74,11 @@ test('默认切换保留当前预览，默认项禁止停用，编辑启停保�
   fireEvent.click(within(screen.getByRole('list',{name:'已保存智能体'})).getByRole('button',{name:/^备用助手/}));
   fireEvent.click(screen.getByRole('button',{name:'设为默认智能体'}));
   await waitFor(()=>assert.equal(writes.length,1));
+  assert.deepEqual(catalogReads,['v1']);
   assert.equal(screen.getByRole('button',{name:'刷新'}).disabled,true);
   assert.equal(screen.getByRole('button',{name:'编辑智能体'}).disabled,true);
   await act(async()=>finishDefault());
+  assert.deepEqual(catalogReads,['v1','v2']);
   assert.ok(screen.getByRole('heading',{name:'备用助手',level:1}));
   assert.match(within(screen.getByRole('list',{name:'已保存智能体'})).getAllByRole('button')[0].textContent,/备用助手/);
   fireEvent.click(within(screen.getByRole('list',{name:'已保存智能体'})).getByRole('button',{name:/^内置助手/}));
@@ -65,6 +91,35 @@ test('默认切换保留当前预览，默认项禁止停用，编辑启停保�
   await waitFor(()=>assert.equal(writes.length,2));
   assert.equal(writes[1][2].is_enabled,false);
   assert.equal(writes[1][3],'v2');
+});
+
+test('启停成功后列表刷新失败，只重试查询',async()=>{
+  const other={...assistant,id:'other',name:'备用助手',is_builtin:false};
+  let catalog={data:[assistant,other],default_agent_id:assistant.id,version:'v1'};
+  let writes=0;
+  let shouldFailRefresh=false;
+  const session={
+    listAgents:async()=>{
+      if(shouldFailRefresh)throw new Error('暂时无法读取');
+      return catalog;
+    },
+    setAgentEnabled:async()=>{
+      writes++;
+      catalog={...catalog,version:'v2',data:[assistant,{...other,is_enabled:false}]};
+      shouldFailRefresh=true;
+    },
+  };
+  render(React.createElement(AgentsWorkspace,{session}));
+  await screen.findByRole('heading',{name:'内置助手',level:1});
+  fireEvent.click(screen.getByRole('button',{name:'停用备用助手'}));
+  assert.match((await screen.findByRole('alert')).textContent,/刷新智能体状态失败/);
+  assert.ok(screen.getByText('智能体已停用。'));
+  assert.equal(screen.getByRole('button',{name:'停用备用助手'}).disabled,true);
+  shouldFailRefresh=false;
+  fireEvent.click(screen.getByRole('button',{name:'读取最新状态'}));
+  await screen.findByText('已读取最新保存状态，请核对后再操作。');
+  assert.equal(screen.getByRole('button',{name:'启用备用助手'}).disabled,false);
+  assert.equal(writes,1);
 });
 
 for(const isUnknown of [false,true])test(`启停${isUnknown?'响应丢失':'明确拒绝'}保留原事实，读取核实不重发`,async()=>{
@@ -93,7 +148,7 @@ test('编辑未保存修改时默认操作要求先保存，独立设默认不�
     listAgents:async()=>catalog,
     getAgent:async id=>({configuration:{...catalog.data.find(agent=>agent.id===id),model_name:null},version:catalog.version,default_agent_id:catalog.default_agent_id,global_model_name:'fixture-model',data:other}),
     saveAgent:async(id,draft)=>{saves++;catalog={...catalog,version:'v2',data:[assistant,previewAgentConfiguration({...other,...draft})]};return {configuration:{...other,...draft},version:'v2',default_agent_id:assistant.id,global_model_name:'fixture-model'};},
-    setDefaultAgent:async id=>{defaults++;catalog={...catalog,version:'v3',default_agent_id:id};return catalog;},
+    setDefaultAgent:async id=>{defaults++;catalog={...catalog,version:'v3',default_agent_id:id};},
   };
   render(React.createElement(AgentsWorkspace,{session}));
   await screen.findByRole('heading',{name:'内置助手',level:1});

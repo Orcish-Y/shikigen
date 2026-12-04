@@ -5,11 +5,13 @@ from pathlib import Path
 from unittest.mock import patch
 
 from shikigen.app_config import (
+  AppConfig,
   AppConfigError,
   HttpMcpServerConfig,
   StdioMcpServerConfig,
   load_app_config,
 )
+from shikigen.contracts.tool_catalog import ToolReference
 
 
 class AppConfigTests(unittest.TestCase):
@@ -139,7 +141,6 @@ class AppConfigTests(unittest.TestCase):
 
   def test_subagent_policies_preserve_null_empty_and_reject_typos(self):
     from pydantic import ValidationError
-    from shikigen.app_config import AppConfig
 
     config = AppConfig.model_validate(
       {
@@ -162,6 +163,56 @@ class AppConfigTests(unittest.TestCase):
     ):
       with self.subTest(invalid=invalid), self.assertRaises(ValidationError):
         AppConfig.model_validate({"model": {}, "mcp": {}, "subagents": invalid})
+
+  def test_loads_and_round_trips_subagent_tool_references(self):
+    references = [
+      {"catalog": "runtime", "id": "read_file", "name": "read_file"},
+      {"catalog": "tool_library", "id": "specialist-id", "name": "specialist"},
+    ]
+    with tempfile.TemporaryDirectory() as directory:
+      path = self.write_config(
+        directory,
+        {"model": {}, "mcp": {}, "subagents": {"general": {"tools": references}}},
+      )
+      original = path.read_bytes()
+      config = load_app_config(path)
+      self.assertEqual(path.read_bytes(), original)
+
+    self.assertEqual(
+      config.subagents.general.tools,
+      [ToolReference.model_validate(reference) for reference in references],
+    )
+    self.assertEqual(config.subagents.general.model_dump()["tools"], references)
+    restored = AppConfig.model_validate_json(config.model_dump_json())
+    self.assertEqual(restored.subagents, config.subagents)
+
+  def test_default_subagent_tools_are_runtime_references(self):
+    config = AppConfig.model_validate({"model": {}, "mcp": {}})
+    self.assertIsNone(config.subagents.general.tools)
+    self.assertEqual(
+      config.subagents.bash.tools,
+      [
+        ToolReference(catalog="runtime", id=tool_id, name=tool_id)
+        for tool_id in ("bash", "read_file", "write_file", "list_dir", "grep")
+      ],
+    )
+
+  def test_rejects_string_subagent_tools_in_config_files(self):
+    reference = {"catalog": "runtime", "id": "read_file", "name": "read_file"}
+    for agent_type in ("general", "bash"):
+      for tools, invalid_index in ((["bash"], 0), ([reference, "task"], 1)):
+        with (
+          self.subTest(agent_type=agent_type, tools=tools),
+          tempfile.TemporaryDirectory() as directory,
+        ):
+          path = self.write_config(
+            directory,
+            {"model": {}, "mcp": {}, "subagents": {agent_type: {"tools": tools}}},
+          )
+          with self.assertRaisesRegex(
+            AppConfigError, rf"subagents\.{agent_type}\.tools\.{invalid_index}"
+          ):
+            load_app_config(path)
 
   def write_config(self, directory: str, content: object) -> Path:
     path = Path(directory) / "config.json"

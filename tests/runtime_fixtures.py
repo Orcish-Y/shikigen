@@ -7,8 +7,8 @@ from langchain_core.language_models.fake_chat_models import FakeMessagesListChat
 from langchain_core.messages import AIMessage
 from langchain_core.tools import tool
 from langchain_core.utils.function_calling import convert_to_openai_tool
+from shikigen.core.agent_assembly import RunAgentAssembly
 from shikigen.core.context import AgentRunContext
-from shikigen.runtime.agents import RunAgentAssembly
 from shikigen.runtime.composition import assemble_runtime
 
 
@@ -30,7 +30,7 @@ def assemble_test_runtime(*, agent, config, chat_store, tool_bindings=None):
     chat_store=chat_store,
     checkpointer=getattr(agent, "checkpointer", None),
   )
-  runtime.agents.create_run_agent = AsyncMock(
+  runtime.agent_service.create_run_agent = AsyncMock(
     return_value=RunAgentAssembly(
       agent=agent, tool_bindings=tool_bindings if tool_bindings is not None else {}
     )
@@ -57,6 +57,7 @@ async def deterministic_agent(
   tool_registry,
   system_prompt=None,
   delegation_enabled=True,
+  subagent_tools=None,
 ):
   model = ToolModel(
     responses=[

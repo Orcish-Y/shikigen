@@ -13,12 +13,12 @@ from fastapi import FastAPI, Request
 from runtime_fixtures import assemble_test_runtime, deterministic_agent
 from shikigen.app_config import AppConfig, McpConfig, ModelConfig
 from shikigen.contracts.runs import StorageConflict
+from shikigen.core.agent_assembly import RunAgentAssembly
 from shikigen.core.execution import RunExecution
 from shikigen.persistence import ChatStore
-from shikigen.runtime.agents import RunAgentAssembly
 from shikigen.runtime.composition import open_runtime
 from shikigen.runtime.run_observation import RunObservation
-from shikigen.runtime.runs import RunTransitions
+from shikigen.runtime.run_transitions import RunTransitions
 from sse_fixtures import parse_sse, parse_sse_frames
 from starlette.requests import ClientDisconnect
 from test_loop import BlockingAgent, MessageAgent
@@ -45,9 +45,7 @@ class LifespanTests(unittest.IsolatedAsyncioTestCase):
       app = create_app()
       with (
         patch("shikigen.runtime.composition.load_app_config", return_value=config),
-        patch(
-          "shikigen.runtime.composition.create_lead_agent", new=deterministic_agent
-        ),
+        patch("shikigen.core.agent._create_lead_graph", new=deterministic_agent),
       ):
         with self.assertRaises(httpx.HTTPStatusError):
           async with (
@@ -244,7 +242,7 @@ class ServerTests(unittest.IsolatedAsyncioTestCase):
     )
 
   async def test_create_and_get_send_failure_release_unstarted_observation(self):
-    self.runtime.agents.create_run_agent.return_value = RunAgentAssembly(
+    self.runtime.agent_service.create_run_agent.return_value = RunAgentAssembly(
       agent=BlockingAgent(), tool_bindings={}
     )
     for source in ("create", "reconnect"):
@@ -277,7 +275,7 @@ class ServerTests(unittest.IsolatedAsyncioTestCase):
 
   async def test_busy_thread_returns_conflict(self):
     thread = await self.runtime.threads.create_thread()
-    self.runtime.agents.create_run_agent.return_value = RunAgentAssembly(
+    self.runtime.agent_service.create_run_agent.return_value = RunAgentAssembly(
       agent=BlockingAgent(), tool_bindings={}
     )
     execution = await self.runtime.runs.start_run(thread, "first")
@@ -376,9 +374,7 @@ class ServerTests(unittest.IsolatedAsyncioTestCase):
       mcp=McpConfig(),
       storage={"path": str(Path(self.directory.name) / "real.db")},
     )
-    with patch(
-      "shikigen.runtime.composition.create_lead_agent", new=deterministic_agent
-    ):
+    with patch("shikigen.core.agent._create_lead_graph", new=deterministic_agent):
       async with open_runtime(config) as runtime:
         app = create_app(runtime=runtime)
         with patch("app.server.open_runtime", side_effect=AssertionError("owned")):

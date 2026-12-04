@@ -15,11 +15,11 @@ from agent_fixtures import make_builtin_agent_library
 from langchain_core.messages import HumanMessage
 from shikigen.app_config import AppConfig, McpConfig, ModelConfig
 from shikigen.contracts.runs import RunStatus
+from shikigen.core.agent_assembly import RunAgentAssembly
 from shikigen.core.execution import ExecutionOutcome, ExecutionPause, ExecutionReason
 from shikigen.persistence import ChatStore
-from shikigen.runtime.agents import RunAgentAssembly
 from shikigen.runtime.composition import assemble_runtime
-from shikigen.runtime.runs import RunTransitions
+from shikigen.runtime.run_transitions import RunTransitions
 
 from app.server import create_app
 
@@ -500,7 +500,7 @@ class ThreadPaginationTests(unittest.IsolatedAsyncioTestCase):
     self.assertEqual(after_reads["updated_at"], before["updated_at"])
 
     with patch.object(
-      self.runtime.agents,
+      self.runtime.agent_service,
       "create_run_agent",
       return_value=RunAgentAssembly(agent=_BlockedDeltaAgent(), tool_bindings={}),
     ):

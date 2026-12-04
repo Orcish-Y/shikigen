@@ -4,9 +4,17 @@ import re
 from pathlib import Path
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, ValidationError
+from pydantic import (
+  BaseModel,
+  ConfigDict,
+  Field,
+  PrivateAttr,
+  ValidationError,
+  field_validator,
+)
 
 from shikigen.contracts.agents import AgentLibraryConfig
+from shikigen.contracts.tool_catalog import ToolReference
 from shikigen.contracts.tool_definitions import ToolLibraryConfig
 
 DEFAULT_CONFIG_PATH = Path("config.json")
@@ -64,14 +72,22 @@ class McpConfig(BaseModel):
 
 
 class SubagentConfig(BaseModel):
-  """工具名按 registry 中的实际名称匹配；None 继承，空列表禁用工具。"""
+  """子模型覆盖与稳定工具引用；None继承，[]无工具。"""
 
   model_config = ConfigDict(extra="forbid")
 
-  tools: list[Annotated[str, Field(min_length=1)]] | None = None
+  model_name: str | None = None
+  tools: list[ToolReference] | None = None
   disallowed_tools: list[Annotated[str, Field(min_length=1)]] = Field(
     default_factory=list
   )
+
+  @field_validator("model_name")
+  @classmethod
+  def validate_model_name(cls, value: str | None) -> str | None:
+    if value is not None and not value.strip():
+      raise ValueError("子模型名称不能为空白")
+    return value
 
 
 class SubagentsConfig(BaseModel):
@@ -80,7 +96,10 @@ class SubagentsConfig(BaseModel):
   general: SubagentConfig = Field(default_factory=SubagentConfig)
   bash: SubagentConfig = Field(
     default_factory=lambda: SubagentConfig(
-      tools=["bash", "read_file", "write_file", "list_dir", "grep"]
+      tools=[
+        ToolReference(catalog="runtime", id=tool_id, name=tool_id)
+        for tool_id in ("bash", "read_file", "write_file", "list_dir", "grep")
+      ]
     )
   )
 

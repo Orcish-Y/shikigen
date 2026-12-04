@@ -16,12 +16,12 @@ from shikigen.contracts.runs import (
   ThreadBusy,
   ThreadNotFound,
 )
+from shikigen.core.agent_assembly import RunAgentAssembly
 from shikigen.core.execution import ExecutionOutcome, ExecutionReason
 from shikigen.core.tool_assembly import create_builtin_registry
 from shikigen.persistence import ChatStore
-from shikigen.runtime.agents import RunAgentAssembly
 from shikigen.runtime.composition import Runtime, open_runtime
-from shikigen.runtime.runs import RunTransitions
+from shikigen.runtime.run_transitions import RunTransitions
 from test_loop import BlockingAgent, FailingAgent, MessageAgent
 
 
@@ -142,7 +142,7 @@ class RuntimeTests(unittest.IsolatedAsyncioTestCase):
     )
 
   async def test_graph_error_is_a_committed_product_result(self):
-    self.runtime.agents.create_run_agent.return_value = RunAgentAssembly(
+    self.runtime.agent_service.create_run_agent.return_value = RunAgentAssembly(
       agent=FailingAgent(), tool_bindings={}
     )
     execution = await self.runtime.runs.start_run(self.thread_id, "hello")
@@ -175,7 +175,7 @@ class RuntimeTests(unittest.IsolatedAsyncioTestCase):
     )
 
   async def test_shutdown_commits_cancellation_and_releases_execution(self):
-    self.runtime.agents.create_run_agent.return_value = RunAgentAssembly(
+    self.runtime.agent_service.create_run_agent.return_value = RunAgentAssembly(
       agent=BlockingAgent(), tool_bindings={}
     )
     execution = await self.runtime.runs.start_run(self.thread_id, "hello")
@@ -200,7 +200,7 @@ class RuntimeTests(unittest.IsolatedAsyncioTestCase):
       await self.runtime.runs.start_run("missing", "hello")
     with self.assertRaises(RunNotFound):
       await self.runtime.runs.read_run(self.thread_id, "missing")
-    self.runtime.agents.create_run_agent.return_value = RunAgentAssembly(
+    self.runtime.agent_service.create_run_agent.return_value = RunAgentAssembly(
       agent=BlockingAgent(), tool_bindings={}
     )
     execution = await self.runtime.runs.start_run(self.thread_id, "hello")
@@ -210,7 +210,9 @@ class RuntimeTests(unittest.IsolatedAsyncioTestCase):
       await self.runtime.runs.read_run("other", execution.run_id)
 
   async def test_agent_preparation_failure_settles_run_and_releases_thread(self):
-    self.runtime.agents.create_run_agent.side_effect = OSError("agent unavailable")
+    self.runtime.agent_service.create_run_agent.side_effect = OSError(
+      "agent unavailable"
+    )
     execution = await self.runtime.runs.start_run(self.thread_id, "hello")
     snapshot = await self.runtime.runs.wait_run(execution)
     self.assertEqual(snapshot["status"], "error")
@@ -222,8 +224,8 @@ class RuntimeTests(unittest.IsolatedAsyncioTestCase):
       self.thread_id, execution.run_id
     )
     self.assertEqual([m["content"]["content"] for m in messages], ["hello"])
-    self.runtime.agents.create_run_agent.side_effect = None
-    self.runtime.agents.create_run_agent.return_value = RunAgentAssembly(
+    self.runtime.agent_service.create_run_agent.side_effect = None
+    self.runtime.agent_service.create_run_agent.return_value = RunAgentAssembly(
       agent=MessageAgent(), tool_bindings={}
     )
     following = await self.runtime.runs.start_run(self.thread_id, "try again")
@@ -430,9 +432,7 @@ class CompositionTests(unittest.IsolatedAsyncioTestCase):
     self.assertIn(b"NO_HTTP_RUNTIME_OK", stdout)
 
   async def test_real_graph_tool_messages_and_reopened_runtime(self):
-    with patch(
-      "shikigen.runtime.composition.create_lead_agent", new=deterministic_agent
-    ):
+    with patch("shikigen.core.agent._create_lead_graph", new=deterministic_agent):
       async with open_runtime(self.config) as runtime:
         thread_id = await runtime.threads.create_thread()
         execution = await runtime.runs.start_run(thread_id, "1 + 2")
@@ -452,9 +452,7 @@ class CompositionTests(unittest.IsolatedAsyncioTestCase):
             for e in events
           )
         )
-    with patch(
-      "shikigen.runtime.composition.create_lead_agent", new=deterministic_agent
-    ):
+    with patch("shikigen.core.agent._create_lead_graph", new=deterministic_agent):
       async with open_runtime(self.config) as runtime:
         self.assertEqual(await runtime.runs.read_run(thread_id, execution.run_id), row)
         self.assertEqual(
@@ -466,7 +464,7 @@ class CompositionTests(unittest.IsolatedAsyncioTestCase):
       kwargs["middlewares"] = [HumanInTheLoopMiddleware(interrupt_on={"add": True})]
       return await deterministic_agent(**kwargs)
 
-    with patch("shikigen.runtime.composition.create_lead_agent", new=factory):
+    with patch("shikigen.core.agent._create_lead_graph", new=factory):
       async with open_runtime(self.config) as runtime:
         thread_id = await runtime.threads.create_thread()
         execution = await runtime.runs.start_run(thread_id, "1 + 2")
@@ -507,7 +505,7 @@ class CompositionTests(unittest.IsolatedAsyncioTestCase):
       side_effect=ValueError("model unavailable"),
     ) as create_model:
       async with open_runtime(self.config) as runtime:
-        await runtime.agents.list_agents()
+        await runtime.agent_service.read_agent_library()
         thread_id = await runtime.threads.create_thread()
         create_model.assert_not_called()
         execution = await runtime.runs.start_run(thread_id, "首次执行才装配模型")
@@ -613,7 +611,7 @@ class CompositionTests(unittest.IsolatedAsyncioTestCase):
           return Agent()
 
         try:
-          with patch("shikigen.runtime.composition.create_lead_agent", new=factory):
+          with patch("shikigen.core.agent._create_lead_graph", new=factory):
             async with open_runtime(self.config) as runtime:
               captured["store"] = runtime.chat_store
               thread_id = await runtime.threads.create_thread()

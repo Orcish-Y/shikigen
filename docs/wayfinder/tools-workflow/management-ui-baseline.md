@@ -19,7 +19,7 @@
 
 - [配置加载](../../../packages/harness/shikigen/app_config.py) 只有读取，没有保存 API、原子替换或并发编辑检查；其他路径、凭据与原始 JSON 接缝见[执行接缝调查](execution-baseline.md)。
 - 没有 config/代码目录监视器、轮询或工具刷新入口。
-- [工作目录资源](../../../packages/harness/shikigen/runtime/workspace_resources.py) 有读前后比对文件版本的模式，可借鉴冲突反馈；现有版本来自文件身份、大小、mtime，不是内容哈希，也没有覆盖工具配置和源码。
+- [工作目录资源](../../../packages/harness/shikigen/workspace.py) 有读前后比对文件版本的模式，可借鉴冲突反馈；现有版本来自文件身份、大小、mtime，不是内容哈希，也没有覆盖工具配置和源码。
 - 对应[资源测试](../../../tests/test_workspace_resources.py) 已覆盖外部修改、删除和替换；新工具保存的一致性仍需单独实现和验证。
 
 ## 结论的范围

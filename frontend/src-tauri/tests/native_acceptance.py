@@ -123,7 +123,7 @@ async def agent(**kwargs):
     if os.environ.get("DESKTOP_TEST_EXECUTING"):
         return await waiting_agent(**kwargs)
     return await deterministic_agent(**kwargs)
-with patch("shikigen.runtime.composition.create_lead_agent", new=agent):
+with patch("shikigen.core.agent._create_lead_graph", new=agent):
     runpy.run_path({str(REPO / "app/desktop.py")!r}, run_name="__main__")
 """
     (app / "desktop.py").write_text(bootstrap, encoding="utf-8")
@@ -214,7 +214,7 @@ sock = socket.socket()
 sock.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
 sock.bind(("127.0.0.1", 0))
 print(json.dumps({{"port": sock.getsockname()[1]}}), flush=True)
-with patch("shikigen.runtime.composition.create_lead_agent", new=deterministic_agent):
+with patch("shikigen.core.agent._create_lead_graph", new=deterministic_agent):
     server = uvicorn.Server(uvicorn.Config(create_app(), log_level="error"))
     asyncio.run(server.serve(sockets=[sock]))
 """

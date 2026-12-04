@@ -11,15 +11,15 @@
 | 用途 | HTTP 入口 | Python 方法 | 前端方法 |
 | --- | --- | --- | --- |
 | 内置工具与工具库工具的统一目录 | `GET /api/tools` | `runtime.tool_catalog.list_tools()` | `listTools()` |
-| 已保存的工具库定义及编辑版本 | `GET /api/tools/library` | `runtime.tools.list_library_tools()` | `listLibraryTools()` |
+| 已保存的工具库定义及编辑版本 | `GET /api/tools/library` | `runtime.tool_library.list_library_tools()` | `listLibraryTools()` |
 
 智能体编辑页读取统一目录，返回稳定引用、名称、分类、标签和不可用原因，不含源码路径或连接凭据。工具库暂不可读时仍返回内置工具与整体错误提示。扩展页的工具管理、MCP 管理及 OpenAPI 导入读取工具库管理列表，继续取得完整定义、`version` 和 `reserved_names`。只读列表使用 `no-store`。
 
-目录聚合位于 `tools/catalog.py`，公共引用和展示契约位于 `contracts/tool_catalog.py`；智能体服务消费目录并保留失效引用。原 `/api/agents/tool-options` 已移除。工具创建、详情、更新、删除及执行路径保持原有契约。
+目录聚合位于 `tools/catalog.py`，公共引用和展示契约位于 `contracts/tool_catalog.py`。智能体配置服务提供配置与稳定引用，管理接口生成预览时查询 `runtime.tool_catalog`，并保留失效引用及其不可用原因。原 `/api/agents/tool-options` 已移除。工具创建、详情、更新、删除及执行路径保持原有契约。
 
 ### 工具装配与调用
 
-宿主向消费者提供 `ToolLibrary`，已有运行环境通过 `runtime.tools` 提供同一对象。消费者只保存工具 ID 和业务输入，不读取配置、源码或管理 MCP 会话，不需要创建 Agent、调用模型或建立 Run。单独使用工具库时，宿主可以直接创建 `ToolLibrary(config.source_path)`，退出时 `await tools.shutdown()`；不需要组装聊天存储。
+宿主向消费者提供 `ToolLibrary`，已有运行环境通过 `runtime.tool_library` 提供同一对象。消费者只保存工具 ID 和业务输入，不读取配置、源码或管理 MCP 会话，不需要创建 Agent、调用模型或建立 Run。单独使用工具库时，宿主可以直接创建 `ToolLibrary(config.source_path)`，退出时 `await tools.shutdown()`；不需要组装聊天存储。
 
 | 接口 | 返回与失败方式 |
 | --- | --- |
@@ -50,7 +50,7 @@ with open_sync_tool_library(Path("config.json")) as tools:
 
 一个上下文复用一个后台线程和事件循环，在该循环中创建、使用和关闭 `ToolLibrary`。HTTP、Python、MCP 共用现有异步适配器；同步是调用方式，不增加工具配置字段。返回的同一个工具实例也可通过 `await tool.ainvoke(inputs)` 从其他事件循环调用，任务会转交所属循环并异步等待。
 
-已有异步宿主继续使用 `await runtime.tools.build_tools(ids)` 和 `await tool.ainvoke(inputs)`；需要同步入口的工作线程可直接调用 `tool.invoke(inputs)`。工具库首次配置操作、装配或执行时绑定所属事件循环，配置管理操作继续在该循环中执行。所属循环线程中的 `invoke()` 会立即抛出 `RuntimeError` 并提示使用 `ainvoke()`，避免阻塞任务执行。
+已有异步宿主继续使用 `await runtime.tool_library.build_tools(ids)` 和 `await tool.ainvoke(inputs)`；需要同步入口的工作线程可直接调用 `tool.invoke(inputs)`。工具库首次配置操作、装配或执行时绑定所属事件循环，配置管理操作继续在该循环中执行。所属循环线程中的 `invoke()` 会立即抛出 `RuntimeError` 并提示使用 `ainvoke()`，避免阻塞任务执行。
 
 同步和异步调用都按稳定 ID 重新读取最新定义，使用相同的实际输入校验、超时预算、调用快照、错误结果和凭据遮盖。工具的业务参数 `config`、`run_manager`、`tool_call_id` 以及 `type="tool_call"` 不会被调用框架误取。名称、描述和 schema 仍是装配时的展示信息。
 

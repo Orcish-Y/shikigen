@@ -10,8 +10,6 @@ from unittest.mock import patch
 import httpx
 from agent_fixtures import make_builtin_agent_library
 from shikigen.app_config import AppConfig, McpConfig, ModelConfig
-from shikigen.core.tool_assembly import create_agent_tool_registry
-from shikigen.core.tool_registry import ToolRegistry
 from shikigen.persistence import ChatStore
 from shikigen.runtime.composition import assemble_runtime, open_runtime
 
@@ -269,13 +267,6 @@ class WorkspaceResourceTests(unittest.IsolatedAsyncioTestCase):
 
   async def test_owned_runtime_binds_the_same_root_for_resources_and_file_tools(self):
     (self.root / "note.txt").write_text("same workspace", encoding="utf-8")
-    tool_registry: ToolRegistry | None = None
-
-    async def capture_registry(config):
-      nonlocal tool_registry
-      tool_registry = await create_agent_tool_registry(config)
-      return tool_registry
-
     config = self.runtime.config.model_copy(
       update={
         "storage": self.runtime.config.storage.model_copy(
@@ -287,23 +278,27 @@ class WorkspaceResourceTests(unittest.IsolatedAsyncioTestCase):
     initial_cwd = Path.cwd()
     try:
       os.chdir(self.directory.name)
-      with patch(
-        "shikigen.runtime.composition.create_agent_tool_registry", new=capture_registry
-      ):
-        async with open_runtime(config) as runtime:
-          os.chdir(initial_cwd)
-          self.assertEqual(
-            runtime.resources.describe_workspace()["root"], str(self.root.resolve())
-          )
-          self.assertEqual(runtime.config.workspace_root, str(self.root.resolve()))
-          assert tool_registry is not None
-          self.assertEqual(
-            tool_registry.tools["read_file"].invoke({"path": "note.txt"}),
-            "same workspace",
-          )
-          self.assertEqual(
-            runtime.resources.resolve_resource("note.txt")["absolute_path"],
-            str(self.root / "note.txt"),
-          )
+      async with open_runtime(config) as runtime:
+        os.chdir(initial_cwd)
+        self.assertEqual(
+          runtime.resources.describe_workspace()["root"], str(self.root.resolve())
+        )
+        self.assertEqual(runtime.config.workspace_root, str(self.root.resolve()))
+        configuration = await runtime.agent_service.resolve_agent(
+          "builtin-assistant", purpose="new_execution"
+        )
+        with patch(
+          "shikigen.core.agent._create_lead_graph", return_value=object()
+        ) as create_graph:
+          await runtime.agent_service.create_run_agent(configuration)
+        tool_registry = create_graph.call_args.kwargs["tool_registry"]
+        self.assertEqual(
+          tool_registry.tools["read_file"].invoke({"path": "note.txt"}),
+          "same workspace",
+        )
+        self.assertEqual(
+          runtime.resources.resolve_resource("note.txt")["absolute_path"],
+          str(self.root / "note.txt"),
+        )
     finally:
       os.chdir(initial_cwd)

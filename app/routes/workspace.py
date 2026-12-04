@@ -3,19 +3,29 @@
 from typing import Annotated
 
 from fastapi import APIRouter, HTTPException, Query, Request
-from shikigen.runtime.workspace_resources import ResourceError
+from shikigen.workspace import WorkspaceResourceError, WorkspaceResourceErrorCode
 from starlette.concurrency import run_in_threadpool
 from starlette.responses import JSONResponse, Response
 
 router = APIRouter(prefix="/api/workspace", tags=["Workspace"])
 HEADERS = {"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"}
+_RESOURCE_HTTP_STATUS = {
+  WorkspaceResourceErrorCode.INVALID_REQUEST: 422,
+  WorkspaceResourceErrorCode.ACCESS_DENIED: 403,
+  WorkspaceResourceErrorCode.NOT_FOUND: 404,
+  WorkspaceResourceErrorCode.CHANGED: 409,
+  WorkspaceResourceErrorCode.IMAGE_TOO_LARGE: 413,
+  WorkspaceResourceErrorCode.UNSUPPORTED_IMAGE: 415,
+}
 
 
 async def _resource_query(perform_query, *arguments):
   try:
     return await run_in_threadpool(perform_query, *arguments)
-  except ResourceError as error:
-    raise HTTPException(error.status, str(error), headers=HEADERS) from error
+  except WorkspaceResourceError as error:
+    raise HTTPException(
+      _RESOURCE_HTTP_STATUS[error.code], str(error), headers=HEADERS
+    ) from error
 
 
 @router.get(

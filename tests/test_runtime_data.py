@@ -31,9 +31,7 @@ class RuntimeDataTests(unittest.IsolatedAsyncioTestCase):
     directory = tempfile.TemporaryDirectory()
     self.addCleanup(directory.cleanup)
     self.root = Path(directory.name)
-    factory = patch(
-      "shikigen.runtime.composition.create_lead_agent", new=deterministic_agent
-    )
+    factory = patch("shikigen.core.agent._create_lead_graph", new=deterministic_agent)
     factory.start()
     self.addCleanup(factory.stop)
 

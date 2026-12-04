@@ -79,15 +79,13 @@ export function AgentEditor({session,initial,preview,sourceAgentId,defaultAgentI
   }
   const selectedTools=draft.tools.map(describeTool);
   const selectableTools=[...(toolCatalog?.data??[]),...selectedTools.filter(selectedToolPreview=>!toolCatalog?.data.some(tool=>hasSameToolIdentity(tool,selectedToolPreview)))];
-  const actions=useAgentActions(session,async(catalog,isVerification)=>{
-    if(isVerification){
-      const latest=await session.getAgent(initial.configuration.id);
-      if(latest.version!==catalog.version)throw new Error('配置在核实时再次变化，请重新核实。');
-      if(!isDirty){
-        setDraft(editAgent(latest.configuration));setSavedDraft(editAgent(latest.configuration));setVersion(latest.version);
-        await onSaved(latest);
-      }
-    }else setVersion(catalog.version);
+  const actions=useAgentActions(session,async catalog=>{
+    const latest=await session.getAgent(initial.configuration.id);
+    if(latest.version!==catalog.version)throw new Error('配置在刷新时再次变化，请重新读取。');
+    if(!isDirty){
+      setDraft(editAgent(latest.configuration));setSavedDraft(editAgent(latest.configuration));setVersion(latest.version);
+      await onSaved(latest);
+    }
     onCatalogChanged(catalog);
   });
   const isDefault=initial.configuration.id===defaultAgentId;
@@ -103,7 +101,7 @@ export function AgentEditor({session,initial,preview,sourceAgentId,defaultAgentI
   const form=useRef<HTMLFormElement>(null);
   const isDirty=isNew||JSON.stringify(draft)!==JSON.stringify(savedDraft);
   const defaultBlockReason=isNew?'请先保存智能体':isDefault?'当前默认智能体':isDirty?'有未保存修改，请先保存':!draft.is_enabled?'已停用的智能体不能设为默认':null;
-  function requestLeave(action:()=>void) {if(isBusy)return;if(isDirty||isSaveResultUnknown||actions.isResultUnknown)setLeaveFn(()=>action);else action();}
+  function requestLeave(action:()=>void) {if(isBusy)return;if(isDirty||isSaveResultUnknown||actions.requiresRefresh)setLeaveFn(()=>action);else action();}
   useImperativeHandle(ref,()=>({requestLeave}));
   function updateDraftField<K extends keyof AgentEdit>(field:K,value:AgentEdit[K]) {setDraft(current=>({...current,[field]:value}));setNotice(null);}
   async function acceptSaved(result:AgentConfigurationRead) {
@@ -111,7 +109,7 @@ export function AgentEditor({session,initial,preview,sourceAgentId,defaultAgentI
     await onSaved(result);
   }
   async function saveAgentConfiguration():Promise<boolean> {
-    if(isBusy||actions.isResultUnknown||isSaveResultUnknown||!form.current?.reportValidity())return false;
+    if(isBusy||actions.requiresRefresh||isSaveResultUnknown||!form.current?.reportValidity())return false;
     if(!draft.name.trim()||draft.model_name!==null&&!draft.model_name.trim()){setError('名称与指定模型名称不能为空白。');return false;}
     setIsSaving(true);setError(null);setNotice(null);
     try {
@@ -144,7 +142,7 @@ export function AgentEditor({session,initial,preview,sourceAgentId,defaultAgentI
     } catch(failure){setError(`核实失败：${String(failure)}`);} finally{setIsSaving(false);}
   }
   return <section {...stylex.props(styles.editor)} aria-label="智能体编辑器">
-    <header {...stylex.props(styles.toolbar)}><Button variant="ghost" disabled={isBusy} onClick={()=>requestLeave(onExit)}><ArrowLeft/>{isNew?'取消新建':'返回预览'}</Button><strong {...stylex.props(styles.editorTitle)} title={draft.name}>{draft.name}</strong><span {...stylex.props(styles.spacer)}/>{isDirty&&<span {...stylex.props(styles.note)}>未保存</span>}<Button disabled={isBusy||isSaveResultUnknown||actions.isResultUnknown} onClick={()=>void saveAgentConfiguration()}><FloppyDisk/>{isSaving?'正在保存…':'保存智能体'}</Button></header>
+    <header {...stylex.props(styles.toolbar)}><Button variant="ghost" disabled={isBusy} onClick={()=>requestLeave(onExit)}><ArrowLeft/>{isNew?'取消新建':'返回预览'}</Button><strong {...stylex.props(styles.editorTitle)} title={draft.name}>{draft.name}</strong><span {...stylex.props(styles.spacer)}/>{isDirty&&<span {...stylex.props(styles.note)}>未保存</span>}<Button disabled={isBusy||isSaveResultUnknown||actions.requiresRefresh} onClick={()=>void saveAgentConfiguration()}><FloppyDisk/>{isSaving?'正在保存…':'保存智能体'}</Button></header>
     {error&&!creationError&&<p {...stylex.props(styles.feedback)} role="alert">{error}</p>}
     {notice&&<p {...stylex.props(styles.feedback)} role="status">{notice}</p>}
     {actions.error&&<p {...stylex.props(styles.feedback)} role="alert">{actions.error}</p>}
@@ -158,7 +156,7 @@ export function AgentEditor({session,initial,preview,sourceAgentId,defaultAgentI
         <div {...stylex.props(styles.label)}>
           <label {...stylex.props(styles.checkbox)}><input type="checkbox" role="switch" aria-label="启用智能体" checked={draft.is_enabled} disabled={isBusy||isDefault} onChange={event=>updateDraftField('is_enabled',event.target.checked)}/>启用智能体</label>
           {isDefault&&<p {...stylex.props(styles.note)}>默认智能体不能停用或删除，请先切换默认智能体。</p>}
-          <Button type="button" variant="outline" disabled={isBusy||actions.isResultUnknown||isSaveResultUnknown||Boolean(defaultBlockReason)||!session.setDefaultAgent} onClick={()=>void actions.performAction(()=>session.setDefaultAgent!(initial.configuration.id,version),'已设置默认智能体。')}>{isDefault?'默认智能体':'设为默认智能体'}</Button>
+          <Button type="button" variant="outline" disabled={isBusy||actions.requiresRefresh||isSaveResultUnknown||Boolean(defaultBlockReason)||!session.setDefaultAgent} onClick={()=>void actions.performAction(()=>session.setDefaultAgent!(initial.configuration.id,version),'已设置默认智能体。')}>{isDefault?'默认智能体':'设为默认智能体'}</Button>
           {defaultBlockReason&&!isDefault&&<p {...stylex.props(styles.note)}>{defaultBlockReason}</p>}
           <p {...stylex.props(styles.note)}>启停修改保存后生效。</p>
           {actions.isPending&&<p role="status">正在设置默认…</p>}
@@ -177,7 +175,7 @@ export function AgentEditor({session,initial,preview,sourceAgentId,defaultAgentI
             {selectedTools.some(tool=>tool.unavailable_reason)&&onOpenToolLibrary&&<Button type="button" variant="outline" disabled={isBusy} onClick={onOpenToolLibrary}>前往工具库处理</Button>}
             {toolError&&<p role="alert">{toolError}</p>}
           </section>
-          <section {...stylex.props(styles.panel)}><h2 {...stylex.props(styles.title)}>固定子智能体委派</h2><p {...stylex.props(styles.note)}>general / bash · {preview.delegation_enabled?'已开启':'未开启'}</p></section>
+          <section {...stylex.props(styles.panel)}><h2 {...stylex.props(styles.title)}>固定子智能体委派</h2><label {...stylex.props(styles.checkbox)}><input type="checkbox" role="switch" aria-label="允许固定子智能体委派" checked={draft.delegation_enabled} disabled={isBusy} onChange={event=>updateDraftField('delegation_enabled',event.target.checked)}/>允许固定子智能体委派</label><p {...stylex.props(styles.note)}>general / bash · {draft.delegation_enabled?'已开启':'未开启'}。开启后可使用子类型独立配置的工具，沿用全局审批。修改保存后生效。</p></section>
           <section {...stylex.props(styles.panel)}><h2 {...stylex.props(styles.title)}>全局运行信息</h2><p {...stylex.props(styles.note)}>{preview.approval_tools.join('、')||'无'}：沿用全局审批。/goal 最多自动续跑 {preview.goal_max_continuations} 次。</p></section>
         </div>
       </div>
@@ -195,6 +193,6 @@ export function AgentEditor({session,initial,preview,sourceAgentId,defaultAgentI
       <Button type="button" onClick={()=>setToolPickerOpen(false)}>完成选择</Button>
     </div></Overlay>}
     {creationError&&<Overlay title="创建智能体失败" onClose={()=>setCreationError(null)}><p {...stylex.props(styles.feedback)} role="alert">{creationError}</p><div {...stylex.props(styles.actions)}><Button onClick={()=>setCreationError(null)}>继续编辑</Button></div></Overlay>}
-    {leaveFn&&<Overlay title="未保存的智能体配置" onClose={()=>setLeaveFn(null)}><p {...stylex.props(styles.feedback)}>保存或放弃本次修改后离开。</p><div {...stylex.props(styles.actions)}><Button disabled={isBusy||isSaveResultUnknown||actions.isResultUnknown} onClick={()=>void saveAgentConfiguration().then(success=>{if(success){setLeaveFn(null);leaveFn();}})}>保存并离开</Button><Button variant="outline" disabled={isBusy} onClick={()=>{setLeaveFn(null);leaveFn();}}>放弃并离开</Button><Button variant="ghost" disabled={isBusy} onClick={()=>setLeaveFn(null)}>继续编辑</Button></div></Overlay>}
+    {leaveFn&&<Overlay title="未保存的智能体配置" onClose={()=>setLeaveFn(null)}><p {...stylex.props(styles.feedback)}>保存或放弃本次修改后离开。</p><div {...stylex.props(styles.actions)}><Button disabled={isBusy||isSaveResultUnknown||actions.requiresRefresh} onClick={()=>void saveAgentConfiguration().then(success=>{if(success){setLeaveFn(null);leaveFn();}})}>保存并离开</Button><Button variant="outline" disabled={isBusy} onClick={()=>{setLeaveFn(null);leaveFn();}}>放弃并离开</Button><Button variant="ghost" disabled={isBusy} onClick={()=>setLeaveFn(null)}>继续编辑</Button></div></Overlay>}
   </section>;
 }

@@ -13,7 +13,7 @@ from langchain_core.messages import AIMessage, ToolMessage
 from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
 from runtime_fixtures import ToolModel
 from shikigen.core.approval import APPROVAL_POLICY
-from shikigen.runtime.run_checkpoint_consistency import (
+from shikigen.runtime.run_consistency import (
   RunCheckpointMismatch,
   validate_run_checkpoint_consistency,
 )
@@ -25,8 +25,8 @@ class AgentApprovalConfigurationApiTests(AgentApiFixture):
     target = Path(self.directory.name) / "assembly-mismatch.txt"
     async with self.client([self.write_response(target)]) as client:
       _, run_path, required = await self.pause_write(client)
-      agents = client._transport.app.state.runtime.agents
-      create_run_agent_fn = agents.create_run_agent
+      agent_service = client._transport.app.state.runtime.agent_service
+      create_run_agent_fn = agent_service.create_run_agent
 
       async def create_assembly(configuration):
         assembly = await create_run_agent_fn(configuration)
@@ -36,18 +36,14 @@ class AgentApprovalConfigurationApiTests(AgentApiFixture):
 
       with (
         patch.object(
-          agents, "create_run_agent", side_effect=create_assembly
+          agent_service, "create_run_agent", side_effect=create_assembly
         ) as create_agent_fn,
-        patch.object(
-          agents, "_assemble_tools", wraps=agents._assemble_tools
-        ) as assemble_tools_fn,
       ):
         response = await client.post(
           run_path + "/approval-decisions", json=self.decisions(required)
         )
       self.assertEqual(response.status_code, 409, response.text)
       create_agent_fn.assert_awaited_once()
-      assemble_tools_fn.assert_awaited_once()
       self.assertEqual(len(create_agent_fn.call_args.args), 1)
       self.assertEqual(create_agent_fn.call_args.kwargs, {})
       snapshot = (await client.get(run_path)).json()["data"]

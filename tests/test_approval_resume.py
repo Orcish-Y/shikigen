@@ -26,7 +26,7 @@ from shikigen.core.approval import build_approval_middleware
 from shikigen.core.execution import ExecutionOutcome, ExecutionReason
 from shikigen.persistence import ChatStore
 from shikigen.runtime.run_observation import RunObservation
-from shikigen.runtime.runs import RunTransitions
+from shikigen.runtime.run_transitions import RunTransitions
 from sse_fixtures import parse_sse_frames
 from starlette.requests import ClientDisconnect, Request
 from test_approval_pause import NESTED_TOOL_BINDINGS, nested_graph

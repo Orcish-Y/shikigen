@@ -1,4 +1,4 @@
-"""Run 和 checkpoint 各自提交后的只读校验，不补写或回滚任一方。"""
+"""只读核对 Run 的持久事件，以及已独立提交的 checkpoint。"""
 
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from langgraph.checkpoint.base import BaseCheckpointSaver
@@ -89,3 +89,32 @@ async def validate_run_checkpoint_consistency(
     _, key = message_identity(message_content(message))
     if key not in history_by_key:
       raise RunCheckpointMismatch(f"checkpoint 中的消息 {key} 尚未写入 Run {run_id}")
+
+
+class RunEventMismatch(InvalidRunState):
+  """Run 的终态与生命周期或审批事件不一致。"""
+
+
+async def validate_run_event_consistency(
+  store: ChatStore,
+  *,
+  thread_id: str,
+  run_id: str,
+) -> None:
+  """检查终态对应的生命周期事实，以及结束后是否仍有待处理审批。"""
+  run = await store.get_run(run_id, thread_id)
+  if run is None:
+    raise RunNotFound("Run not found")
+  if not RunStatus(run["status"]).terminal:
+    return
+  events = await store.list_run_events(thread_id, run_id)
+  lifecycle = next(
+    (event for event in reversed(events) if event["category"] == "lifecycle"), None
+  )
+  if lifecycle is None or lifecycle["content"].get("status") != run["status"]:
+    raise RunEventMismatch(f"Run {run_id} 的终态缺少匹配事件")
+  approval = next(
+    (event for event in reversed(events) if event["category"] == "approval"), None
+  )
+  if approval is not None and approval["event_type"] == "approval_required":
+    raise RunEventMismatch(f"Run {run_id} 结束后仍存在有效审批")

@@ -30,7 +30,7 @@ class ToolConsumerTests(unittest.IsolatedAsyncioTestCase):
     store = await ChatStore.open(Path(directory.name) / "test.db")
     self.addAsyncCleanup(store.close)
     self.runtime = assemble_runtime(config=load_app_config(self.path), chat_store=store)
-    self.library = self.runtime.tools
+    self.library = self.runtime.tool_library
     app = create_app(runtime=self.runtime)
     context = app.router.lifespan_context(app)
     await context.__aenter__()

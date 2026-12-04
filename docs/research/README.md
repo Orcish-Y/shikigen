@@ -17,6 +17,14 @@
 
 ## 新增调查
 
+- [主流 Agent 实例生命周期：缓存复用 vs 按次创建](agent-instance-lifecycle-and-caching.md)（2026-11-27）：对照 deer-flow、DeepSeek Harness、OpenClaw、Hermes 与 Shikigen，比较按次装配、Session 级常驻与按配置签名缓存三种模式，以及真正需要缓存的资源边界。
+
+- [子 Agent 聊天记录持久化](subagent-transcript-persistence.md)（2026-11-22）：对照 DeepSeek Harness、OpenClaw、Hermes 与 deer-flow，区分子会话 transcript、步骤事件投影、父会话结果和执行恢复；记录官方滚动资料的版本限制。
+
+- [子智能体的工具来源与权限上限](subagent-tool-authority.md)（2026-11-16）：核对DeepSeek Harness、Hermes、deer-flow、LangChain、Deep Agents、Claude Code和OpenClaw，区分默认继承、独立专家工具与实际执行权限；关联本期固定子类型工具规则及下一轮已保存目标／多层委派规划。
+
+- [LangGraph 子智能体审批与恢复](langgraph-subagent-approval-resume.md)（2026-11-16）：核验官方 agent-as-tool 审批示例、中断冒泡、顶层按 Interrupt ID 恢复、节点重入及副作用边界，并对照已安装版本；明确工具间接子图的中断传播与递归状态查看是两种能力，供第07票实施使用。
+
 - [智能体测试上下文与配置修改调查](agent-test-context-and-config-changes.md)（2026-10-31）：核验 Dify、Coze Studio、Copilot Studio 等构建测试的多轮上下文、配置生效和重置规则，区分预览、运行时会话及证据限制；本项目规则见已完成的[配置决策](../wayfinder/agent-management/tickets/003-agent-configuration.md)。
 
 - [智能体主要能力与管理功能调查](agent-capabilities-and-management.md)（2026-10-31）：核验 deer-flow、DeepSeek Harness、OpenClaw、Hermes 与 Dify 的主要能力，纠正旧稿的架构定性，区分配置档案、会话和运行；首版功能确认见[智能体决策地图](../wayfinder/agent-management/map.md)。

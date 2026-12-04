@@ -1,5 +1,6 @@
 from shikigen.checkpoint.json_checkpointer import JsonCheckpointer
 from shikigen.core.agent import create_lead_agent
+from shikigen.core.agent_assembly import RunAgentAssembly
 from shikigen.core.execution import (
   ExecutionOutcome,
   ExecutionReason,
@@ -14,6 +15,7 @@ __all__ = [
   "ExecutionReason",
   "ExecutionRegistry",
   "JsonCheckpointer",
+  "RunAgentAssembly",
   "RunExecution",
   "Stream",
   "StreamManager",

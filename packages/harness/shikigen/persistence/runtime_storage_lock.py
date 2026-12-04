@@ -10,7 +10,10 @@ from portalocker.exceptions import AlreadyLocked
 from portalocker.portalocker import BaseLocker
 
 from shikigen.app_config import AppConfig
-from shikigen.runtime.data_paths import UnsupportedRuntimeDataPath, resolve_data_path
+from shikigen.persistence.data_paths import (
+  UnsupportedRuntimeDataPath,
+  resolve_data_path,
+)
 
 
 class RuntimeStorageInUse(RuntimeError):

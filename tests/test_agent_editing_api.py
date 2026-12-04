@@ -189,15 +189,19 @@ class AgentEditingApiTests(AgentApiFixture):
         self.assertEqual(
           (await client.get("/api/agents/builtin-assistant")).status_code, 200
         )
-        resumed = await client.post(
-          f"/api/threads/{thread}/runs/{run_id}/approval-decisions",
-          json={
-            "responses": {
-              interrupt["id"]: {"decisions": [{"type": "approve"}]}
-              for interrupt in required["interrupts"]
-            }
-          },
-        )
+        approval_decisions = {
+          "responses": {
+            interrupt["id"]: {"decisions": [{"type": "approve"}]}
+            for interrupt in required["interrupts"]
+          }
+        }
+        approval_url = f"/api/threads/{thread}/runs/{run_id}/approval-decisions"
+        disabled_response = await client.post(approval_url, json=approval_decisions)
+        self.assertEqual(disabled_response.status_code, 409, disabled_response.text)
+        self.assertFalse(filename.exists())
+        raw_configuration["agent_library"]["agents"][0]["is_enabled"] = True
+        self.save_configuration(raw_configuration)
+        resumed = await client.post(approval_url, json=approval_decisions)
         self.assertEqual(create_model.call_args.args[0].default, "next-model")
       self.assertEqual(resumed.status_code, 200, resumed.text)
       resumed_frames = parse_sse_frames(resumed.text)

@@ -25,7 +25,7 @@ from shikigen.core.execution import (
 from shikigen.core.graph_pause import GraphPauseCollector
 from shikigen.persistence import ChatStore
 from shikigen.runtime.composition import open_runtime
-from shikigen.runtime.runs import RunTransitions
+from shikigen.runtime.run_transitions import RunTransitions
 from sse_fixtures import parse_sse_frames
 
 from app.server import app
@@ -299,9 +299,6 @@ class ApprovalPauseTests(unittest.IsolatedAsyncioTestCase):
       mcp=McpConfig(),
       workspace_root=str(self.path.parent),
       storage=StorageConfig(path=str(self.path.with_name("selected.db"))),
-      checkpointer={
-        "type": "sqlite",
-      },
     )
     target = self.path.parent / "selected-write.txt"
     model = ToolModel(
@@ -362,25 +359,22 @@ class ApprovalPauseTests(unittest.IsolatedAsyncioTestCase):
       model=ModelConfig(),
       mcp=McpConfig(),
       storage=StorageConfig(path=str(self.path)),
-      checkpointer={
-        "type": "sqlite",
-      },
     )
     with (
       patch(
         "shikigen.core.tool_assembly.load_mcp_tools", new=AsyncMock(return_value=[])
       ),
       patch(
-        "shikigen.runtime.composition.create_lead_agent",
+        "shikigen.core.agent._create_lead_graph",
         new=AsyncMock(return_value=object()),
       ) as factory,
     ):
       async with open_runtime(config) as runtime:
         factory.assert_not_called()
-        configuration = await runtime.agents.resolve_agent(
+        configuration = await runtime.agent_service.resolve_agent(
           "builtin-assistant", purpose="new_execution"
         )
-        await runtime.agents.create_run_agent(configuration)
+        await runtime.agent_service.create_run_agent(configuration)
         options = factory.call_args.kwargs
         self.assertIn("bash", options["tool_registry"].names)
         self.assertIn("write_file", options["tool_registry"].names)

@@ -35,13 +35,13 @@ from shikigen.core.graph_pause import (
 from shikigen.persistence import ChatStore
 from shikigen.persistence.database import temporary_storage_error
 from shikigen.runtime.agents import AgentService
-from shikigen.runtime.run_checkpoint_consistency import (
+from shikigen.runtime.run_consistency import (
   validate_run_checkpoint_consistency,
+  validate_run_event_consistency,
 )
-from shikigen.runtime.run_event_consistency import validate_run_event_consistency
 
 if TYPE_CHECKING:
-  from shikigen.runtime.runs import RunTransitions
+  from shikigen.runtime.run_transitions import RunTransitions
 
 logger = logging.getLogger(__name__)
 
@@ -56,13 +56,13 @@ class RunRecoveryCoordinator:
   def __init__(
     self,
     *,
-    agents: AgentService,
+    agent_service: AgentService,
     store: ChatStore,
     executions: ExecutionRegistry,
     transitions: "RunTransitions",
     checkpointer: BaseCheckpointSaver | None = None,
   ) -> None:
-    self._agents = agents
+    self._agent_service = agent_service
     self._store = store
     self._executions = executions
     self._transitions = transitions
@@ -171,9 +171,13 @@ class RunRecoveryCoordinator:
       agent_id = await self._store.get_thread_agent_id(run["thread_id"])
       if agent_id is None:
         raise AgentUnavailable("会话尚未关联智能体，无法装配执行")
-      configuration = await self._agents.resolve_agent(agent_id, purpose=purpose)
-      assembly = await self._agents.create_run_agent(configuration)
-      validate_tool_bindings(required, assembly.tool_bindings)
+      configuration = await self._agent_service.resolve_agent(agent_id, purpose=purpose)
+      assembly = await self._agent_service.create_run_agent(configuration)
+      validate_tool_bindings(
+        required,
+        assembly.tool_bindings,
+        assembly.subagent_tools,
+      )
       agent = assembly.agent
       if (
         required.graph_signature is not None

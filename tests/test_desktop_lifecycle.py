@@ -41,9 +41,7 @@ class DesktopLifecycleTests(unittest.IsolatedAsyncioTestCase):
         await self.cancel_during(self.config, phase)
       # The owner process is still alive: a new runtime can reuse both stores.
       # Also verify per phase before continuing to the next cancellation.
-      with patch(
-        "shikigen.runtime.composition.create_lead_agent", new=deterministic_agent
-      ):
+      with patch("shikigen.core.agent._create_lead_graph", new=deterministic_agent):
         async with open_runtime(self.config) as runtime:
           self.assertEqual(
             await runtime.threads.list_threads(limit=20),
@@ -73,7 +71,7 @@ class DesktopLifecycleTests(unittest.IsolatedAsyncioTestCase):
         return original_execute(connection, sql, *args, **kwargs)
 
       patches.enter_context(
-        patch("shikigen.runtime.composition.create_lead_agent", new=deterministic_agent)
+        patch("shikigen.core.agent._create_lead_graph", new=deterministic_agent)
       )
       if phase in ("chat", "recovery"):
         patches.enter_context(
@@ -132,7 +130,7 @@ class DesktopLifecycleTests(unittest.IsolatedAsyncioTestCase):
 
     control = ControlChannel(io.BytesIO(), io.BytesIO(), "draining")
     with (
-      patch("shikigen.runtime.composition.create_lead_agent", new=deterministic_agent),
+      patch("shikigen.core.agent._create_lead_graph", new=deterministic_agent),
       patch("app.server.create_app", new=delayed_app),
       bind_listener(48000) as listener,
     ):
@@ -158,9 +156,7 @@ class DesktopLifecycleTests(unittest.IsolatedAsyncioTestCase):
           task.cancel()
         await asyncio.gather(task, return_exceptions=True)
 
-    with patch(
-      "shikigen.runtime.composition.create_lead_agent", new=deterministic_agent
-    ):
+    with patch("shikigen.core.agent._create_lead_graph", new=deterministic_agent):
       async with open_runtime(self.config) as runtime:
         self.assertEqual(
           await runtime.threads.list_threads(limit=20),
@@ -170,16 +166,14 @@ class DesktopLifecycleTests(unittest.IsolatedAsyncioTestCase):
   async def test_server_failure_propagates_and_releases_data(self):
     control = ControlChannel(io.BytesIO(), io.BytesIO(), "failed")
     with (
-      patch("shikigen.runtime.composition.create_lead_agent", new=deterministic_agent),
+      patch("shikigen.core.agent._create_lead_graph", new=deterministic_agent),
       patch("uvicorn.Server.serve", side_effect=RuntimeError("server failed")),
       bind_listener(48000) as listener,
     ):
       with self.assertRaisesRegex(RuntimeError, "server failed"):
         await asyncio.wait_for(serve_backend(self.config, listener, control), 5)
 
-    with patch(
-      "shikigen.runtime.composition.create_lead_agent", new=deterministic_agent
-    ):
+    with patch("shikigen.core.agent._create_lead_graph", new=deterministic_agent):
       async with open_runtime(self.config) as runtime:
         self.assertEqual(
           await runtime.threads.list_threads(limit=20),

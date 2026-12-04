@@ -29,6 +29,7 @@ async def waiting_agent(
   tool_registry,
   system_prompt=None,
   delegation_enabled=True,
+  subagent_tools=None,
 ):
   return create_agent(
     WaitingModel(responses=[AIMessage(content="unused")]),
