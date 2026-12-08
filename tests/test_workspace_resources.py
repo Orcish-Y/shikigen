@@ -10,6 +10,7 @@ from unittest.mock import patch
 import httpx
 from agent_fixtures import make_builtin_agent_library
 from shikigen.app_config import AppConfig, McpConfig, ModelConfig
+from shikigen.contracts.agents import AgentRunConfiguration
 from shikigen.persistence import ChatStore
 from shikigen.runtime.composition import assemble_runtime, open_runtime
 
@@ -290,7 +291,9 @@ class WorkspaceResourceTests(unittest.IsolatedAsyncioTestCase):
         with patch(
           "shikigen.core.agent._create_lead_graph", return_value=object()
         ) as create_graph:
-          await runtime.agent_service.create_run_agent(configuration)
+          await runtime.agent_service.create_run_agent(
+            AgentRunConfiguration.from_configuration(configuration)
+          )
         tool_registry = create_graph.call_args.kwargs["tool_registry"]
         self.assertEqual(
           tool_registry.tools["read_file"].invoke({"path": "note.txt"}),

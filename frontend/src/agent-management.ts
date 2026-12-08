@@ -20,12 +20,12 @@ export interface AgentPreview {
 export interface AgentCatalog {data:AgentPreview[]; default_agent_id:string | null;version:string}
 export interface ConversationAgent {id:string; name:string; icon:string | null; is_deleted?:boolean}
 
-export interface AgentEdit {name:string;icon:string|null;description:string;system_prompt:string|null;model_name:string|null;is_enabled:boolean;tools:ToolReference[];delegation_enabled:boolean}
+export interface AgentConfigurationDraft {name:string;icon:string|null;description:string;system_prompt:string|null;model_name:string|null;is_enabled:boolean;tools:ToolReference[];delegation_enabled:boolean}
 export interface AgentConfiguration extends Omit<AgentPreview,'model_name'|'tools'|'model_provider'|'approval_tools'|'goal_max_continuations'> {model_name:string|null;tools:ToolReference[]}
 export interface AgentConfigurationRead {configuration:AgentConfiguration;version:string;global_model_name:string;default_agent_id:string|null}
 export interface AgentDetail extends AgentConfigurationRead {data:AgentPreview}
-export interface AgentCreate {configuration:AgentEdit;version:string;source_agent_id?:string}
-export function editAgent(configuration:AgentConfiguration):AgentEdit {
+export interface AgentCreate {configuration:AgentConfigurationDraft;version:string;source_agent_id?:string}
+export function toAgentConfigurationDraft(configuration:AgentConfiguration):AgentConfigurationDraft {
   const {name,icon,description,system_prompt,model_name,is_enabled,tools,delegation_enabled}=configuration;
   return {name,icon,description,system_prompt,model_name,is_enabled,delegation_enabled,tools:tools.map(({catalog,id,name})=>({catalog,id,name}))};
 }

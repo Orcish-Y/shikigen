@@ -1,0 +1,98 @@
+import {useEffect,useId,useLayoutEffect,useRef,useState,useSyncExternalStore} from 'react';
+import * as stylex from '@stylexjs/stylex';
+import {AgentTestController,type AgentTestClient} from '../../agent-test-state';
+import type {AgentConfigurationDraft} from '../../agent-management';
+import {ChatReadingPositions} from '../../chat-reading-position';
+import {presentMessage} from '../../message-presentation';
+import {Conversation,Composer,type ConversationActions} from '../Conversation';
+import {ContentViewer} from '../ContentViewer';
+import type {ContentView} from '../MessageBody';
+import {RunFailure} from '../RunFailure';
+import {RunUsage} from '../RunDetails';
+import {emptyConversation} from '../../conversation-state';
+import {Button} from '../ui/button';
+import {theme} from '../../theme.stylex';
+
+const styles=stylex.create({
+  entry:{position:'absolute',right:0,top:'50%',zIndex:2},
+  drawer:{position:'absolute',insetBlock:0,right:0,width:{default:560,'@media (max-width: 767px)':'100%'},maxWidth:'100%',display:'flex',flexDirection:'column',minHeight:0,backgroundColor:theme['--canvas'],borderLeft:`1px solid ${theme['--border']}`,boxShadow:theme['--panel-shadow'],zIndex:3},
+  expanded:{left:0,width:'100%'},
+  header:{display:'flex',alignItems:'center',flexWrap:'wrap',gap:8,padding:12,borderBottom:`1px solid ${theme['--border']}`,flexShrink:0},
+  title:{flexGrow:1,fontSize:14,margin:0},
+  note:{fontSize:12,color:theme['--muted'],margin:0,padding:12,flexShrink:0},
+  body:{display:'flex',flexDirection:'column',flexGrow:1,minHeight:0,overflow:'hidden'},
+  details:{overflowY:'auto',minHeight:0,flexGrow:1,padding:16},
+  feedback:{padding:12,margin:0,fontSize:13},
+});
+
+export function AgentTestDrawer({session,draft,onBindClose,shouldCollapse=false}:{session:Partial<AgentTestClient>;draft:AgentConfigurationDraft;onBindClose:(closeFn:()=>Promise<void>)=>void;shouldCollapse?:boolean}) {
+  const composerId=useId();
+  const [controller]=useState(()=>new AgentTestController(session));
+  const state=useSyncExternalStore(controller.subscribe,controller.getSnapshot);
+  const [readingPositions,setReadingPositions]=useState(()=>new ChatReadingPositions());
+  const [isOpen,setOpen]=useState(false),[isExpanded,setExpanded]=useState(false);
+  const [contentView,setContentView]=useState<ContentView|null>(null);
+  const entryRef=useRef<HTMLButtonElement>(null);
+  const drawerRef=useRef<HTMLElement>(null);
+  const conversationRef=useRef<ConversationActions>(null);
+  const shouldRestoreEntryFocus=useRef(false);
+  function collapseDrawer() {
+    conversationRef.current?.rememberReadingPosition();
+    shouldRestoreEntryFocus.current=true;
+    setOpen(false);
+  }
+  useLayoutEffect(()=>{
+    if(isOpen)drawerRef.current?.focus({preventScroll:true});
+    else if(shouldRestoreEntryFocus.current){
+      shouldRestoreEntryFocus.current=false;
+      entryRef.current?.focus({preventScroll:true});
+    }
+  },[isOpen]);
+  useEffect(()=>{
+    if(!isOpen)return;
+    function dismissOnEscape(event:KeyboardEvent) {
+      if(event.key!=='Escape'||event.repeat||event.defaultPrevented||event.isComposing||event.keyCode===229)return;
+      if(document.querySelector('dialog[open]'))return;
+      event.preventDefault();
+      if(contentView)setContentView(null);
+      else collapseDrawer();
+    }
+    window.addEventListener('keydown',dismissOnEscape);
+    return()=>window.removeEventListener('keydown',dismissOnEscape);
+  },[isOpen,contentView]);
+  useEffect(()=>{onBindClose(controller.close);},[controller,onBindClose]);
+  useEffect(()=>()=>controller.dispose(),[controller]);
+  useEffect(()=>{if(shouldCollapse)setOpen(false);},[shouldCollapse]);
+  const isSupported=draft.tools.length===0&&!draft.delegation_enabled;
+  const hasDraftChanges=state.lastDraft!==null&&state.lastDraft!==JSON.stringify(draft);
+  const run=state.run;
+  const status=state.closing?'正在结束测试…':run?.status==='running'?'测试运行中':run?.status==='cancelled'?'已取消':run?.status==='error'?'运行失败':run?.status==='completed'?'已完成':'开始草稿测试';
+  return <>
+    {!isOpen&&<Button ref={entryRef} xstyle={styles.entry} aria-label="打开智能体测试" onClick={()=>setOpen(true)}>测试{run?.status==='running'?' · 运行中':''}</Button>}
+    {isOpen&&<aside ref={drawerRef} tabIndex={-1} {...stylex.props(styles.drawer,isExpanded&&styles.expanded)} aria-label="智能体草稿测试">
+      <header {...stylex.props(styles.header)}><h2 {...stylex.props(styles.title)}>{draft.icon??'🤖'} {draft.name||'未命名智能体'}</h2>
+        <Button variant="ghost" onClick={()=>setExpanded(value=>!value)}>{isExpanded?'恢复抽屉':'扩展测试'}</Button>
+        <Button variant="ghost" onClick={collapseDrawer}>收起测试</Button>
+        <Button variant="outline" disabled={state.closing} onClick={()=>void controller.close().then(()=>{
+          setReadingPositions(new ChatReadingPositions());
+          setContentView(null);
+        }).catch(()=>{})}>清空并重新测试</Button>
+      </header>
+      <p {...stylex.props(styles.note)}>使用当前草稿 · 仅在本次编辑期间保留</p>
+      {hasDraftChanges&&<p {...stylex.props(styles.note)} role="status">草稿已修改，下一次发送使用新配置；当前上下文保留。</p>}
+      {!isSupported&&<p {...stylex.props(styles.note)}>当前支持无工具测试，请清空普通工具并关闭固定子智能体委派。</p>}
+      <p {...stylex.props(styles.note)} role="status">{status}</p>
+      {state.error&&<div {...stylex.props(styles.feedback)} role="alert">{state.error}</div>}
+      {contentView?<div {...stylex.props(styles.details)}><Button onClick={()=>setContentView(null)}>返回测试对话</Button><ContentViewer view={contentView}/></div>:<div {...stylex.props(styles.body)}>
+        <RunFailure run={run} onView={setContentView}/>
+        <Conversation ref={conversationRef} readingPositions={readingPositions} session={{id:run?.thread_id??'empty-test',title:draft.name,group:'日期待确认',summary:'',messages:state.messages.map(presentMessage),runStatuses:state.runStatuses}}
+          agentIdentity={{name:draft.name,icon:draft.icon??null}} onSuggestion={controller.updateInput} onView={setContentView} visible={isOpen} acceptedSendId={state.acceptedSendId}
+          emptyState={<div {...stylex.props(styles.note)}>向 {draft.name||'当前智能体'} 发送消息，测试当前草稿。</div>}/>
+        {run&&<RunUsage isCompact run={run} snapshotRead={emptyConversation.snapshotRead} availability="尚未开始测试" onView={setContentView}/>}
+        <Composer inputId={`test-${composerId}`} backendReady canSend={isSupported&&controller.canSend()} sending={state.sending} draft={state.input} onChange={controller.updateInput} onSend={()=>void controller.send(draft)}
+          shortcut="Ctrl" runStatus={run?.status} canCancel={!state.closing&&!state.cancelling} onCancel={()=>void controller.cancel()} writePending={state.cancelling}
+          retentionHint="输入仅在本次编辑期间保留" inputPlaceholder={`向 ${draft.name||'当前智能体'} 发送测试消息…`}/>
+      </div>}
+    </aside>}
+  </>;
+}

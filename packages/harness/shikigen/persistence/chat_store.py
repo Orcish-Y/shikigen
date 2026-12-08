@@ -66,6 +66,20 @@ class ChatStore:
       await connection.close()
       raise
 
+  @classmethod
+  async def open_private_memory(cls) -> ChatStore:
+    """创建独立的纯内存连接；不经过文件路径或共享缓存。"""
+    connection = await aiosqlite.connect(":memory:")
+    connection.row_factory = aiosqlite.Row
+    try:
+      await connection.execute("PRAGMA foreign_keys = ON")
+      store = cls(connection)
+      await store.setup()
+      return store
+    except BaseException:
+      await connection.close()
+      raise
+
   async def setup(self) -> None:
     await setup_schema(self._connection)
 

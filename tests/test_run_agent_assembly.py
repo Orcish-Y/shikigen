@@ -13,7 +13,7 @@ from shikigen.app_config import (
   SubagentConfig,
   SubagentsConfig,
 )
-from shikigen.contracts.agents import AgentConfiguration
+from shikigen.contracts.agents import AgentConfiguration, AgentRunConfiguration
 from shikigen.contracts.tool_catalog import ToolReference
 from shikigen.core.agent import create_lead_agent
 from shikigen.core.agent_assembly import RunAgentAssembly
@@ -47,7 +47,9 @@ class RunAgentAssemblyTests(unittest.IsolatedAsyncioTestCase):
       "shikigen.core.agent._create_lead_graph", return_value=sentinel.agent
     ) as create_graph:
       assembly = await agent_service.create_run_agent(
-        AgentConfiguration(tools=[], delegation_enabled=True)
+        AgentRunConfiguration.from_configuration(
+          AgentConfiguration(tools=[], delegation_enabled=True)
+        )
       )
 
     assembly.require_available_subagents()
@@ -89,7 +91,9 @@ class RunAgentAssemblyTests(unittest.IsolatedAsyncioTestCase):
     with patch(
       "shikigen.core.agent._create_lead_graph", return_value=sentinel.agent
     ) as create_graph:
-      assembly = await agent_service.create_run_agent(configuration)
+      assembly = await agent_service.create_run_agent(
+        AgentRunConfiguration.from_configuration(configuration)
+      )
 
     self.assertIsInstance(assembly, RunAgentAssembly)
     self.assertIs(assembly.agent, sentinel.agent)
@@ -124,7 +128,9 @@ class RunAgentAssemblyTests(unittest.IsolatedAsyncioTestCase):
     with patch(
       "shikigen.core.agent._create_lead_graph", return_value=sentinel.agent
     ) as create_graph:
-      assembly = await agent_service.create_run_agent(AgentConfiguration(tools=[]))
+      assembly = await agent_service.create_run_agent(
+        AgentRunConfiguration.from_configuration(AgentConfiguration(tools=[]))
+      )
 
     self.assertIs(assembly.agent, sentinel.agent)
     self.assertEqual(assembly.tool_bindings, {})

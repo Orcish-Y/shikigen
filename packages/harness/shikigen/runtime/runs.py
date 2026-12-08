@@ -12,7 +12,7 @@ from langgraph.checkpoint.base import BaseCheckpointSaver
 from langgraph.types import Command
 
 from shikigen.checkpoint.reader import read_checkpoint
-from shikigen.contracts.agents import AgentUnavailable
+from shikigen.contracts.agents import AgentRunConfiguration, AgentUnavailable
 from shikigen.contracts.events import (
   ApprovalSubmission,
   InterruptResponse,
@@ -103,7 +103,13 @@ class RunService:
     with committed_query():
       return await self._store.list_active_runs_for_agent(agent_id)
 
-  async def start_run(self, thread_id: str, message: str) -> RunExecution:
+  async def start_run(
+    self,
+    thread_id: str,
+    message: str,
+    *,
+    run_configuration: AgentRunConfiguration | None = None,
+  ) -> RunExecution:
     async def start() -> RunExecution:
       agent_id = await self._store.get_thread_agent_id(thread_id)
       # 终态的旧执行必须退出后，才可复用同一会话的 checkpoint。
@@ -135,10 +141,13 @@ class RunService:
       run_id = uuid.uuid4().hex
       entry = HumanMessage(id=uuid.uuid4().hex, content=replace_surrogates(message))
       async with self._agent_service.coordinate_execution():
-        configuration = None
-        if agent_id is not None:
-          configuration = await self._agent_service.resolve_agent(
+        selected_run_configuration = run_configuration
+        if selected_run_configuration is None and agent_id is not None:
+          agent_configuration = await self._agent_service.resolve_agent(
             agent_id, purpose="new_execution"
+          )
+          selected_run_configuration = AgentRunConfiguration.from_configuration(
+            agent_configuration
           )
         created = await self._transitions.create_run(
           run_id=run_id,
@@ -146,9 +155,11 @@ class RunService:
           entry_message=entry,
         )
       try:
-        if configuration is None:
+        if selected_run_configuration is None:
           raise AgentUnavailable("会话尚未关联智能体，无法装配执行")
-        assembly = await self._agent_service.create_run_agent(configuration)
+        assembly = await self._agent_service.create_run_agent(
+          selected_run_configuration
+        )
         assembly.require_available_subagents()
       except Exception as error:
         return await self._coordinator.settle_start_failure(

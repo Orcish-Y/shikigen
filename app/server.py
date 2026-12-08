@@ -5,11 +5,12 @@ from fastapi import FastAPI, Request
 from fastapi.exception_handlers import request_validation_exception_handler
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
+from shikigen.contracts.agent_tests import AgentTestUnavailable
 from shikigen.contracts.agents import AgentConfigurationUnavailable, AgentNotFound
-from shikigen.contracts.runs import StorageConflict
+from shikigen.contracts.runs import QueryUnavailable, RunNotFound, StorageConflict
 from shikigen.runtime import Runtime, open_runtime
 
-from app.routes import agents, run, thread, tools, workspace
+from app.routes import agent_tests, agents, run, thread, tools, workspace
 from app.routes.queries import apply_query_response_headers
 
 
@@ -70,6 +71,27 @@ def create_app(*, runtime: Runtime | None = None) -> FastAPI:
       {"detail": str(error)}, status_code=409, headers={"Cache-Control": "no-store"}
     )
 
+  app.add_middleware(agent_tests.AgentTestCachePolicy)
+
+  @app.exception_handler(AgentTestUnavailable)
+  async def test_unavailable(request: Request, error: AgentTestUnavailable):
+    return JSONResponse(
+      {"detail": str(error)}, status_code=410, headers={"Cache-Control": "no-store"}
+    )
+
+  @app.exception_handler(RunNotFound)
+  async def run_not_found(request: Request, error: RunNotFound):
+    return JSONResponse(
+      {"detail": str(error)}, status_code=404, headers={"Cache-Control": "no-store"}
+    )
+
+  @app.exception_handler(QueryUnavailable)
+  async def query_unavailable(request: Request, error: QueryUnavailable):
+    return JSONResponse(
+      {"detail": str(error)}, status_code=503, headers={"Cache-Control": "no-store"}
+    )
+
+  app.include_router(agent_tests.router)
   app.include_router(thread.router)
   app.include_router(agents.router)
   app.include_router(run.router)

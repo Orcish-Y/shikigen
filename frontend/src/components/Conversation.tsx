@@ -1,4 +1,4 @@
-import { useImperativeHandle, useLayoutEffect, useRef, useState, type Ref } from "react";
+import { useImperativeHandle, useLayoutEffect, useRef, useState, type Ref, type ReactNode } from "react";
 import { composerEnter } from '../composer-keyboard';
 import type { RunStatus } from '../backend-client';
 import {
@@ -32,6 +32,8 @@ export interface ConversationActions { rememberReadingPosition:() => void; locat
 
 export function Conversation({
   session,
+  agentIdentity,
+  emptyState,
   onSuggestion,
   preview = false,
   readState = "ready",
@@ -49,6 +51,8 @@ export function Conversation({
   ref,
 }: {
   session: Session;
+  agentIdentity?:{name:string;icon:string|null};
+  emptyState?:ReactNode;
   onSuggestion: (text: string) => void;
   preview?: boolean;
   readState?: "idle" | "loading" | "ready" | "error";
@@ -65,6 +69,7 @@ export function Conversation({
   approvals?:ApprovalTimeline;
   ref?:Ref<ConversationActions>;
 }) {
+  const displayAgent=agentIdentity??session.agent;
   const [localPreferences] = useState(() => new ToolCardPreferences());
   const [localReading] = useState(() => new ChatReadingPositions());
   const reading = useChatReading(session, readingPositions ?? localReading, factsReady, visible, acceptedSendId);
@@ -111,7 +116,7 @@ export function Conversation({
                 >
                   {message.role === "user" ? (
                     "ME"
-                  ) : (
+                  ) : message.role === 'assistant' && displayAgent?.icon ? displayAgent.icon : (
                     <img src="/logo.svg" alt="" />
                   )}
                 </div>
@@ -120,7 +125,7 @@ export function Conversation({
                     <strong>
                       {message.role === "user"
                         ? "Local Developer"
-                        : message.role === 'tool' ? '工具结果' : session.agent?.name ?? "shikigen Agent"}
+                        : message.role === 'tool' ? '工具结果' : displayAgent?.name ?? "shikigen Agent"}
                     </strong>
                     {preview && message.role === "assistant" && (
                       <span className="badge">示例</span>
@@ -142,7 +147,7 @@ export function Conversation({
               );
             })}
           </>
-        ) : readState === "ready" ? (
+        ) : readState === "ready" ? emptyState ?? (
           <div className="empty-conversation">
             <img src="/logo.svg" alt="" />
             <h2>从一个想法开始</h2>
@@ -194,11 +199,17 @@ export function Composer({
   onCancel,
   canCancel = false,
   writePending = false,
+  retentionHint,
+  inputId = "message-draft",
+  inputPlaceholder,
 }: {
+  inputId?:string;
+  retentionHint?:string;
+  inputPlaceholder?:string;
   backendReady: boolean;
   draft: string;
   onChange: (text: string) => void;
-  onCommands: () => void;
+  onCommands?: () => void;
   shortcut: string;
   canSend?: boolean;
   sending?: boolean;
@@ -212,6 +223,7 @@ export function Composer({
   canCancel?:boolean;
   writePending?:boolean;
 }) {
+  const feedbackId=`${inputId}-feedback`;
   const composition = useRef({active:false, endedAt:-Infinity});
   const textarea = useRef<HTMLTextAreaElement>(null);
   useLayoutEffect(() => {
@@ -238,11 +250,11 @@ export function Composer({
     <div className="composer-area">
       <div className="composer">
         <Textarea
-          id="message-draft"
+          id={inputId}
           ref={textarea}
           aria-label="消息草稿"
-          aria-describedby="message-draft-feedback"
-          placeholder={hasConversation ? "向 shikigen 发送指令或提问…" : "描述你想完成的任务，开始新会话…"}
+          aria-describedby={feedbackId}
+          placeholder={inputPlaceholder ?? (hasConversation ? "向 shikigen 发送指令或提问…" : "描述你想完成的任务，开始新会话…")}
           rows={2}
           value={draft}
           onChange={(event) => onChange(event.target.value)}
@@ -272,13 +284,13 @@ export function Composer({
         </div>
       </div>
       <div className="composer-footer">
-        <span id="message-draft-feedback" role="status" aria-live="polite" aria-atomic="true">{sending ? '确认发送中，可继续编辑草稿'
+        <span id={feedbackId} role="status" aria-live="polite" aria-atomic="true">{sending ? '确认发送中，可继续编辑草稿'
           : sendUnknown ? '发送结果待确认，请核对已提交消息；可编辑草稿'
           : storageIssue ? '草稿仅在本次应用中保留' : runStatus === 'running' || runStatus === 'interrupted'
-          ? '可编辑草稿，运行结束后手动发送' : '草稿在本地保存，重启后保留'}</span>
-        <button className="text-button" onClick={onCommands}>
+          ? '可编辑草稿，运行结束后手动发送' : retentionHint ?? '草稿在本地保存，重启后保留'}</span>
+        {onCommands && <button className="text-button" onClick={onCommands}>
           <kbd>{shortcut} K</kbd>命令面板
-        </button>
+        </button>}
       </div>
     </div>
   );

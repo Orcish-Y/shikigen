@@ -16,7 +16,7 @@
 
 | 当前入口 | 已有事实 | 本轮或下一轮需要补齐的内容 |
 | --- | --- | --- |
-| [智能体配置与编辑契约](../../../packages/harness/shikigen/contracts/agents.py) | 配置含稳定 ID、模型、指令、工具、委派开关与启停／删除状态；`AgentEdit` 已接通委派字段 | 下一轮增加允许委派的目标引用，不能把 general／bash 字符串当成已保存 `agent_id` |
+| [智能体配置与编辑契约](../../../packages/harness/shikigen/contracts/agents.py) | 配置含稳定 ID、模型、指令、工具、委派开关与启停／删除状态；`AgentConfigurationDraft` 已接通委派字段 | 下一轮增加允许委派的目标引用，不能把 general／bash 字符串当成已保存 `agent_id` |
 | [配置存储](../../../packages/harness/shikigen/persistence/agent_store.py) | `read_snapshot` 读取同次配置与版本，更新检查版本并原子写文件 | 保留配置唯一来源；多个目标的读取一致性和接收时点需在下一轮定义 |
 | [运行装配](../../../packages/harness/shikigen/runtime/agents.py) | `RunAgentAssembly` 返回主图、主绑定及按固定类型索引的 `subagent_tools`；不合并覆盖主／子同名工具 | 下一轮增加已保存目标和更深层归属，继续使用同次装配结果 |
 | [主图工厂](../../../packages/harness/shikigen/core/agent.py) | 可注入模型、工具、middleware、checkpointer；委派开关控制 `task` 是否提供给主模型 | 保留依赖注入；子图装配不能默认带入主图专属的 Goal 或递归委派能力 |

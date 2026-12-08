@@ -16,6 +16,7 @@ from langgraph.types import Command, interrupt
 from pydantic import ValidationError
 from runtime_fixtures import ToolModel, add
 from shikigen.app_config import AppConfig, McpConfig, ModelConfig, StorageConfig
+from shikigen.contracts.agents import AgentRunConfiguration
 from shikigen.contracts.messages import message_content, normalize_message
 from shikigen.contracts.runs import MessageConflict
 from shikigen.contracts.stream import StreamEvent
@@ -278,7 +279,9 @@ class MessageContractTests(unittest.IsolatedAsyncioTestCase):
         configuration = await runtime.agent_service.resolve_agent(
           agent_id, purpose="new_execution"
         )
-        assembly = await runtime.agent_service.create_run_agent(configuration)
+        assembly = await runtime.agent_service.create_run_agent(
+          AgentRunConfiguration.from_configuration(configuration)
+        )
         snapshot = await assembly.agent.aget_state(
           {"configurable": {"thread_id": thread}}
         )

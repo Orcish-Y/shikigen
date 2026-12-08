@@ -1,4 +1,7 @@
-"""已保存智能体配置；不含全局连接凭据或运行时对象。"""
+"""智能体配置、草稿和运行装配契约。"""
+
+from dataclasses import dataclass
+from typing import Self
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
@@ -71,7 +74,7 @@ class AgentCatalog(BaseModel):
   version: str
 
 
-class AgentEdit(BaseModel):
+class AgentConfigurationDraft(BaseModel):
   model_config = ConfigDict(extra="forbid", frozen=True)
 
   name: str = Field(min_length=1, max_length=120)
@@ -99,9 +102,28 @@ class AgentEdit(BaseModel):
     return value
 
 
+@dataclass(frozen=True, kw_only=True)
+class AgentRunConfiguration:
+  model_name: str | None
+  system_prompt: str | None
+  tool_references: tuple[ToolReference, ...]
+  delegation_enabled: bool
+
+  @classmethod
+  def from_configuration(
+    cls, configuration: AgentConfiguration | AgentConfigurationDraft
+  ) -> Self:
+    return cls(
+      model_name=configuration.model_name,
+      system_prompt=configuration.system_prompt,
+      tool_references=tuple(configuration.tools),
+      delegation_enabled=configuration.delegation_enabled,
+    )
+
+
 class AgentWrite(BaseModel):
   model_config = ConfigDict(extra="forbid")
-  configuration: AgentEdit
+  configuration: AgentConfigurationDraft
   version: str
 
 

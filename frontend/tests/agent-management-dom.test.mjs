@@ -301,7 +301,8 @@ test('新建只创建草稿，取消恢复选择；复制保存后取得自建�
   assert.equal((await screen.findByRole('textbox',{name:'名称'})).value,'内置助手 副本');
   assert.equal(writes.length,0);
   fireEvent.click(screen.getByRole('button',{name:'保存智能体'}));
-  assert.ok(await screen.findByRole('heading',{name:'内置助手 副本',level:1}));
+  await screen.findByText('智能体已保存。');
+  assert.equal(screen.getByRole('textbox',{name:'名称'}).value,'内置助手 副本');
   assert.equal(writes.length,1);
   assert.equal(writes[0].source_agent_id,'builtin-assistant');
   assert.deepEqual(writes[0].configuration.tools,[{catalog:'runtime',id:'add',name:'add'}]);
@@ -310,7 +311,7 @@ test('新建只创建草稿，取消恢复选择；复制保存后取得自建�
   assert.equal(writes[0].request_id,undefined);
   assert.equal(reads.at(-1),'server-created-agent');
   assert.equal(catalog.default_agent_id,'builtin-assistant');
-  assert.equal(screen.queryByRole('region',{name:'智能体编辑器'}),null);
+  assert.ok(screen.getByRole('region',{name:'智能体编辑器'}));
 });
 
 for(const failureMode of ['rejected','saved-response-lost','unsaved-response-lost'])test(`新建保存 ${failureMode} 弹窗报错、保留草稿且不跳转`,async()=>{
@@ -342,7 +343,7 @@ for(const failureMode of ['rejected','saved-response-lost','unsaved-response-los
   assert.equal(screen.getByRole('textbox',{name:'名称'}).value,'保留的新助手');
 });
 
-test('创建等待 ID 返回才跳详情，详情读取失败后只重试读取',async()=>{
+test('创建取得 ID 后保持编辑器，详情失败只重试读取',async()=>{
   let configuration={...assistant,model_name:null};
   const creations=[],reads=[];
   let resolveCreation,rejectFirstDetail;
@@ -366,26 +367,27 @@ test('创建等待 ID 返回才跳详情，详情读取失败后只重试读取'
   assert.equal(screen.getByRole('textbox',{name:'名称'}).disabled,true);
   assert.deepEqual(reads,[assistant.id]);
   await act(async()=>resolveCreation({agent_id:'server-generated-id'}));
-  assert.equal(screen.queryByRole('region',{name:'智能体编辑器'}),null);
-  assert.ok(within(screen.getByRole('region',{name:'智能体预览'})).getByText('正在读取智能体详情…'));
+  assert.ok(screen.getByRole('region',{name:'智能体编辑器'}));
+  assert.equal(screen.getByRole('textbox',{name:'名称'}).disabled,true);
   await act(async()=>rejectFirstDetail(new Error('详情暂不可读')));
-  assert.match(screen.getByRole('alert').textContent,/读取智能体详情失败.*详情暂不可读/);
-  assert.equal(screen.queryByRole('textbox',{name:'名称'}),null);
-  fireEvent.click(screen.getByRole('button',{name:'重试读取智能体详情'}));
-  assert.ok(await screen.findByRole('heading',{name:'后端生成的助手',level:1}));
+  assert.match(screen.getByRole('alert').textContent,/创建已成功.*详情暂不可读/);
+  assert.equal(screen.getByRole('textbox',{name:'名称'}).value,'后端生成的助手');
+  fireEvent.click(screen.getByRole('button',{name:'核实保存结果'}));
+  await screen.findByText('智能体已保存。');
+  assert.ok(screen.getByRole('region',{name:'智能体编辑器'}));
   assert.equal(creations.length,1);
   assert.equal(creations[0].id,undefined);
   assert.equal(creations[0].request_id,undefined);
   assert.deepEqual(reads,[assistant.id,'server-generated-id','server-generated-id']);
 });
 
-test('创建详情的迟到响应不覆盖后续草稿，取消新草稿后恢复预览',async()=>{
+test('创建详情读取期间留在原编辑器，成功后只在明确返回时进入预览',async()=>{
   let isCreated=false,resolveDetail;
-  const created={...assistant,id:'created-agent',name:'已创建的助手',is_builtin:false,tools:[],delegation_enabled:false};
+  let createdConfiguration={...assistant,id:'created-agent',name:'新智能体',is_builtin:false,tools:[],delegation_enabled:false};
   const session={
-    listAgents:async()=>({data:isCreated?[assistant,created]:[assistant],default_agent_id:assistant.id}),
-    getAgent:async id=>id===created.id?new Promise(resolve=>{resolveDetail=resolve;}):{configuration:{...assistant,model_name:null},data:assistant,version:'v1',global_model_name:'fixture-model'},
-    createAgent:async()=>{isCreated=true;return {agent_id:created.id};},
+    listAgents:async()=>({data:isCreated?[assistant,createdConfiguration]:[assistant],default_agent_id:assistant.id}),
+    getAgent:async id=>id===createdConfiguration.id?new Promise(resolve=>{resolveDetail=resolve;}):{configuration:{...assistant,model_name:null},data:assistant,version:'v1',global_model_name:'fixture-model'},
+    createAgent:async request=>{createdConfiguration={...createdConfiguration,...request.configuration};isCreated=true;return {agent_id:createdConfiguration.id};},
     saveAgent:async()=>{throw new Error('不应更新来源');},
   };
   render(React.createElement(AgentsWorkspace,{session}));
@@ -393,16 +395,15 @@ test('创建详情的迟到响应不覆盖后续草稿，取消新草稿后恢�
   fireEvent.click(screen.getByRole('button',{name:'新建智能体'}));
   await screen.findByRole('textbox',{name:'名称'});
   fireEvent.click(screen.getByRole('button',{name:'保存智能体'}));
-  await screen.findByText('正在读取智能体详情…');
-  fireEvent.click(screen.getByRole('button',{name:'新建智能体'}));
-  assert.equal((await screen.findByRole('textbox',{name:'名称'})).value,'新智能体');
-  await act(async()=>resolveDetail({configuration:created,data:{...created,name:'过期详情'},version:'v2',global_model_name:'fixture-model'}));
+  await waitFor(()=>assert.ok(resolveDetail));
+  assert.ok(screen.getByRole('region',{name:'智能体编辑器'}));
+  assert.equal(screen.getByRole('button',{name:'正在保存…'}).disabled,true);
+  await act(async()=>resolveDetail({configuration:createdConfiguration,data:createdConfiguration,version:'v2',global_model_name:'fixture-model'}));
+  await screen.findByText('智能体已保存。');
   assert.equal(screen.getByRole('textbox',{name:'名称'}).value,'新智能体');
-  fireEvent.click(screen.getByRole('button',{name:'取消新建'}));
-  fireEvent.click(screen.getByRole('button',{name:'放弃并离开'}));
-  assert.ok(await screen.findByRole('heading',{name:'已创建的助手',level:1}));
-  assert.equal(screen.queryByText('正在读取智能体详情…'),null);
-  assert.equal(screen.queryByText('过期详情'),null);
+  fireEvent.click(screen.getByRole('button',{name:'返回预览'}));
+  assert.ok(await screen.findByRole('heading',{name:'新智能体',level:1}));
+  assert.equal(screen.queryByRole('region',{name:'智能体编辑器'}),null);
 });
 
 test('迟到的复制响应不覆盖后发的新建草稿或带入来源能力',async()=>{
@@ -427,7 +428,9 @@ test('迟到的复制响应不覆盖后发的新建草稿或带入来源能力',
   await waitFor(()=>assert.equal(reads.length,3));
   const configuration={...snapshot.configuration,...writes[0].configuration,id:'server-created-agent',is_builtin:false,tools:[],delegation_enabled:false};
   await act(async()=>reads[2]({...snapshot,configuration,data:previewAgentConfiguration(configuration)}));
-  assert.ok(await screen.findByRole('heading',{name:'干净的新助手',level:1}));
+  await screen.findByText('智能体已保存。');
+  assert.equal(screen.getByRole('textbox',{name:'名称'}).value,'干净的新助手');
+  assert.ok(screen.getByRole('region',{name:'智能体编辑器'}));
   assert.equal(writes.length,1);
   assert.equal(writes[0].source_agent_id,undefined);
 });

@@ -9,12 +9,13 @@ from uuid import uuid4
 from shikigen.app_config import AppConfig
 from shikigen.contracts.agents import (
   AgentConfiguration,
+  AgentConfigurationDraft,
   AgentConfigurationRead,
   AgentCreate,
   AgentDisabled,
-  AgentEdit,
   AgentLibraryConfig,
   AgentNotFound,
+  AgentRunConfiguration,
   AgentUnavailable,
 )
 from shikigen.contracts.runs import StorageConflict
@@ -99,7 +100,7 @@ class AgentService:
     return self._require_configuration(snapshot.library, agent_id, purpose=purpose)
 
   async def save_agent(
-    self, agent_id: str, draft: AgentEdit, version: str
+    self, agent_id: str, draft: AgentConfigurationDraft, version: str
   ) -> AgentConfigurationRead:
     def replace_agent_configuration(library: AgentLibraryConfig) -> AgentLibraryConfig:
       configuration = self._require_configuration(library, agent_id)
@@ -215,19 +216,19 @@ class AgentService:
 
   async def create_run_agent(
     self,
-    configuration: AgentConfiguration,
+    run_configuration: AgentRunConfiguration,
   ) -> RunAgentAssembly:
     """准备本次有效配置，返回工厂装配的执行图和审批绑定。"""
     config = self._config.model_copy(
       update={
         "model": self._config.model.model_copy(
-          update={"default": configuration.model_name or self._config.model.default}
+          update={"default": run_configuration.model_name or self._config.model.default}
         )
       }
     )
     return await self._run_agent_factory(
       config=config,
-      tool_references=configuration.tools,
-      system_prompt=configuration.system_prompt,
-      delegation_enabled=configuration.delegation_enabled,
+      tool_references=list(run_configuration.tool_references),
+      system_prompt=run_configuration.system_prompt,
+      delegation_enabled=run_configuration.delegation_enabled,
     )

@@ -13,6 +13,7 @@ from shikigen.contracts.agents import (
   AgentConfigurationUnavailable,
   AgentDisabled,
   AgentNotFound,
+  AgentRunConfiguration,
   AgentUnavailable,
 )
 from shikigen.contracts.events import ApprovalRequired
@@ -172,7 +173,8 @@ class RunRecoveryCoordinator:
       if agent_id is None:
         raise AgentUnavailable("会话尚未关联智能体，无法装配执行")
       configuration = await self._agent_service.resolve_agent(agent_id, purpose=purpose)
-      assembly = await self._agent_service.create_run_agent(configuration)
+      run_configuration = AgentRunConfiguration.from_configuration(configuration)
+      assembly = await self._agent_service.create_run_agent(run_configuration)
       validate_tool_bindings(
         required,
         assembly.tool_bindings,

@@ -19,6 +19,7 @@ from shikigen.core.tool_registry import ToolRegistry
 from shikigen.persistence.agent_store import AgentStore
 from shikigen.persistence.chat_store import ChatStore, open_chat_store
 from shikigen.persistence.runtime_storage_lock import hold_runtime_storage_lock
+from shikigen.runtime.agent_tests import AgentTestService
 from shikigen.runtime.agents import AgentService
 from shikigen.runtime.lifecycle import ApplicationLifecycle
 from shikigen.runtime.run_events import RunEventIngestor
@@ -48,6 +49,7 @@ class Runtime:
   tool_library: ToolLibrary
   tool_catalog: ToolCatalog
   agent_service: AgentService
+  agent_tests: AgentTestService
 
   async def prepare_startup(self) -> None:
     """启动时校验配置、补齐历史归属并清理工具文件；业务查询不承担这些写入。"""
@@ -82,8 +84,14 @@ def assemble_runtime(
     else create_builtin_registry(config.workspace_root)
   )
   tool_catalog = ToolCatalog(catalog_tool_registry, tool_library)
+  agent_tests = AgentTestService(config, tool_library)
+
+  async def close_shared_resources():
+    await agent_tests.shutdown()
+    await tool_library.shutdown()
+
   lifecycle = ApplicationLifecycle(
-    coordinator, background_shutdown=tool_library.shutdown
+    coordinator, background_shutdown=close_shared_resources
   )
   agent_service = AgentService(
     store=AgentStore(config),
@@ -104,6 +112,7 @@ def assemble_runtime(
     tool_library=tool_library,
     tool_catalog=tool_catalog,
     agent_service=agent_service,
+    agent_tests=agent_tests,
     resources=resources
     if resources is not None
     else WorkspaceResources(config.workspace_root),

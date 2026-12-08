@@ -14,6 +14,7 @@ from langgraph.graph import END, START, StateGraph, add_messages
 from langgraph.types import interrupt
 from runtime_fixtures import ToolModel, assemble_test_runtime, make_tool_bindings
 from shikigen.app_config import AppConfig, McpConfig, ModelConfig, StorageConfig
+from shikigen.contracts.agents import AgentRunConfiguration
 from shikigen.contracts.runs import ThreadBusy
 from shikigen.contracts.tool_catalog import ToolReference
 from shikigen.core.approval import build_approval_middleware
@@ -374,7 +375,9 @@ class ApprovalPauseTests(unittest.IsolatedAsyncioTestCase):
         configuration = await runtime.agent_service.resolve_agent(
           "builtin-assistant", purpose="new_execution"
         )
-        await runtime.agent_service.create_run_agent(configuration)
+        await runtime.agent_service.create_run_agent(
+          AgentRunConfiguration.from_configuration(configuration)
+        )
         options = factory.call_args.kwargs
         self.assertIn("bash", options["tool_registry"].names)
         self.assertIn("write_file", options["tool_registry"].names)

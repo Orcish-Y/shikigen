@@ -225,7 +225,7 @@ responses 的键必须准确覆盖全部 Interrupt ID；每个 decisions 数组�
 数量、动作及 review_configs 都要匹配。同名工具的多次调用分别处理；reject 可带 message，
 不接受 edit/respond。恢复前精确读取保存的 checkpoint，不回退到最新 checkpoint。
 
-`AgentService.create_run_agent(configuration)` 返回 `RunAgentAssembly`，包含执行图 `agent`
+`AgentService.create_run_agent(run_configuration)` 返回 `RunAgentAssembly`，包含执行图 `agent`
 与同次工具装配生成的 `tool_bindings`，不接收待审批记录。`prepare_resume` 使用该装配结果
 校验原审批动作的工具身份、审批规则与参数，再检查图结构及 checkpoint；全部通过后才接收
 审批并恢复执行。新运行直接使用装配结果中的执行图，工具不重复装配。

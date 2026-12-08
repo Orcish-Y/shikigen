@@ -2,7 +2,8 @@ import { BackendRequestError, type BackendSession, type Run, type RunFrame, type
 import { RunProjection, sameFact, terminalRun, type ApprovalProjection, type ConversationMessage } from './run-projection.ts';
 import { RunProtocolError } from './run-protocol.ts';
 import { MessageDrafts, type DraftStorage, type MessageDraft, type MessageSubmission } from './message-drafts.ts';
-import { ObservationRecovery, StreamObservationError, UnexpectedObservationEnd, observationFailure, retryAfterTime, waitUntil, type ObservationState, type ObservationFailure, type RecoveryUpdate } from './observation-recovery.ts';
+import { ObservationRecovery, UnexpectedObservationEnd, observationFailure, retryAfterTime, waitUntil, type ObservationState, type ObservationFailure, type RecoveryUpdate } from './observation-recovery.ts';
+import { RunStream } from './run-stream.ts';
 import { collectApprovalRecords, createApprovalIdentity, buildApprovalResponses, parseApproval, updateApprovalChoice, type ApprovalChoice, type ApprovalDraft } from './approval-decisions.ts';
 import { ApprovalDrafts, type ApprovalBackup } from './approval-drafts.ts';
 import { RunEventHistoryReader, emptyEventRead, type EventRead, type EventTarget } from './run-event-history.ts';
@@ -88,8 +89,8 @@ export const emptyConversation: ConversationView = {
 };
 
 interface ObservationAttempt {
-  controller: AbortController; threadId: string; runId: string | null;
-  replay: Map<number, RunEvent>; metadata: boolean; failed: boolean; isGet: boolean;
+  controller: AbortController; threadId: string; stream:RunStream;
+  replay: Map<number, RunEvent>; isGet: boolean;
   hasFinished:boolean;
 }
 
@@ -352,7 +353,7 @@ export class ConversationStore {
       if(thread.agent_is_deleted && thread.agent_id)this.deletedAgentIds.add(thread.agent_id);
       const previous = merged.get(thread.id);
       if (previous && previous.updated_at && thread.updated_at < previous.updated_at) continue;
-      const protectedStatus = previous && (this.observing?.metadata && this.observing.threadId === thread.id
+      const protectedStatus = previous && (this.observing?.stream.runId && this.observing.threadId === thread.id
         || versions.get(thread.id) !== this.statusVersions.get(thread.id)
         || previous.run_id === thread.run_id && previous.run_status !== null
           && ['completed','cancelled','error'].includes(previous.run_status) && previous.run_status !== thread.run_status);
@@ -1258,10 +1259,8 @@ export class ConversationStore {
   private finishObservation(controller: AbortController) {
     const attempt = this.observing;
     if (!attempt || attempt.controller !== controller) return false;
-    if (!attempt.metadata) throw new RunProtocolError('事件流结束前未收到有效运行身份。', null);
     const projection = this.projection(attempt.threadId);
-    const normal = !attempt.failed && attempt.metadata && projection.run
-      && (projection.run.status === 'interrupted' || terminalRun(projection.run));
+    const normal = attempt.stream.finish();
     if(attempt.hasFinished)return Boolean(normal);
     attempt.hasFinished=true;
     const writeState = this.state.views[attempt.threadId].write;
@@ -1282,34 +1281,25 @@ export class ConversationStore {
     this.isEventReadPaused=false;
     const projection = this.projection(threadId);
     if (isGet && targetRun) projection.beginObservation(targetRun);
-    const attempt: ObservationAttempt = {controller, threadId, runId:targetRun ?? null,
-      replay:new Map(), metadata:false, failed:false, isGet,hasFinished:false};
+    const attempt: ObservationAttempt = {controller, threadId, stream:new RunStream(projection,targetRun),
+      replay:new Map(), isGet,hasFinished:false};
     this.observing = attempt;
     this.updateView(threadId, {...projection.snapshot(),observation:'connecting'});
     return (frame: RunFrame) => {
       if (!this.live(session, controller) || this.observing !== attempt || this.state.activeId !== threadId) return;
+      attempt.stream.receive(frame);
       if (frame.event === "metadata") {
-        if (!attempt.metadata && targetRun) projection.resetPreview(targetRun);
-        projection.metadata(frame.data);
-        attempt.runId = frame.data.run_id;
-        attempt.metadata = true;
         this.recovery?.established();
         this.syncRun(threadId, projection.run!);
         if (!this.live(session, controller) || this.observing !== attempt) return;
-        this.updateView(threadId, { ...projection.snapshot(), verified: !attempt.failed, observation:'open', retry:null, error:null,
+        this.updateView(threadId, { ...projection.snapshot(), verified: !attempt.stream.hasFailed, observation:'open', retry:null, error:null,
           approval:projection.approval(attempt.replay.values(), false) });
         return;
       }
-      if (frame.event === "error") {
-        attempt.failed = true;
-        throw new StreamObservationError(frame.data);
-      }
-      if (!attempt.metadata || !attempt.runId) throw new Error("事件流缺少有效运行身份");
       if (frame.event === 'event') {
-        projection.mergeEvent(attempt.runId, frame.data);
         this.titles.observeMessages(threadId, projection.snapshot().messages);
         attempt.replay.set(frame.data.seq, frame.data);
-      } else if (frame.event === 'delta') projection.delta(attempt.runId, frame.data);
+      }
       // 历史 lifecycle 不覆盖当前 metadata 中的状态。
       this.updateView(threadId, {...projection.snapshot(), approval:projection.approval(attempt.replay.values(), false)});
     };

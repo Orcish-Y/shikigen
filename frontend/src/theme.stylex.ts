@@ -13,4 +13,5 @@ export const theme = stylex.defineVars({
   '--accent-soft': '#eef2ff',
   '--danger': '#b91c1c',
   '--radius': '6px',
+  '--panel-shadow': '-8px 0 24px #0002',
 });

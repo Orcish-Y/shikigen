@@ -40,7 +40,13 @@ class AgentApiFixture(unittest.IsolatedAsyncioTestCase):
 
   @asynccontextmanager
   async def client(
-    self, responses=None, *, model=None, create_model=None, load_from_source=False
+    self,
+    responses=None,
+    *,
+    model=None,
+    create_model=None,
+    load_from_source=False,
+    wrap_app=None,
   ):
     chat_model = (
       model
@@ -63,7 +69,8 @@ class AgentApiFixture(unittest.IsolatedAsyncioTestCase):
       async with (
         app.router.lifespan_context(app),
         httpx.AsyncClient(
-          transport=httpx.ASGITransport(app=app), base_url="http://test"
+          transport=httpx.ASGITransport(app=wrap_app(app) if wrap_app else app),
+          base_url="http://test",
         ) as client,
       ):
         yield client

@@ -6,7 +6,7 @@ import type {OpenApiPreview, OpenApiSelection} from './openapi-import';
 import type { RJSFSchema } from '@rjsf/utils';
 import type { McpConnectionDraft, McpConnection, McpTransport, McpObservation, McpDiscovery, McpSelection, McpImportedTool } from './mcp-connections';
 import {isToolPreview,type ToolCatalogRead} from './tool-catalog';
-import {type AgentCatalog, type AgentConfigurationRead, type AgentCreate, type AgentDetail, type AgentEdit} from './agent-management';
+import {type AgentCatalog, type AgentConfigurationRead, type AgentCreate, type AgentDetail, type AgentConfigurationDraft} from './agent-management';
 
 export interface Thread {
   id: string;
@@ -129,6 +129,9 @@ export type RunFrame =
   | { event: "event"; data: RunEvent }
   | { event: "error"; data: { code: string; message: string; recoverable: boolean } };
 
+export interface AgentTestIdentity {test_session_id:string; thread_id:string}
+export interface AgentTestSendRequest {message:string; draft:AgentConfigurationDraft}
+
 /** One address lease. Retained callers can never use it after the host revokes it. */
 export class BackendSession {
   readonly startupId: string;
@@ -164,6 +167,22 @@ export class BackendSession {
     const data = await request.response.json();
     request.signal.throwIfAborted();
     return data as T;
+  }
+
+  async createAgentTest():Promise<AgentTestIdentity> {
+    const test=await this.json<AgentTestIdentity>('/api/agent-tests',{method:'POST'});
+    if(typeof test?.test_session_id!=='string'||!test.test_session_id||typeof test.thread_id!=='string'||!test.thread_id)throw new RunProtocolError('测试创建结果无效',test);
+    return test;
+  }
+  sendAgentTest(testSessionId:string,threadId:string,request:AgentTestSendRequest,receiveFrame:(frame:RunFrame)=>void,signal?:AbortSignal) {
+    return this.sendRun(`/api/agent-tests/${encodeURIComponent(testSessionId)}/stream`,threadId,request,receiveFrame,signal);
+  }
+  async cancelAgentTest(testSessionId:string,threadId:string,runId:string):Promise<Run> {
+    const {data:run}=await this.json<{data:Run}>(`/api/agent-tests/${encodeURIComponent(testSessionId)}/runs/${encodeURIComponent(runId)}/cancel`,{method:'POST'});
+    return verifiedRun(run,threadId,runId);
+  }
+  async closeAgentTest(testSessionId:string) {
+    await this.request(`/api/agent-tests/${encodeURIComponent(testSessionId)}`,{method:'DELETE'});
   }
 
   async getWorkspace(signal?:AbortSignal):Promise<WorkspaceIdentity> {
@@ -213,7 +232,7 @@ export class BackendSession {
   getAgent(id:string,signal?:AbortSignal) {
     return this.json<AgentDetail>(`/api/agents/${encodeURIComponent(id)}`,{cache:'no-store'},signal);
   }
-  saveAgent(id:string,configuration:AgentEdit,version:string) {
+  saveAgent(id:string,configuration:AgentConfigurationDraft,version:string) {
     return this.json<AgentConfigurationRead>(`/api/agents/${encodeURIComponent(id)}`,{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({configuration,version})});
   }
   async createAgent(draft:AgentCreate) {
@@ -463,8 +482,12 @@ export class BackendSession {
   }
 
   send(threadId: string, message: string, receiveFrame: (frame: RunFrame) => void, signal?: AbortSignal) {
-    return this.stream(`/api/threads/${encodeURIComponent(threadId)}/stream`, {
-      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ message }),
+    return this.sendRun(`/api/threads/${encodeURIComponent(threadId)}/stream`,threadId,{message},receiveFrame,signal);
+  }
+
+  private sendRun(path:string,threadId:string,submission:{message:string},receiveFrame:(frame:RunFrame)=>void,signal?:AbortSignal) {
+    return this.stream(path, {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(submission),
     }, this.createRunFrameReceiver(threadId, receiveFrame), signal);
   }
 
