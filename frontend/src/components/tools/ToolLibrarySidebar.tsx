@@ -2,6 +2,7 @@ import { useId, useRef, useState } from 'react';
 import { ArrowClockwise, MagnifyingGlass, Plus } from '@phosphor-icons/react';
 import { Button } from '../ui/button';
 import { Input } from '../ui/input';
+import { FilterSwitch, libraryFilterSwitchStyles } from '../ui/filter-switch';
 import { editTool, toolDraftFingerprint, toolTestStatus, type AnyToolDefinition, type RecentToolTest } from '../../tool-library';
 
 const categories = [
@@ -53,9 +54,8 @@ export function ToolLibrarySidebar({tools, recent, selectedId, busy, verified, c
             event.preventDefault();setKind(categories[next].value);tabs.current[next]?.focus();
           }}>{category.label}{visibleTools && ` (${visibleTools.filter(tool => category.value === 'all' || tool.kind === category.value).length})`}</button>)}
       </div>
-      <label className="tool-disabled-filter"><span>隐藏禁用工具</span>
-        <input type="checkbox" role="switch" checked={hideDisabled} onChange={event => setHideDisabled(event.target.checked)}/>
-      </label>
+      <FilterSwitch className="tool-disabled-filter" xstyle={libraryFilterSwitchStyles.spacing}
+        label="隐藏禁用工具" checked={hideDisabled} onCheckedChange={setHideDisabled}/>
     </header>
     <div className="tool-library-items" id={`${id}-items`} role="tabpanel" aria-labelledby={`${id}-${kind}`} tabIndex={0}>
       {!connected && <p className="tool-list-message">后端尚未连接，工具库不可读取。</p>}

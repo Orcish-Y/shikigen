@@ -6,13 +6,11 @@ import unittest
 
 import win32con
 import win32gui
-from tool_library_acceptance import ToolLibraryAcceptance
+from tool_library_acceptance import ToolLibraryWindowAcceptance
 from window_acceptance import REPO, wait_until
 
 
-class AgentEditorExitAcceptance(ToolLibraryAcceptance):
-  artifact_root = REPO / ".scratch/agent-management/verification/11-final/native"
-
+class DraftTestWindowAcceptance(ToolLibraryWindowAcceptance):
   def setUp(self):
     super().setUp()
     self.fixture.config["workspace_root"] = str(self.root)
@@ -72,6 +70,10 @@ with patch(
       return true;
     })()""")
     )
+
+
+class AgentEditorExitAcceptance(DraftTestWindowAcceptance):
+  artifact_root = REPO / ".scratch/agent-management/verification/11-final/native"
 
   def start_draft_test(self):
     self.click("智能体")

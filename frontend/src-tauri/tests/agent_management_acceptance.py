@@ -6,15 +6,31 @@ import unittest
 
 from client_acceptance import ClientAcceptance
 from responsive_navigation_acceptance import ResponsiveNavigationAcceptance
-from tool_library_acceptance import ToolLibraryAcceptance
+from tool_library_acceptance import ToolLibraryWindowAcceptance
 from window_acceptance import REPO, wait_until
 
 
-class AgentManagementAcceptance(ToolLibraryAcceptance):
+class AgentManagementAcceptance(ToolLibraryWindowAcceptance):
   artifact_root = REPO / ".scratch/agent-management/verification/native"
   resize_window = ResponsiveNavigationAcceptance.resize_window
   select_thread = ClientAcceptance.select_thread
   set_draft = ClientAcceptance.set_draft
+
+  def setUp(self):
+    super().setUp()
+    entry = self.root / "app/desktop.py"
+    source = entry.read_text(encoding="utf-8")
+    assemble_agent = "return await deterministic_agent(**kwargs)"
+    self.assertIn(assemble_agent, source)
+    # The two turns share a checkpoint. Each model call needs its own ID.
+    entry.write_text(
+      "from uuid import uuid4\n"
+      + source.replace(
+        assemble_agent,
+        "return await deterministic_agent(tool_call_id=uuid4().hex, **kwargs)",
+      ),
+      encoding="utf-8",
+    )
 
   def measure_layout(self):
     return self.evaluate("""(() => {
@@ -64,14 +80,20 @@ class AgentManagementAcceptance(ToolLibraryAcceptance):
     for width, height in ((1280, 800), (1440, 900), (1280, 600), (390, 844)):
       metrics = self.resize_window(host, width, height)
       self.assertFalse(metrics["overflow"], metrics)
-      self.assertTrue(metrics["library"]["visible"], metrics)
       if width < 768:
+        self.assertTrue(metrics["preview"]["visible"], metrics)
+        self.assertFalse(metrics["library"]["visible"], metrics)
+        self.evaluate(
+          "document.querySelector('[aria-label=\"返回智能体列表\"]').click()"
+        )
+        wait_until(lambda: self.measure_layout()["library"]["visible"])
         self.evaluate(
           "document.querySelector('[aria-label=\"已保存智能体\"] button').click()"
         )
         wait_until(lambda: self.measure_layout()["preview"]["visible"])
         self.assertFalse(self.measure_layout()["library"]["visible"])
       else:
+        self.assertTrue(metrics["library"]["visible"], metrics)
         self.assertAlmostEqual(metrics["library"]["width"], 280, delta=1)
         self.assertTrue(metrics["preview"]["visible"])
       observations.append(self.measure_layout())

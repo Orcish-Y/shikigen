@@ -5,6 +5,7 @@ import { mcpTransportLabel, type McpTransport } from '../../mcp-connections';
 import type { AnyToolDefinition } from '../../tool-library';
 import { Button } from '../ui/button';
 import { Input } from '../ui/input';
+import { FilterSwitch, libraryFilterSwitchStyles } from '../ui/filter-switch';
 import { ToolLibraryRows } from './ToolLibrarySidebar';
 
 const categories = [
@@ -79,9 +80,8 @@ export function ExtensionLibrarySidebar({category, onCategory, toolLibrary, mcpL
             event.preventDefault();tabs.current[next]?.focus();
           }}>{entry.label} ({!connected || categoryReadiness[entry.value] ? categoryCounts[entry.value] : '…'})</button>)}
       </div>
-      <label className="tool-disabled-filter"><span>隐藏禁用工具</span>
-        <input type="checkbox" role="switch" checked={hideDisabled} onChange={event => setHideDisabled(event.target.checked)}/>
-      </label>
+      <FilterSwitch className="tool-disabled-filter" xstyle={libraryFilterSwitchStyles.spacing}
+        label="隐藏禁用工具" checked={hideDisabled} onCheckedChange={setHideDisabled}/>
     </header>
     <div className="tool-library-items extensions-library-content" id={`${sidebarId}-library`} role="tabpanel"
       aria-labelledby={`${sidebarId}-${category}`} tabIndex={0} aria-busy={isLoading}>

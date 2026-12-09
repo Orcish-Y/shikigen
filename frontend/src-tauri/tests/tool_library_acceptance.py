@@ -18,8 +18,7 @@ from window_acceptance import REPO, WindowAcceptance, wait_until
 from tests.fixtures.mcp_http_server import McpHttpServer
 
 
-class ToolLibraryAcceptance(WindowAcceptance):
-  artifact_root = REPO / ".scratch/tools-workflow/verification/native"
+class ToolLibraryWindowAcceptance(WindowAcceptance):
   body = ClientAcceptance.body
   click = ClientAcceptance.click
 
@@ -62,6 +61,10 @@ class ToolLibraryAcceptance(WindowAcceptance):
       modifiers=modifiers,
     )
     self.call("Input.dispatchKeyEvent", type="keyUp", key=key, code=code, modifiers=0)
+
+
+class ToolLibraryAcceptance(ToolLibraryWindowAcceptance):
+  artifact_root = REPO / ".scratch/tools-workflow/verification/native"
 
   def test_config_conflict_cleanup_retry_and_unknown_save(self):
     host = self.launch()

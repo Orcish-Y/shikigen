@@ -1,4 +1,6 @@
 import { useImperativeHandle, useLayoutEffect, useRef, useState, type Ref, type ReactNode } from "react";
+import * as stylex from '@stylexjs/stylex';
+import type {StyleXStyles} from '@stylexjs/stylex';
 import { composerEnter } from '../composer-keyboard';
 import type { RunStatus } from '../backend-client';
 import {
@@ -19,6 +21,16 @@ import type { ApprovalChoice, ApprovalDraft, ApprovalRecord } from '../approval-
 import { Button } from '@/components/ui/button';
 import { Textarea } from '@/components/ui/textarea';
 import { Message, MessageContent } from '@/components/ai-elements/message';
+import {theme} from '../theme.stylex';
+
+const styles = stylex.create({
+  readingControls: {
+    position: 'absolute', right: 24, bottom: 4, zIndex: 2,
+    display: 'flex', justifyContent: 'flex-end', alignItems: 'center', gap: 8,
+    fontSize: 12, color: theme['--muted'],
+  },
+  readingNotice: {paddingBlock: 4, paddingInline: 8, borderRadius: 4, backgroundColor: theme['--canvas']},
+});
 
 export interface ApprovalTimeline {
   records:ApprovalRecord[]; draft:ApprovalDraft | null; currentIdentity:string | null; acceptedIdentity:string | null; isPending:boolean;
@@ -40,6 +52,7 @@ export function Conversation({
   onView,
   toolPreferences,
   readingPositions,
+  readingControlsXstyle,
   factsReady = readState === 'ready',
   visible = true,
   acceptedSendId = null,
@@ -59,6 +72,7 @@ export function Conversation({
   onView:(view:ContentView) => void;
   toolPreferences?:ToolCardPreferences;
   readingPositions?:ChatReadingPositions;
+  readingControlsXstyle?:StyleXStyles;
   factsReady?:boolean;
   visible?:boolean;
   acceptedSendId?:string | null;
@@ -73,6 +87,7 @@ export function Conversation({
   const [localPreferences] = useState(() => new ToolCardPreferences());
   const [localReading] = useState(() => new ChatReadingPositions());
   const reading = useChatReading(session, readingPositions ?? localReading, factsReady, visible, acceptedSendId);
+  const readingControlsStyles = stylex.props(styles.readingControls, readingControlsXstyle);
   const rows = [
     ...toolRows(session).map((row, index)=>({kind:'message' as const, seq:row.message.record?.seq ?? index, row})),
     ...(approvals?.records ?? []).map(record=>({kind:'approval' as const, seq:record.seq, record})),
@@ -174,8 +189,9 @@ export function Conversation({
         </section>}
       </div>
     </div>
-    {!reading.following && <div className="reading-controls">
-      {reading.hasNewContent && <span role="status">有新内容</span>}
+    {!reading.following && <div {...readingControlsStyles}
+      className={`reading-controls ${readingControlsStyles.className}`}>
+      {reading.hasNewContent && <span {...stylex.props(styles.readingNotice)} role="status">有新内容</span>}
       <button className="secondary-button" onClick={reading.scrollToLatest}><ArrowDown size={15} />回到底部</button>
     </div>}
     </div>

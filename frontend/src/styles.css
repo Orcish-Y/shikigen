@@ -540,12 +540,6 @@ small {
   gap: 8px;
 }
 .conversation-timeline { position: relative; display: flex; flex-direction: column; flex: 1; min-height: 0; min-width: 0; }
-.reading-controls {
-  position: absolute; right: 24px; bottom: 4px; z-index: 2;
-  display: flex; justify-content: flex-end; align-items: center; gap: 8px;
-  font-size: 12px; color: var(--muted);
-}
-.reading-controls > span { padding: 4px 8px; border-radius: 4px; background: var(--canvas); }
 .timeline {
   min-height: 0;
   overflow-y: auto;

@@ -241,6 +241,16 @@ class DesktopTests(unittest.IsolatedAsyncioTestCase):
         delete_preflight.headers["access-control-allow-origin"], selected_origin
       )
       for origin in (selected_origin, "http://tauri.localhost"):
+        agent_preflight = await client.options(
+          f"http://127.0.0.1:{port}/api/agents/example",
+          headers={
+            "Origin": origin,
+            "Access-Control-Request-Method": "PATCH",
+            "Access-Control-Request-Headers": "content-type",
+          },
+        )
+        self.assertEqual(agent_preflight.status_code, 200, agent_preflight.text)
+        self.assertEqual(agent_preflight.headers["access-control-allow-origin"], origin)
         response = await client.get(
           url, params={"limit": 20}, headers={"Origin": origin}
         )

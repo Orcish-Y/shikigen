@@ -435,7 +435,7 @@ test('迟到的复制响应不覆盖后发的新建草稿或带入来源能力',
   assert.equal(writes[0].source_agent_id,undefined);
 });
 
-test('进入选中默认，浏览已保存配置，按名称说明搜索和启停筛选，点击只切换预览', async () => {
+test('进入选中默认，按全部分类搜索并切换是否隐藏禁用智能体', async () => {
   const requests=[];
   const session={listAgents:async()=>{requests.push('list');return {data:[{...assistant,id:'other',name:'审阅助手',description:'检查代码',is_builtin:false,is_enabled:false,system_prompt:'',delegation_enabled:false},assistant],default_agent_id:assistant.id};}};
   render(React.createElement(AgentsWorkspace,{session}));
@@ -453,15 +453,24 @@ test('进入选中默认，浏览已保存配置，按名称说明搜索和启�
   assert.equal(screen.queryByText(/工作目录/),null);
   fireEvent.change(screen.getByRole('searchbox',{name:'搜索智能体'}),{target:{value:'检查代码'}});
   assert.equal(within(list).getAllByRole('button').length,1);
-  fireEvent.click(within(list).getByRole('button',{name:/审阅助手/}));
   assert.ok(within(preview).getByRole('heading',{name:'审阅助手',level:1}));
+  fireEvent.change(screen.getByRole('searchbox'),{target:{value:''}});
+  assert.ok(within(preview).getByRole('heading',{name:'审阅助手',level:1}));
+  fireEvent.change(screen.getByRole('searchbox'),{target:{value:'检查代码'}});
   assert.ok(within(preview).getByText('未设置系统指令'));
   assert.equal(screen.queryByRole('textbox'),null);
   assert.equal(screen.queryByRole('button',{name:/删除|测试|保存/}),null);
-  fireEvent.change(screen.getByLabelText('启用状态'),{target:{value:'enabled'}});
+  const categories=within(screen.getByRole('group',{name:'智能体分类'}));
+  assert.ok(categories.getByText('全部 (2)'));
+  const hideDisabled=screen.getByRole('switch',{name:'隐藏禁用智能体'});
+  fireEvent.click(hideDisabled);
   assert.ok(screen.getByText('没有匹配的智能体。'));
+  assert.ok(categories.getByText('全部 (1)'));
+  assert.equal(within(preview).queryByRole('heading',{name:'审阅助手'}),null);
   fireEvent.change(screen.getByRole('searchbox'),{target:{value:''}});
   assert.equal(within(list).getAllByRole('button').length,1);
+  fireEvent.click(hideDisabled);
+  assert.equal(within(list).getAllByRole('button').length,2);
   assert.deepEqual(requests,['list']);
 });
 

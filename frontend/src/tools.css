@@ -12,11 +12,6 @@
 .tool-library-tabs { display: flex; gap: 2px; margin-top: 10px; padding-bottom: 2px; overflow-x: auto; }
 .tool-library-tabs button { padding: 3px 6px; font-size: 11px; white-space: nowrap; color: var(--muted); border-radius: 4px; }
 .tool-library-tabs [aria-selected='true'] { background: var(--border); color: var(--text-primary); font-weight: 500; }
-.tool-disabled-filter { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 10px; font-size: 11px; color: var(--muted); cursor: pointer; }
-.tool-disabled-filter input { appearance: none; width: 28px; height: 16px; flex-shrink: 0; margin: 0; border: 1px solid #cbd5e1; border-radius: 999px; background: #cbd5e1; cursor: pointer; transition: background 150ms; }
-.tool-disabled-filter input::before { content: ''; display: block; width: 12px; height: 12px; margin: 1px; border-radius: 50%; background: white; box-shadow: 0 1px 2px #0f172a20; transition: transform 150ms; }
-.tool-disabled-filter input:checked { background: var(--accent); border-color: var(--accent); }
-.tool-disabled-filter input:checked::before { transform: translateX(12px); }
 .tool-library-items { flex: 1; min-height: 0; overflow: auto; padding: 8px; }
 .tool-list-message { padding: 12px 4px; color: var(--muted); font-size: 12px; line-height: 1.8; }
 .tool-library-list { list-style: none; padding: 0; margin: 0; display: grid; gap: 4px; }
@@ -169,7 +164,6 @@
   .tool-library-heading { padding: 8px 12px; }
   .tool-sidebar-title { margin-bottom: 6px; }
   .tool-library-tabs { margin-top: 6px; }
-  .tool-disabled-filter { margin-top: 6px; }
   .tool-library-items { padding: 4px 8px; }
   .tool-library-list { display: flex; }
   .tool-library-list li { width: 200px; flex-shrink: 0; }
@@ -190,7 +184,6 @@
   .tool-actions button, .tool-input-actions button { min-height: 36px; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .tool-disabled-filter input, .tool-disabled-filter input::before { transition: none; }
 }
 .tool-field-auth { grid-column: 1 / -1; }
 .tool-field-source { grid-column: 1 / -1; }

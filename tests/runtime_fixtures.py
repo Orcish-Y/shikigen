@@ -58,12 +58,13 @@ async def deterministic_agent(
   system_prompt=None,
   delegation_enabled=True,
   subagent_tools=None,
+  tool_call_id="call-1",
 ):
   model = ToolModel(
     responses=[
       AIMessage(
         content="",
-        tool_calls=[{"id": "call-1", "name": "add", "args": {"a": 1, "b": 2}}],
+        tool_calls=[{"id": tool_call_id, "name": "add", "args": {"a": 1, "b": 2}}],
       ),
       AIMessage(content="3"),
     ]

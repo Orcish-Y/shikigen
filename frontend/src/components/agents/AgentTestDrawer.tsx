@@ -1,4 +1,4 @@
-import {useEffect,useId,useLayoutEffect,useRef,useState,useSyncExternalStore} from 'react';
+import {useEffect,useId,useLayoutEffect,useRef,useState,useSyncExternalStore,type RefObject} from 'react';
 import * as stylex from '@stylexjs/stylex';
 import {AgentTestController,type AgentTestClient} from '../../agent-test-state';
 import type {AgentConfigurationDraft} from '../../agent-management';
@@ -20,14 +20,16 @@ const styles=stylex.create({
   drawer:{position:'absolute',insetBlock:0,right:0,width:{default:560,'@media (max-width: 767px)':'100%'},maxWidth:'100%',display:'flex',flexDirection:'column',minHeight:0,backgroundColor:theme['--canvas'],borderLeft:`1px solid ${theme['--border']}`,boxShadow:theme['--panel-shadow'],zIndex:3},
   expanded:{left:0,width:'100%'},
   header:{display:'flex',alignItems:'center',flexWrap:'wrap',gap:8,padding:12,borderBottom:`1px solid ${theme['--border']}`,flexShrink:0},
-  title:{flexGrow:1,fontSize:14,margin:0},
-  note:{fontSize:12,color:theme['--muted'],margin:0,padding:12,flexShrink:0},
+  title:{flexGrow:1,minWidth:0,fontSize:14,margin:0,overflowWrap:'anywhere'},
+  expandButton:{display:{default:'inline-flex','@media (max-width: 767px)':'none'}},
+  note:{fontSize:12,color:theme['--muted'],margin:0,paddingBlock:6,paddingInline:12,flexShrink:0},
   body:{display:'flex',flexDirection:'column',flexGrow:1,minHeight:0,overflow:'hidden'},
+  readingControls:{position:'static',flexShrink:0,paddingBlock:4,paddingInline:12},
   details:{overflowY:'auto',minHeight:0,flexGrow:1,padding:16},
   feedback:{padding:12,margin:0,fontSize:13},
 });
 
-export function AgentTestDrawer({session,draft,onBindClose,shouldCollapse=false}:{session:Partial<AgentTestClient>;draft:AgentConfigurationDraft;onBindClose:(closeFn:()=>Promise<void>)=>void;shouldCollapse?:boolean}) {
+export function AgentTestDrawer({session,draft,onBindClose,drawerRegionRef,shouldCollapse=false}:{session:Partial<AgentTestClient>;draft:AgentConfigurationDraft;onBindClose:(closeFn:()=>Promise<void>)=>void;drawerRegionRef?:RefObject<HTMLElement|null>;shouldCollapse?:boolean}) {
   const composerId=useId();
   const [controller]=useState(()=>new AgentTestController(session));
   const state=useSyncExternalStore(controller.subscribe,controller.getSnapshot);
@@ -36,7 +38,9 @@ export function AgentTestDrawer({session,draft,onBindClose,shouldCollapse=false}
   const [isOpen,setOpen]=useState(false),[isExpanded,setExpanded]=useState(false);
   const [contentView,setContentView]=useState<ContentView|null>(null);
   const entryRef=useRef<HTMLButtonElement>(null);
-  const drawerRef=useRef<HTMLElement>(null);
+  const localDrawerRef=useRef<HTMLElement>(null);
+  const drawerRef=drawerRegionRef??localDrawerRef;
+  const returnToConversationRef=useRef<HTMLButtonElement>(null);
   const conversationRef=useRef<ConversationActions>(null);
   const shouldRestoreEntryFocus=useRef(false);
   function collapseDrawer() {
@@ -49,12 +53,12 @@ export function AgentTestDrawer({session,draft,onBindClose,shouldCollapse=false}
     setContentView(view);
   }
   useLayoutEffect(()=>{
-    if(isOpen)drawerRef.current?.focus({preventScroll:true});
+    if(isOpen)(contentView?returnToConversationRef.current:drawerRef.current)?.focus({preventScroll:true});
     else if(shouldRestoreEntryFocus.current){
       shouldRestoreEntryFocus.current=false;
       entryRef.current?.focus({preventScroll:true});
     }
-  },[isOpen]);
+  },[isOpen,contentView,drawerRef]);
   useEffect(()=>{
     if(!isOpen)return;
     function dismissOnEscape(event:KeyboardEvent) {
@@ -69,16 +73,20 @@ export function AgentTestDrawer({session,draft,onBindClose,shouldCollapse=false}
   },[isOpen,contentView]);
   useLayoutEffect(()=>{onBindClose(controller.close);},[controller,onBindClose]);
   useEffect(()=>()=>controller.dispose(),[controller]);
-  useEffect(()=>{if(shouldCollapse)setOpen(false);},[shouldCollapse]);
+  useEffect(()=>{
+    if(!shouldCollapse)return;
+    conversationRef.current?.rememberReadingPosition();
+    setOpen(false);
+  },[shouldCollapse]);
   const hasDraftChanges=state.lastDraft!==null&&state.lastDraft!==JSON.stringify(draft);
   const run=state.run;
   const status=state.closing?'正在结束测试…':state.cancelling?'正在停止测试…':state.isResultUnknown?'结果未确认':run?.status==='interrupted'?'测试等待审批':run?.status==='running'?'测试运行中':run?.status==='cancelled'?'已取消':run?.status==='error'?'运行失败':run?.status==='completed'?'已完成':'开始草稿测试';
   const approvalRecords=collectApprovalRecords(state.events);
   return <>
-    {!isOpen&&<Button ref={entryRef} xstyle={styles.entry} aria-label="打开智能体测试" onClick={()=>setOpen(true)}>测试{run?.status==='interrupted'?' · 待审批':run?.status==='running'?' · 运行中':''}</Button>}
+    {!isOpen&&<Button ref={entryRef} xstyle={styles.entry} aria-label="打开智能体测试" disabled={shouldCollapse} onClick={()=>setOpen(true)}>测试{run?.status==='interrupted'?' · 待审批':run?.status==='running'?' · 运行中':''}</Button>}
     {isOpen&&<aside ref={drawerRef} tabIndex={-1} {...stylex.props(styles.drawer,isExpanded&&styles.expanded)} aria-label="智能体草稿测试">
       <header {...stylex.props(styles.header)}><h2 {...stylex.props(styles.title)}>{draft.icon??'🤖'} {draft.name||'未命名智能体'}</h2>
-        <Button variant="ghost" onClick={()=>setExpanded(value=>!value)}>{isExpanded?'恢复抽屉':'扩展测试'}</Button>
+        <Button variant="ghost" xstyle={styles.expandButton} onClick={()=>setExpanded(value=>!value)}>{isExpanded?'恢复抽屉':'扩展测试'}</Button>
         <Button variant="ghost" onClick={collapseDrawer}>收起测试</Button>
         <Button variant="outline" disabled={state.closing} onClick={()=>void controller.close().then(()=>{
           setReadingPositions(new ChatReadingPositions());
@@ -90,9 +98,9 @@ export function AgentTestDrawer({session,draft,onBindClose,shouldCollapse=false}
       {hasDraftChanges&&<p {...stylex.props(styles.note)} role="status">草稿已修改，下一次发送使用新配置；当前上下文保留。</p>}
       <p {...stylex.props(styles.note)} role="status">{status}</p>
       {state.error&&<div {...stylex.props(styles.feedback)} role="alert">{state.error}</div>}
-      {contentView?<div {...stylex.props(styles.details)}><Button onClick={()=>setContentView(null)}>返回测试对话</Button><ContentViewer view={contentView}/></div>:<div {...stylex.props(styles.body)}>
+      {contentView?<div {...stylex.props(styles.details)}><Button ref={returnToConversationRef} onClick={()=>setContentView(null)}>返回测试对话</Button><ContentViewer view={contentView}/></div>:<div {...stylex.props(styles.body)}>
         <RunFailure run={run} onView={showContent}/>
-        <Conversation ref={conversationRef} readingPositions={readingPositions} session={{id:run?.thread_id??'empty-test',title:draft.name,group:'日期待确认',summary:'',messages:state.messages.map(presentMessage),runStatuses:state.runStatuses}}
+        <Conversation ref={conversationRef} readingPositions={readingPositions} readingControlsXstyle={styles.readingControls} session={{id:run?.thread_id??'empty-test',title:draft.name,group:'日期待确认',summary:'',messages:state.messages.map(presentMessage),runStatuses:state.runStatuses}}
           agentIdentity={{name:draft.name,icon:draft.icon??null}} onSuggestion={controller.updateInput} onView={showContent} visible={isOpen} acceptedSendId={state.acceptedSendId}
           toolPreferences={toolPreferences} canCancel={controller.canCancel()} onCancel={()=>void controller.cancel()}
           approvalStatus={run?.status==='interrupted'?'测试等待审批':null}
