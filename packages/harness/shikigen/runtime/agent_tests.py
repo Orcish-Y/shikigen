@@ -49,6 +49,7 @@ class AgentTestSession:
     self.lock = asyncio.Lock()
     self.is_closing = False
     self.close_task: asyncio.Task | None = None
+    self._is_run_cleanup_complete = False
     self.run_configuration: AgentTestRunConfiguration | None = None
     self.checkpointer = InMemorySaver()
     executions = ExecutionRegistry()
@@ -82,18 +83,22 @@ class AgentTestSession:
   async def close(self):
     self.is_closing = True
     if (
-      self.close_task is None or self.close_task.done() and self.close_task.exception()
+      self.close_task is None
+      or self.close_task.cancelled()
+      or (self.close_task.done() and self.close_task.exception())
     ):
       self.close_task = asyncio.create_task(self._close())
     await asyncio.shield(self.close_task)
 
   async def _close(self):
     async with self.lock:
-      for run in await self.store.list_nonterminal_runs():
-        await self.runs.cancel_run(self.thread_id, run["id"])
-      await self.lifecycle.shutdown()
-      await self.store.close()
+      if not self._is_run_cleanup_complete:
+        for run in await self.store.list_nonterminal_runs():
+          await self.runs.cancel_run(self.thread_id, run["id"])
+        await self.lifecycle.shutdown()
+        self._is_run_cleanup_complete = True
       await self.checkpointer.adelete_thread(self.thread_id)
+      await self.store.close()
 
 
 class AgentTestService:
@@ -103,6 +108,7 @@ class AgentTestService:
     self._sessions: dict[str, AgentTestSession] = {}
     self._is_closing = False
     self._operations: set[asyncio.Task] = set()
+    self._creation_lock = asyncio.Lock()
 
   async def accept(self, operation):
     """客户端断开不撤销已接收的测试操作。"""
@@ -125,15 +131,16 @@ class AgentTestService:
         task.exception()
 
   async def create(self) -> AgentTestSession:
-    store = await ChatStore.open_private_memory()
-    try:
-      session = AgentTestSession(self._config, store, self._library)
-      await store.create_thread(session.thread_id)
-    except BaseException:
-      await store.close()
-      raise
-    self._sessions[session.test_session_id] = session
-    return session
+    async with self._creation_lock:
+      store = await ChatStore.open_private_memory()
+      try:
+        session = AgentTestSession(self._config, store, self._library)
+        await store.create_thread(session.thread_id)
+      except BaseException:
+        await store.close()
+        raise
+      self._sessions[session.test_session_id] = session
+      return session
 
   @asynccontextmanager
   async def borrow(self, test_session_id: str) -> AsyncIterator[AgentTestSession]:
@@ -196,8 +203,20 @@ class AgentTestService:
     await session.close()
     self._sessions.pop(test_session_id, None)
 
+  async def close_remaining(self) -> None:
+    async with self._creation_lock:
+      test_session_ids = tuple(self._sessions)
+      for session in self._sessions.values():
+        session.is_closing = True
+    close_results = await asyncio.gather(
+      *(self.close(test_session_id) for test_session_id in test_session_ids),
+      return_exceptions=True,
+    )
+    for close_result in close_results:
+      if isinstance(close_result, BaseException):
+        raise close_result
+
   async def shutdown(self):
     self._is_closing = True
     await asyncio.gather(*tuple(self._operations), return_exceptions=True)
-    for test_session_id in tuple(self._sessions):
-      await self.close(test_session_id)
+    await self.close_remaining()

@@ -67,7 +67,7 @@ export function AgentTestDrawer({session,draft,onBindClose,shouldCollapse=false}
     window.addEventListener('keydown',dismissOnEscape);
     return()=>window.removeEventListener('keydown',dismissOnEscape);
   },[isOpen,contentView]);
-  useEffect(()=>{onBindClose(controller.close);},[controller,onBindClose]);
+  useLayoutEffect(()=>{onBindClose(controller.close);},[controller,onBindClose]);
   useEffect(()=>()=>controller.dispose(),[controller]);
   useEffect(()=>{if(shouldCollapse)setOpen(false);},[shouldCollapse]);
   const hasDraftChanges=state.lastDraft!==null&&state.lastDraft!==JSON.stringify(draft);
@@ -101,7 +101,7 @@ export function AgentTestDrawer({session,draft,onBindClose,shouldCollapse=false}
             canEdit:controller.canEditApproval,canSubmit:controller.canSubmitApproval,onChoose:controller.chooseApproval,onSubmit:controller.submitApproval}}
           emptyState={<div {...stylex.props(styles.note)}>向 {draft.name||'当前智能体'} 发送消息，测试当前草稿。</div>}/>
         {run&&<RunUsage isCompact run={run} snapshotRead={emptyConversation.snapshotRead} availability="尚未开始测试" onView={showContent}/>}
-        <Composer inputId={`test-${composerId}`} backendReady canSend={controller.canSend()} sending={state.sending} draft={state.input} onChange={controller.updateInput} onSend={()=>void controller.send(draft)}
+        <Composer inputId={`test-${composerId}`} backendReady isInputDisabled={!controller.canEditInput()} canSend={controller.canSend()} sending={state.sending} draft={state.input} onChange={controller.updateInput} onSend={()=>void controller.send(draft)}
           shortcut="Ctrl" runStatus={run?.status} canCancel={controller.canCancel()} onCancel={()=>void controller.cancel()} writePending={state.cancelling||state.isApproving}
           onApproval={()=>conversationRef.current?.locateApproval()}
           retentionHint="输入仅在本次编辑期间保留" inputPlaceholder={`向 ${draft.name||'当前智能体'} 发送测试消息…`}/>

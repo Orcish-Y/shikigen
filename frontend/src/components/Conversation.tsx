@@ -202,10 +202,12 @@ export function Composer({
   retentionHint,
   inputId = "message-draft",
   inputPlaceholder,
+  isInputDisabled = false,
 }: {
   inputId?:string;
   retentionHint?:string;
   inputPlaceholder?:string;
+  isInputDisabled?:boolean;
   backendReady: boolean;
   draft: string;
   onChange: (text: string) => void;
@@ -257,6 +259,7 @@ export function Composer({
           placeholder={inputPlaceholder ?? (hasConversation ? "向 shikigen 发送指令或提问…" : "描述你想完成的任务，开始新会话…")}
           rows={2}
           value={draft}
+          disabled={isInputDisabled}
           onChange={(event) => onChange(event.target.value)}
           onCompositionStart={() => { composition.current.active = true; }}
           onCompositionEnd={event => { composition.current = {active:false, endedAt:event.timeStamp}; }}
@@ -266,9 +269,9 @@ export function Composer({
         <div className="composer-toolbar">
           <span className="composer-status">
             <span className="status-dot" />
-            {backendReady ? "后端已就绪" : "后端未连接"} · 可编辑草稿
+            {backendReady ? "后端已就绪" : "后端未连接"}{!isInputDisabled&&' · 可编辑草稿'}
           </span>
-          {runStatus === 'interrupted' ? <Button type="button" size="sm" className="primary-button" disabled={writePending} onClick={onApproval}>处理审批</Button>
+          {runStatus === 'interrupted' ? <Button type="button" size="sm" className="primary-button" disabled={isInputDisabled||writePending} onClick={onApproval}>处理审批</Button>
             : runStatus === 'running' ? <Button type="button" size="sm" className="primary-button" disabled={!canCancel} onClick={onCancel}>{writePending ? '确认取消中…' : '取消运行'}</Button>
             : <Button
             type="button"

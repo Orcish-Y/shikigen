@@ -1,7 +1,7 @@
 import { useBackendState } from "./useBackendState";
 import { TrayNotice } from "./TrayNotice";
 import { BackendLogs } from "./BackendLogs";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
 import {
   IconContext,
   SidebarSimple,
@@ -24,6 +24,7 @@ import type { CancelTarget } from './conversation-state';
 import { useConversations } from "./useConversations";
 import { ApprovalRecovery } from './components/ApprovalRecovery';
 import { useWorkspaceVisibility } from './useWorkspaceVisibility';
+import { useWorkspaceExit, type WorkspaceExitGuard } from './useWorkspaceExit';
 import { WorkspaceImageProvider } from './components/WorkspaceImage';
 import { FileOpenConfirmation, WorkspaceFileOpenProvider, useWorkspaceFileOpening } from './components/WorkspaceFileOpen';
 import { downloadConversationExport } from './conversation-export';
@@ -47,6 +48,8 @@ export default function App() {
   const backend = useBackendState();
   const visible = useWorkspaceVisibility();
   const conversations = useConversations(backend.session, !backend.desktop, visible);
+  const agentsWorkspace = useRef<AgentEditorHandle>(null);
+  const exitGuard = useWorkspaceExit(agentsWorkspace);
   if (backend.desktop && (backend.error || backend.snapshot?.state !== "ready" || !backend.session)) {
     const state = backend.snapshot;
     const labels = {
@@ -86,7 +89,7 @@ export default function App() {
     );
   }
 
-  return <Workspace session={backend.session} conversations={conversations} />;
+  return <Workspace session={backend.session} conversations={conversations} agentsWorkspace={agentsWorkspace} exitGuard={exitGuard} />;
 }
 
 function isFileSourcePresent(reference:string, messageIdentity:string) {
@@ -95,15 +98,16 @@ function isFileSourcePresent(reference:string, messageIdentity:string) {
       && element.dataset.fileMessageIdentity === messageIdentity);
 }
 
-function Workspace({ session, conversations }: {
+function Workspace({ session, conversations, agentsWorkspace, exitGuard }: {
   session: BackendSession | null;
   conversations: ReturnType<typeof useConversations>;
+  agentsWorkspace: RefObject<AgentEditorHandle | null>;
+  exitGuard: WorkspaceExitGuard;
 }) {
   const backendReady = Boolean(session);
   const { sessions, active, activeId } = conversations;
   const [query, setQuery] = useState("");
   const [page, setPage] = useState<WorkspacePage>('chat');
-  const agentsWorkspace=useRef<AgentEditorHandle>(null);
   const pendingAgentDeletions = useMemo(() => new Set<string>(), [session]);
   const extensionsWorkspace = useRef<ToolsWorkspaceHandle>(null);
   const [mobilePanel, setMobilePanel] = useState<SidebarView | null>(null);
@@ -299,7 +303,7 @@ function Workspace({ session, conversations }: {
             <ExtensionsWorkspace ref={extensionsWorkspace} session={session} onView={openContent}/>
           </main>}
           {page === 'agents' && <main className="tools-workspace" tabIndex={-1}>
-            <AgentsWorkspace ref={agentsWorkspace} session={session} onNavigation={()=>openSidebar('navigation')} onOpenToolLibrary={()=>navigate('extensions')} onAgentDeletionObserved={conversations.observeAgentDeletion} pendingAgentDeletions={pendingAgentDeletions}/>
+            <AgentsWorkspace ref={agentsWorkspace} session={session} exitGuard={exitGuard} onNavigation={()=>openSidebar('navigation')} onOpenToolLibrary={()=>navigate('extensions')} onAgentDeletionObserved={conversations.observeAgentDeletion} pendingAgentDeletions={pendingAgentDeletions}/>
           </main>}
           <main className="chat-workspace" tabIndex={-1} hidden={page !== 'chat'}>
             <div className="chat-toolbar">

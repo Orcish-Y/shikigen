@@ -11,6 +11,7 @@ pub(crate) struct Desktop {
     pub(crate) tray_error: Option<String>,
     notifications: Mutex<Notifications>,
     visibility: Mutex<WorkspaceVisibility>,
+    workspace_exit: Mutex<WorkspaceExit>,
 }
 
 #[derive(Clone, Serialize)]
@@ -25,6 +26,13 @@ struct Notifications {
     fault_startup_id: Option<String>,
 }
 
+#[derive(Default)]
+struct WorkspaceExit {
+    has_listener: bool,
+    last_request_id: u64,
+    pending_request_id: Option<u64>,
+}
+
 impl Desktop {
     pub(crate) fn install(app: &tauri::AppHandle) -> Self {
         let tray_error = create_tray(app)
@@ -37,6 +45,7 @@ impl Desktop {
                 revision: 0,
                 visible: true,
             }),
+            workspace_exit: Mutex::default(),
         }
     }
 }
@@ -163,8 +172,49 @@ pub(crate) fn request_exit(app: &tauri::AppHandle) {
     }
     // Keep cleanup progress and any unconfirmed-reclamation error reachable.
     show_main(app);
-    if let Some(manager) = app.try_state::<Arc<BackendManager>>() {
+    let Some(manager) = app.try_state::<Arc<BackendManager>>() else {
+        return;
+    };
+    if manager.is_shutting_down() {
+        return;
+    }
+    let desktop = app.state::<Desktop>();
+    let mut workspace_exit = desktop.workspace_exit.lock().unwrap();
+    if !workspace_exit.has_listener {
         manager.request_shutdown();
+        return;
+    }
+    let request_id = match workspace_exit.pending_request_id {
+        Some(request_id) => request_id,
+        None => {
+            workspace_exit.last_request_id += 1;
+            let request_id = workspace_exit.last_request_id;
+            workspace_exit.pending_request_id = Some(request_id);
+            request_id
+        }
+    };
+    drop(workspace_exit);
+    let _ = app.emit("workspace-exit-requested", request_id);
+}
+
+pub(crate) fn register_workspace_exit_listener(desktop: &Desktop) -> Option<u64> {
+    let mut workspace_exit = desktop.workspace_exit.lock().unwrap();
+    workspace_exit.has_listener = true;
+    workspace_exit.pending_request_id
+}
+
+pub(crate) fn resolve_workspace_exit(
+    desktop: &Desktop,
+    manager: &BackendManager,
+    request_id: u64,
+    should_exit: bool,
+) {
+    let mut workspace_exit = desktop.workspace_exit.lock().unwrap();
+    if workspace_exit.pending_request_id == Some(request_id) {
+        workspace_exit.pending_request_id = None;
+        if should_exit {
+            manager.request_shutdown();
+        }
     }
 }
 

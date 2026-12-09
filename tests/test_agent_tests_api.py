@@ -10,9 +10,119 @@ from langchain_core.messages import AIMessage, AIMessageChunk
 from langchain_core.outputs import ChatGeneration, ChatGenerationChunk, ChatResult
 from runtime_fixtures import ToolModel
 from shikigen.contracts.tool_catalog import ToolReference
+from shikigen.persistence.chat_store import ChatStore
 
 
 class AgentTestsApiTests(AgentApiFixture):
+  async def test_reentry_cleanup_closes_old_tests_and_can_be_repeated(self):
+    async with self.client() as client:
+      previous_test = await self.create_test(client)
+      another_previous_test = await self.create_test(client)
+
+      for _ in range(2):
+        cleanup = await client.delete("/api/agent-tests")
+        self.assertEqual(cleanup.status_code, 204, cleanup.text)
+        self.assertEqual(cleanup.headers["cache-control"], "no-store")
+      self.assertEqual((await self.send_test(client, previous_test)).status_code, 410)
+      self.assertEqual(
+        (await self.send_test(client, another_previous_test)).status_code, 410
+      )
+
+      next_test = await self.create_test(client)
+      self.assertNotEqual(next_test, previous_test)
+      next_stream = await self.send_test(client, next_test)
+      self.assertEqual(self.stream_outcome(next_stream)["status"], "completed")
+
+  async def test_reentry_cleanup_can_retry_after_store_close_error(self):
+    close_store = ChatStore.close
+
+    async def close_with_error(store):
+      await close_store(store)
+      raise OSError("测试数据库关闭时出错")
+
+    async with self.client() as client:
+      test_path = await self.create_test(client)
+      with (
+        patch.object(ChatStore, "close", autospec=True, side_effect=close_with_error),
+        self.assertRaisesRegex(OSError, "测试数据库关闭时出错"),
+      ):
+        await client.delete("/api/agent-tests")
+
+      cleanup = await client.delete("/api/agent-tests")
+      self.assertEqual(cleanup.status_code, 204, cleanup.text)
+      self.assertEqual((await self.send_test(client, test_path)).status_code, 410)
+
+  async def test_reentry_cleanup_recovers_test_when_create_response_is_lost(self):
+    test_path = asyncio.get_running_loop().create_future()
+
+    def lose_create_response(app):
+      async def observed_app(scope, receive, send):
+        async def capture_response(frame):
+          if frame["type"] == "http.response.body" and not test_path.done():
+            identity = json.loads(frame["body"])
+            test_path.set_result(f"/api/agent-tests/{identity['test_session_id']}")
+            await asyncio.Future()
+          await send(frame)
+
+        if scope["method"] == "POST" and scope["path"] == "/api/agent-tests":
+          await app(scope, receive, capture_response)
+        else:
+          await app(scope, receive, send)
+
+      return observed_app
+
+    async with self.client(wrap_app=lose_create_response) as client:
+      request = asyncio.create_task(client.post("/api/agent-tests"))
+      try:
+        previous_test = await asyncio.wait_for(test_path, 15)
+      finally:
+        request.cancel()
+        await asyncio.gather(request, return_exceptions=True)
+
+      cleanup = await client.delete("/api/agent-tests")
+      self.assertEqual(cleanup.status_code, 204, cleanup.text)
+      self.assertEqual((await self.send_test(client, previous_test)).status_code, 410)
+
+  async def test_reentry_cleanup_waits_for_test_already_being_created(self):
+    store_opened, release_creation, cleanup_received = (
+      asyncio.Event() for _ in range(3)
+    )
+    open_private_memory = ChatStore.open_private_memory
+
+    async def open_test_store():
+      store = await open_private_memory()
+      store_opened.set()
+      await release_creation.wait()
+      return store
+
+    def observe_cleanup(app):
+      async def observed_app(scope, receive, send):
+        if scope["method"] == "DELETE" and scope["path"] == "/api/agent-tests":
+          cleanup_received.set()
+        await app(scope, receive, send)
+
+      return observed_app
+
+    with patch.object(ChatStore, "open_private_memory", side_effect=open_test_store):
+      async with self.client(wrap_app=observe_cleanup) as client:
+        creation = asyncio.create_task(self.create_test(client))
+        cleanup = None
+        try:
+          await asyncio.wait_for(store_opened.wait(), 15)
+          cleanup = asyncio.create_task(client.delete("/api/agent-tests"))
+          await asyncio.wait_for(cleanup_received.wait(), 15)
+          self.assertFalse(cleanup.done())
+        finally:
+          release_creation.set()
+          await asyncio.wait_for(
+            asyncio.gather(creation, *([cleanup] if cleanup else [])), 15
+          )
+        assert cleanup is not None
+        self.assertEqual(cleanup.result().status_code, 204)
+        self.assertEqual(
+          (await self.send_test(client, creation.result())).status_code, 410
+        )
+
   async def test_unsaved_disabled_draft_runs_without_changing_saved_configuration(self):
     captures = []
 
@@ -511,7 +621,7 @@ class AgentTestsApiTests(AgentApiFixture):
       self.assertNotIn("可用工具：task", child_prompt)
 
   async def test_stop_and_clear_pending_approval_without_running_the_tool(self):
-    for operation in ("stop", "clear"):
+    for operation in ("stop", "clear", "reentry"):
       with self.subTest(operation=operation):
         target = Path(self.directory.name) / f"{operation}.txt"
         self.config.subagents.general.tools = [
@@ -541,7 +651,12 @@ class AgentTestsApiTests(AgentApiFixture):
             self.assertEqual(response.json()["data"]["status"], "cancelled")
             expected_status = 409
           else:
-            self.assertEqual((await client.delete(path)).status_code, 204)
+            cleanup = (
+              await client.delete(path)
+              if operation == "clear"
+              else await client.delete("/api/agent-tests")
+            )
+            self.assertEqual(cleanup.status_code, 204, cleanup.text)
             expected_status = 410
           late = await client.post(
             f"{path}/runs/{run_id}/approval-decisions", json=self.approve_all(approval)
@@ -550,7 +665,7 @@ class AgentTestsApiTests(AgentApiFixture):
           self.assertFalse(target.exists())
 
   async def test_stop_and_clear_wait_for_running_child_tool_cleanup(self):
-    for operation in ("stop", "clear"):
+    for operation in ("stop", "clear", "reentry"):
       with self.subTest(operation=operation):
         await self.assert_waits_for_running_child_tool_cleanup(operation)
 
@@ -609,11 +724,12 @@ class AgentTestsApiTests(AgentApiFixture):
         try:
           await asyncio.wait_for(entered_tool.wait(), 20)
           run_id = await asyncio.wait_for(run_identity, 20)
-          request = (
-            client.delete(path)
-            if operation == "clear"
-            else client.post(f"{path}/runs/{run_id}/cancel")
-          )
+          if operation == "stop":
+            request = client.post(f"{path}/runs/{run_id}/cancel")
+          elif operation == "clear":
+            request = client.delete(path)
+          else:
+            request = client.delete("/api/agent-tests")
           stopping_request = asyncio.create_task(request)
           await asyncio.wait_for(entered_cleanup.wait(), 20)
           self.assertFalse(stopping_request.done())
@@ -626,7 +742,7 @@ class AgentTestsApiTests(AgentApiFixture):
             20,
           )
         assert stopping_request is not None
-        if operation == "clear":
+        if operation != "stop":
           self.assertEqual(stopping_request.result().status_code, 204)
           self.assertEqual((await self.send_test(client, path)).status_code, 410)
         else:

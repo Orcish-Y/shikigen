@@ -506,6 +506,65 @@ test('读取中、失败重试、空列表和无默认分别反馈；过期响�
 
 browser.window.HTMLDialogElement.prototype.showModal=function(){this.setAttribute('open','');};
 browser.window.HTMLDialogElement.prototype.close=function(){this.removeAttribute('open');};
+test('进入智能体工作区先检查遗留测试，失败重试后才开放测试入口',async()=>{
+  const configuration={...assistant,model_name:null};
+  const cleanups=[];
+  const session={
+    listAgents:async()=>({data:[assistant],default_agent_id:assistant.id,version:'v1'}),
+    getAgent:async()=>({configuration,version:'v1',global_model_name:'fixture-model'}),
+    saveAgent:async()=>({configuration,version:'v1',global_model_name:'fixture-model'}),
+    closeRemainingAgentTests:()=>new Promise((resolve,reject)=>cleanups.push({resolve,reject})),
+  };
+  const mount=()=>render(React.createElement(React.StrictMode,null,React.createElement(AgentsWorkspace,{session})));
+  const view=mount();
+  fireEvent.click(await screen.findByRole('button',{name:'编辑智能体'}));
+  await screen.findByRole('textbox',{name:'名称'});
+  assert.ok(screen.getByText('正在清理上次测试…'));
+  assert.equal(cleanups.length,1);
+  assert.equal(screen.queryByRole('button',{name:'打开智能体测试'}),null);
+  await act(async()=>cleanups[0].reject(new Error('旧测试还在执行')));
+  assert.match(screen.getByRole('alert').textContent,/旧测试还在执行/);
+  fireEvent.click(screen.getByRole('button',{name:'重试清理测试'}));
+  await waitFor(()=>assert.equal(cleanups.length,2));
+  await act(async()=>cleanups[1].resolve());
+  await screen.findByRole('button',{name:'打开智能体测试'});
+
+  view.unmount();
+  mount();
+  assert.equal(cleanups.length,3);
+  await act(async()=>cleanups[2].resolve());
+});
+
+test('新建保存未返回时收到退出请求，保存失败后仍可取消并再次请求退出',async()=>{
+  const configuration={...assistant,model_name:null};
+  let rejectCreation;
+  const session={
+    listAgents:async()=>({data:[assistant],default_agent_id:assistant.id,version:'v1'}),
+    getAgent:async()=>({configuration,version:'v1',global_model_name:'fixture-model'}),
+    saveAgent:async()=>({configuration,version:'v1',global_model_name:'fixture-model'}),
+    createAgent:()=>new Promise((_resolve,reject)=>{rejectCreation=reject;}),
+  };
+  const workspaceRef=React.createRef();
+  const responses=[];
+  const requestExit=()=>workspaceRef.current.requestLeave(()=>responses.push('exit'),()=>responses.push('stay'));
+  render(React.createElement(AgentsWorkspace,{session,ref:workspaceRef}));
+  await waitFor(()=>assert.equal(screen.getByRole('button',{name:'新建智能体'}).disabled,false));
+  fireEvent.click(screen.getByRole('button',{name:'新建智能体'}));
+  fireEvent.change(await screen.findByRole('textbox',{name:'名称'}),{target:{value:'未保存草稿'}});
+  fireEvent.click(screen.getByRole('button',{name:'保存智能体'}));
+  act(requestExit);
+  assert.deepEqual(responses,[]);
+  await act(async()=>rejectCreation(new BackendRequestError(422,'创建失败',null)));
+  await screen.findByRole('dialog',{name:'创建智能体失败'});
+  fireEvent.click(screen.getByRole('button',{name:'继续编辑'}));
+  assert.deepEqual(responses,['stay']);
+  assert.equal(screen.getByRole('textbox',{name:'名称'}).value,'未保存草稿');
+  act(requestExit);
+  await screen.findByRole('dialog',{name:'未保存的智能体配置'});
+  fireEvent.click(screen.getByRole('button',{name:'放弃并离开'}));
+  await waitFor(()=>assert.deepEqual(responses,['stay','exit']));
+});
+
 test('编辑隐藏列表，保存失败保留草稿，未保存返回保护及保存成功预览',async()=>{
   let configurationSnapshot={...assistant,model_name:null};let rejectSave=true;
   const session={

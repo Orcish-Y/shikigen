@@ -8,6 +8,26 @@ import { subscribeBackendState } from '../src/backend-state.ts';
 const ready = (revision, startup_id, base_url) => ({revision, startup_id, base_url, state:'ready', can_retry:false, error:null});
 const tick = () => new Promise(resolve => setImmediate(resolve));
 
+test('重新进入智能体页面会等待尚未返回的工作区清理',async()=>{
+  const cleanupResponses=[];
+  const client=new BackendClient((url,init)=>{
+    assert.equal(url,'http://test/api/agent-tests');
+    assert.equal(init.method,'DELETE');
+    assert.equal(init.body,undefined);
+    return new Promise(resolve=>cleanupResponses.push(resolve));
+  });
+  client.update(ready(1,'host','http://test'));
+  const first=client.session.closeRemainingAgentTests();
+  const reentry=client.session.closeRemainingAgentTests();
+  assert.equal(cleanupResponses.length,1);
+  cleanupResponses[0](new Response(null,{status:204}));
+  await Promise.all([first,reentry]);
+  const nextEntry=client.session.closeRemainingAgentTests();
+  assert.equal(cleanupResponses.length,2);
+  cleanupResponses[1](new Response(null,{status:204}));
+  await nextEntry;
+});
+
 test('tool library management reads saved definitions from the library endpoint', async t => {
   const library={data:[{id:'saved-tool',kind:'python'}],version:'library-version',reserved_names:['add']};
   const requests=[];

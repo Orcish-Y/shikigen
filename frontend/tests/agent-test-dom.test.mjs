@@ -330,7 +330,29 @@ test('清空失败时原发送流仍能交付结果',async()=>{
   await screen.findByText(/结束测试失败/);
   receiveResultFn();
   await screen.findByText('已完成');
+  assert.equal(screen.getByRole('textbox',{name:'消息草稿'}).disabled,true);
   assert.equal(sends,1);
+});
+
+test('测试创建结果未知时，清空会补清旧测试并等后端确认',async()=>{
+  let finishCleanup;
+  const session={
+    createAgentTest:async()=>{throw new TypeError('测试 ID 响应丢失');},
+    sendAgentTest:async()=>assert.fail('拿到测试 ID 前不能发送'),
+    closeRemainingAgentTests:()=>new Promise(resolve=>{finishCleanup=resolve;}),
+  };
+  render(React.createElement(AgentTestDrawer,{session,draft:{name:'草稿助手',tools:[],delegation_enabled:false},onBindClose:()=>{}}));
+  fireEvent.click(screen.getByRole('button',{name:'打开智能体测试'}));
+  const composer=screen.getByRole('textbox',{name:'消息草稿'});
+  fireEvent.change(composer,{target:{value:'尚未发送'}});
+  fireEvent.click(screen.getByRole('button',{name:'发送'}));
+  await screen.findByText('结果未确认');
+  assert.equal(screen.getByRole('button',{name:'发送'}).disabled,true);
+  fireEvent.click(screen.getByRole('button',{name:'清空并重新测试'}));
+  await waitFor(()=>assert.equal(typeof finishCleanup,'function'));
+  assert.equal(composer.value,'尚未发送');
+  finishCleanup();
+  await waitFor(()=>assert.equal(composer.value,''));
 });
 
 test('新建保存后保留当前编辑器和测试输入，返回才释放测试',async()=>{

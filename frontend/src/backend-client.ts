@@ -139,6 +139,7 @@ export class BackendSession {
   readonly baseUrl: string;
   readonly signal: AbortSignal;
   private fetcher: typeof fetch;
+  private pendingTestCleanup:Promise<void>|null=null;
 
   constructor(startupId: string, baseUrl: string, signal: AbortSignal, fetcher: typeof fetch) {
     this.startupId = startupId;
@@ -187,6 +188,14 @@ export class BackendSession {
   }
   async closeAgentTest(testSessionId:string) {
     await this.request(`/api/agent-tests/${encodeURIComponent(testSessionId)}`,{method:'DELETE'});
+  }
+  closeRemainingAgentTests() {
+    this.pendingTestCleanup??=(async()=>{
+      await this.request('/api/agent-tests',{method:'DELETE'});
+    })().finally(()=>{
+      this.pendingTestCleanup=null;
+    });
+    return this.pendingTestCleanup;
   }
 
   async getWorkspace(signal?:AbortSignal):Promise<WorkspaceIdentity> {

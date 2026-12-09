@@ -1,4 +1,4 @@
-import {useEffect,useImperativeHandle,useRef,useState,type Ref} from 'react';
+import {useEffect,useImperativeHandle,useLayoutEffect,useRef,useState,type Ref} from 'react';
 import * as stylex from '@stylexjs/stylex';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
@@ -44,15 +44,17 @@ const styles=stylex.create({
   picker:{display:'flex',flexDirection:'column',gap:16,padding:20},
   pickerList:{maxHeight:'55vh',overflowY:'auto'},
 });
-export interface AgentEditorHandle {requestLeave:(action:()=>void)=>void}
+type AgentEditorLeaveRequest={onLeave:()=>void;onStay?:()=>void;phase:'requested'|'confirming'|'closing'|'failed'};
+export interface AgentEditorHandle {requestLeave:(onLeave:()=>void,onStay?:()=>void)=>void}
 export type AgentEditorSession=Pick<BackendSession,'getAgent'|'saveAgent'|'listAgents'> & Partial<AgentTestClient> & Partial<Pick<BackendSession,'createAgent'|'setDefaultAgent'|'setAgentEnabled'|'listTools'>>;
 
-export function AgentEditor({session,initial,preview,sourceAgentId,defaultAgentId,onCatalogChanged,onSaved,onExit,onOpenToolLibrary,ref}:{
+export function AgentEditor({session,initial,preview,sourceAgentId,defaultAgentId,onCatalogChanged,onSaved,onExit,onOpenToolLibrary,testCleanup,ref}:{
   session:AgentEditorSession;initial:AgentConfigurationRead;preview:AgentPreview;
   sourceAgentId?:string;
   onSaved:(configuration:AgentConfigurationRead)=>Promise<void>;onExit:()=>void;ref?:Ref<AgentEditorHandle>;
   defaultAgentId:string|null;onCatalogChanged:(catalog:AgentCatalog)=>void;
   onOpenToolLibrary?:()=>void;
+  testCleanup?:{error?:string|null;onRetry:()=>void};
 }) {
   const [draft,setDraft]=useState<AgentConfigurationDraft>(()=>toAgentConfigurationDraft(initial.configuration));
   const [savedDraft,setSavedDraft]=useState(()=>toAgentConfigurationDraft(initial.configuration));
@@ -92,13 +94,32 @@ export function AgentEditor({session,initial,preview,sourceAgentId,defaultAgentI
   });
   const [savedAgentId,setSavedAgentId]=useState(initial.configuration.id);
   const closeTestRef=useRef<()=>Promise<void>>(async()=>{});
-  const [isEndingTest,setEndingTest]=useState(false);
-  const bindCloseTest=(closeFn:()=>Promise<void>)=>{closeTestRef.current=closeFn;};
-  async function leaveEditor(action:()=>void) {
-    setEndingTest(true);
-    try {await closeTestRef.current();action();}
-    catch(failure){setError(`结束测试失败：${String(failure)}`);}
-    finally{setEndingTest(false);}
+  const leaveRequestRef=useRef<AgentEditorLeaveRequest|null>(null);
+  const [leaveRequest,setLeaveRequest]=useState<AgentEditorLeaveRequest|null>(null);
+  const [testCloseError,setTestCloseError]=useState<string|null>(null);
+  const isEndingTest=leaveRequest?.phase==='closing';
+  function updateLeaveRequest(request:AgentEditorLeaveRequest|null) {
+    leaveRequestRef.current=request;
+    setLeaveRequest(request);
+  }
+  useLayoutEffect(()=>()=>{
+    leaveRequestRef.current?.onStay?.();
+    leaveRequestRef.current=null;
+  },[]);
+  async function leaveEditor(request:AgentEditorLeaveRequest) {
+    const closingRequest:AgentEditorLeaveRequest={...request,phase:'closing'};
+    updateLeaveRequest(closingRequest);
+    setTestCloseError(null);
+    try {await closeTestRef.current();}
+    catch(failure){
+      if(leaveRequestRef.current!==closingRequest)return;
+      setTestCloseError(`结束测试失败：${String(failure)}`);
+      updateLeaveRequest({...request,phase:'failed'});
+      return;
+    }
+    if(leaveRequestRef.current!==closingRequest)return;
+    updateLeaveRequest(null);
+    request.onLeave();
   }
   const isDefault=savedAgentId===defaultAgentId;
   const isNew=!savedAgentId;
@@ -109,13 +130,36 @@ export function AgentEditor({session,initial,preview,sourceAgentId,defaultAgentI
   const [creationError,setCreationError]=useState<string|null>(null);
   const [notice,setNotice]=useState<string|null>(null);
   const [isPromptPreview,setPromptPreview]=useState(false);
-  const [leaveFn,setLeaveFn]=useState<(()=>void)|null>(null);
   const form=useRef<HTMLFormElement>(null);
   const isDirty=isNew||JSON.stringify(draft)!==JSON.stringify(savedDraft);
   const defaultBlockReason=isNew?'请先保存智能体':isDefault?'当前默认智能体':isDirty?'有未保存修改，请先保存':!draft.is_enabled?'已停用的智能体不能设为默认':null;
-  function requestLeave(action:()=>void) {if(isBusy)return;if(isDirty||isSaveResultUnknown||actions.requiresRefresh)setLeaveFn(()=>action);else void leaveEditor(action);}
+  function requestLeave(onLeave:()=>void,onStay?:()=>void) {
+    if(leaveRequestRef.current){onStay?.();return;}
+    updateLeaveRequest({onLeave,onStay,phase:'requested'});
+  }
+  function continueEditing() {
+    if(isBusy)return;
+    const request=leaveRequestRef.current;
+    updateLeaveRequest(null);
+    request?.onStay?.();
+    setTestCloseError(null);
+  }
+  function dismissCreationError() {
+    setCreationError(null);
+    continueEditing();
+  }
+  useEffect(()=>{
+    if(leaveRequest?.phase!=='requested'||isBusy||creationError)return;
+    setToolPickerOpen(false);
+    if(isDirty||isSaveResultUnknown||actions.requiresRefresh){
+      updateLeaveRequest({...leaveRequest,phase:'confirming'});
+    }else void leaveEditor(leaveRequest);
+  },[leaveRequest,isBusy,creationError,isDirty,isSaveResultUnknown,actions.requiresRefresh]);
   useImperativeHandle(ref,()=>({requestLeave}));
-  function updateDraftField<K extends keyof AgentConfigurationDraft>(field:K,value:AgentConfigurationDraft[K]) {setDraft(current=>({...current,[field]:value}));setNotice(null);}
+  function updateDraftField<K extends keyof AgentConfigurationDraft>(field:K,value:AgentConfigurationDraft[K]) {
+    if(leaveRequest?.phase==='failed')continueEditing();
+    setDraft(current=>({...current,[field]:value}));setNotice(null);
+  }
   async function acceptSaved(result:AgentConfigurationRead) {
     setSavedAgentId(result.configuration.id);setSavedDraft(toAgentConfigurationDraft(result.configuration));setVersion(result.version);setSaveResultUnknown(false);setError(null);setNotice('智能体已保存。');
     await onSaved(result);
@@ -137,7 +181,8 @@ export function AgentEditor({session,initial,preview,sourceAgentId,defaultAgentI
     catch(failure) {
       if(isNew){
         const message=`创建智能体失败：${failure instanceof Error?failure.message:String(failure)}`;
-        setError(message);setCreationError(message);setLeaveFn(null);return false;
+        setError(message);setCreationError(message);
+        return false;
       }
       const rejected=failure instanceof BackendRequestError && [400,404,409,422].includes(failure.status);
       setSaveResultUnknown(!rejected);setError(`${rejected?'保存失败':'保存结果待核实'}：${failure instanceof Error?failure.message:String(failure)}`);return false;
@@ -194,9 +239,16 @@ export function AgentEditor({session,initial,preview,sourceAgentId,defaultAgentI
         </div>
       </div>
     </form>
-    <AgentTestDrawer session={session} draft={draft} onBindClose={bindCloseTest} shouldCollapse={isToolPickerOpen||Boolean(leaveFn)||Boolean(creationError)}/>
+    {testCleanup?<div {...stylex.props(styles.feedback)}>
+      {testCleanup.error?<><p role="alert">{testCleanup.error}</p><Button variant="outline" onClick={testCleanup.onRetry}>重试清理测试</Button></>:<p role="status">正在清理上次测试…</p>}
+    </div>:<AgentTestDrawer session={session} draft={draft} onBindClose={closeTest=>{closeTestRef.current=closeTest;}} shouldCollapse={isToolPickerOpen||leaveRequest?.phase==='confirming'||Boolean(creationError)}/>}
     </div>
     {isEndingTest&&<p role="status">正在结束测试…</p>}
+    {leaveRequest?.phase==='failed'&&<div {...stylex.props(styles.feedback)}>
+      <p role="alert">{testCloseError}</p>
+      <Button variant="outline" disabled={isBusy} onClick={()=>void leaveEditor(leaveRequest)}>重试结束测试</Button>
+      <Button variant="ghost" disabled={isBusy} onClick={continueEditing}>继续编辑</Button>
+    </div>}
     {isToolPickerOpen&&<Overlay title="选择工具" onClose={()=>setToolPickerOpen(false)}><div {...stylex.props(styles.picker)}>
       <Input type="search" aria-label="搜索工具" placeholder="搜索名称、调用名或标签…" value={toolQuery} onChange={event=>setToolQuery(event.target.value)}/>
       {isToolLoading&&<p role="status">正在读取工具目录…</p>}
@@ -209,7 +261,14 @@ export function AgentEditor({session,initial,preview,sourceAgentId,defaultAgentI
       })}</ul>
       <Button type="button" onClick={()=>setToolPickerOpen(false)}>完成选择</Button>
     </div></Overlay>}
-    {creationError&&<Overlay title="创建智能体失败" onClose={()=>setCreationError(null)}><p {...stylex.props(styles.feedback)} role="alert">{creationError}</p><div {...stylex.props(styles.actions)}><Button onClick={()=>setCreationError(null)}>继续编辑</Button></div></Overlay>}
-    {leaveFn&&<Overlay title="未保存的智能体配置" onClose={()=>setLeaveFn(null)}><p {...stylex.props(styles.feedback)}>保存或放弃本次修改后离开。</p><div {...stylex.props(styles.actions)}><Button disabled={isBusy||isSaveResultUnknown||actions.requiresRefresh} onClick={()=>void saveAgentConfiguration().then(success=>{if(success){setLeaveFn(null);void leaveEditor(leaveFn);}})}>保存并离开</Button><Button variant="outline" disabled={isBusy} onClick={()=>{setLeaveFn(null);void leaveEditor(leaveFn);}}>放弃并离开</Button><Button variant="ghost" disabled={isBusy} onClick={()=>setLeaveFn(null)}>继续编辑</Button></div></Overlay>}
+    {creationError&&<Overlay title="创建智能体失败" onClose={dismissCreationError}><p {...stylex.props(styles.feedback)} role="alert">{creationError}</p><div {...stylex.props(styles.actions)}><Button onClick={dismissCreationError}>继续编辑</Button></div></Overlay>}
+    {leaveRequest?.phase==='confirming'&&!creationError&&<Overlay title="未保存的智能体配置" onClose={continueEditing}>
+      <p {...stylex.props(styles.feedback)}>保存或放弃本次修改后离开。</p>
+      <div {...stylex.props(styles.actions)}>
+        <Button disabled={isBusy||isSaveResultUnknown||actions.requiresRefresh} onClick={()=>void saveAgentConfiguration().then(success=>{if(success)void leaveEditor(leaveRequest);})}>保存并离开</Button>
+        <Button variant="outline" disabled={isBusy} onClick={()=>void leaveEditor(leaveRequest)}>放弃并离开</Button>
+        <Button variant="ghost" disabled={isBusy} onClick={continueEditing}>继续编辑</Button>
+      </div>
+    </Overlay>}
   </section>;
 }

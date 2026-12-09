@@ -120,6 +120,21 @@ fn get_tray_error(desktop: tauri::State<'_, desktop::Desktop>) -> Option<String>
 }
 
 #[tauri::command]
+fn register_workspace_exit_listener(desktop: tauri::State<'_, desktop::Desktop>) -> Option<u64> {
+    desktop::register_workspace_exit_listener(&desktop)
+}
+
+#[tauri::command]
+fn resolve_workspace_exit(
+    desktop: tauri::State<'_, desktop::Desktop>,
+    manager: tauri::State<'_, Arc<BackendManager>>,
+    request_id: u64,
+    should_exit: bool,
+) {
+    desktop::resolve_workspace_exit(&desktop, &manager, request_id, should_exit);
+}
+
+#[tauri::command]
 async fn get_workspace_visibility(
     app: tauri::AppHandle,
 ) -> Result<desktop::WorkspaceVisibility, String> {
@@ -172,6 +187,8 @@ pub fn run_with_backend(
             retry_backend,
             get_tray_error,
             get_workspace_visibility,
+            register_workspace_exit_listener,
+            resolve_workspace_exit,
             open_web_url,
             prepare_workspace_file_open,
             open_prepared_workspace_file,

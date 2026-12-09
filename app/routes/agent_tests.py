@@ -100,3 +100,10 @@ async def close_test(test_session_id: str, request: Request):
   tests = request.app.state.runtime.agent_tests
   await tests.accept(tests.close(test_session_id))
   return Response(status_code=204)
+
+
+@router.delete("", status_code=204)
+async def close_remaining_tests(request: Request):
+  tests = request.app.state.runtime.agent_tests
+  await tests.accept(tests.close_remaining())
+  return Response(status_code=204)

@@ -14,6 +14,7 @@ import {CopyContent} from '../ContentViewer';
 import {Overlay} from '../Overlay';
 import {useAgentActions} from './useAgentActions';
 import {AgentEditor,type AgentEditorHandle,type AgentEditorSession} from './AgentEditor';
+import type {WorkspaceExitGuard} from '../../useWorkspaceExit';
 
 const styles = stylex.create({
   workspace:{display:'grid',gridTemplateColumns:{default:'280px minmax(0, 1fr)','@media (max-width: 767px)':'minmax(0, 1fr)'},flexGrow:1,minHeight:0,minWidth:0,overflow:'hidden'},
@@ -130,14 +131,41 @@ function AgentDetails({agent,isDefault,onOpenToolLibrary}:{agent:AgentPreview;is
 type ManagementSession=Pick<BackendSession,'listAgents'> & Partial<AgentEditorSession & Pick<BackendSession,'deleteAgent'>>;
 type EditorState=AgentConfigurationRead & {preview:AgentPreview;sourceAgentId?:string};
 type AgentDeleteConfirmation = {agentId:string; name:string; version:string};
-export function AgentsWorkspace({session,onNavigation,onOpenToolLibrary,onAgentDeletionObserved,pendingAgentDeletions,ref}:{session:ManagementSession | null;onNavigation?:()=>void;onOpenToolLibrary?:()=>void;onAgentDeletionObserved?:(agentId:string,isDeleted:boolean)=>void;pendingAgentDeletions?:Set<string>;ref?:Ref<AgentEditorHandle>}) {
+export function AgentsWorkspace({session,onNavigation,onOpenToolLibrary,onAgentDeletionObserved,pendingAgentDeletions,exitGuard,ref}:{session:ManagementSession | null;onNavigation?:()=>void;onOpenToolLibrary?:()=>void;onAgentDeletionObserved?:(agentId:string,isDeleted:boolean)=>void;pendingAgentDeletions?:Set<string>;exitGuard?:WorkspaceExitGuard;ref?:Ref<AgentEditorHandle>}) {
   const editorRef=useRef<AgentEditorHandle>(null);
   const editorRequestId=useRef(0);
   const [editor,setEditor]=useState<EditorState|null>(null);
   const [editorError,setEditorError]=useState<string|null>(null);
   const currentSession=useRef(session);currentSession.current=session;
   const selectedIdRef=useRef<string|null>(null);
-  useImperativeHandle(ref,()=>({requestLeave:action=>editorRef.current?editorRef.current.requestLeave(action):action()}));
+  useImperativeHandle(ref,()=>({requestLeave:(onLeave,onStay)=>{
+    if(editorRef.current)editorRef.current.requestLeave(onLeave,onStay);
+    else onLeave();
+  }}));
+  const cleanupRequest=useRef<{session:ManagementSession; completion:Promise<void>}|null>(null);
+  const [cleanupResult,setCleanupResult]=useState<{session:ManagementSession;error:string|null}|null>(null);
+  const [cleanupRetry,setCleanupRetry]=useState(0);
+  useEffect(()=>{
+    if(!session?.closeRemainingAgentTests)return;
+    let isCurrent=true;
+    if(cleanupRequest.current?.session!==session){
+      cleanupRequest.current={session,completion:session.closeRemainingAgentTests()};
+    }
+    void cleanupRequest.current.completion.then(
+      ()=>{if(isCurrent)setCleanupResult({session,error:null});},
+      failure=>{if(isCurrent)setCleanupResult({session,error:`清理上次测试失败：${String(failure)}`});},
+    );
+    return()=>{isCurrent=false;};
+  },[session,cleanupRetry]);
+  const currentCleanup=cleanupResult?.session===session?cleanupResult:null;
+  const testCleanup=session?.closeRemainingAgentTests&&(!currentCleanup||currentCleanup.error)?{
+    error:currentCleanup?.error,
+    onRetry:()=>{
+      cleanupRequest.current=null;
+      setCleanupResult(null);
+      setCleanupRetry(attempt=>attempt+1);
+    },
+  }:undefined;
   const [catalog,setCatalog]=useState<AgentCatalog | null>(null);
   const [selectedId,setSelectedId]=useState<string | null>(null);
   selectedIdRef.current=selectedId;
@@ -161,6 +189,7 @@ export function AgentsWorkspace({session,onNavigation,onOpenToolLibrary,onAgentD
   }
   const actions=useAgentActions(session,applyCatalog);
   const isActionBlocked=actions.isPending||actions.requiresRefresh;
+  const isEditorBlocked=isActionBlocked||Boolean(exitGuard&&exitGuard.status!=='ready');
   useEffect(()=>{
     const controller=new AbortController();
     editorRequestId.current++;
@@ -201,13 +230,13 @@ export function AgentsWorkspace({session,onNavigation,onOpenToolLibrary,onAgentD
     },'智能体已删除。');
   }
   async function openEditor() {
-    if(isActionBlocked||!session?.getAgent||!selectedAgent)return;
+    if(isEditorBlocked||!session?.getAgent||!selectedAgent)return;
     const selectedSession=session,agentId=selectedAgent.id,requestId=++editorRequestId.current;
     try {const result=await session.getAgent(agentId);if(editorRequestId.current===requestId&&currentSession.current===selectedSession&&selectedIdRef.current===agentId){setEditorError(null);setEditor({...result,preview:result.data??selectedAgent});}}
     catch(failure){if(editorRequestId.current===requestId&&currentSession.current===selectedSession)setEditorError(`读取配置失败：${String(failure)}`);}
   }
   async function openNewEditor(source?:AgentPreview) {
-    if(isActionBlocked||!session?.getAgent||!session.createAgent)return;
+    if(isEditorBlocked||!session?.getAgent||!session.createAgent)return;
     const selectedSession=session,previousId=selectedIdRef.current,requestId=++editorRequestId.current;
     try {
       const result=await session.getAgent(source?.id??'builtin-assistant');
@@ -226,7 +255,7 @@ export function AgentsWorkspace({session,onNavigation,onOpenToolLibrary,onAgentD
     const selectedSession=session,requestId=++editorRequestId.current;
     void session.listAgents().then(result=>{if(currentSession.current===selectedSession&&editorRequestId.current===requestId){applyCatalog(result);setEditorError(null);}}).catch(failure=>{if(currentSession.current===selectedSession&&editorRequestId.current===requestId)setEditorError(`预览读取失败，现有内容可能已过期：${String(failure)}`);});
   }
-  if(editor&&session?.getAgent&&session.saveAgent)return <AgentEditor ref={editorRef} session={session as AgentEditorSession} initial={editor} preview={editor.preview} sourceAgentId={editor.sourceAgentId} defaultAgentId={catalog?.default_agent_id??null} onCatalogChanged={catalog=>{if(currentSession.current===session)setCatalog(catalog);}} onOpenToolLibrary={onOpenToolLibrary} onExit={exitEditor} onSaved={async result=>{
+  if(editor&&session?.getAgent&&session.saveAgent)return <AgentEditor ref={editorRef} session={session as AgentEditorSession} initial={editor} preview={editor.preview} sourceAgentId={editor.sourceAgentId} defaultAgentId={catalog?.default_agent_id??null} onCatalogChanged={catalog=>{if(currentSession.current===session)setCatalog(catalog);}} onOpenToolLibrary={onOpenToolLibrary} onExit={exitEditor} testCleanup={testCleanup} onSaved={async result=>{
     if(currentSession.current!==session)return;
     const tools=result.configuration.tools.map(reference=>editor.preview.tools.find(tool=>hasSameToolIdentity(tool,reference))??{...reference,kind:null,tags:[],unavailable_reason:null});
     const preview={...editor.preview,...result.configuration,tools,model_name:result.configuration.model_name??result.global_model_name};
@@ -237,7 +266,9 @@ export function AgentsWorkspace({session,onNavigation,onOpenToolLibrary,onAgentD
     <aside {...stylex.props(styles.library,!isListVisible && styles.mobileHidden)} aria-label="智能体列表">
       <header {...stylex.props(styles.libraryHeader)}>
         <h2 {...stylex.props(styles.heading)}>{onNavigation && <Button variant="ghost" size="icon-sm" xstyle={styles.mobileOnly} aria-label="打开菜单" onClick={onNavigation}><List/></Button>}智能体</h2>
-        {session?.createAgent&&<Button disabled={isLoading||!catalog||isActionBlocked} onClick={()=>void openNewEditor()}>新建智能体</Button>}
+        {session?.createAgent&&<Button disabled={isLoading||!catalog||isEditorBlocked} onClick={()=>void openNewEditor()}>新建智能体</Button>}
+        {exitGuard?.status==='connecting'&&<p role="status">正在连接桌面退出确认…</p>}
+        {exitGuard?.status==='failed'&&<div><p role="alert">无法连接桌面退出确认。</p><Button variant="outline" onClick={exitGuard.reconnect}>重试连接</Button></div>}
         <Input type="search" aria-label="搜索智能体" placeholder="搜索名称或说明…" value={query} onChange={event=>setQuery(event.target.value)}/>
         <label {...stylex.props(styles.filter)}>启用状态<select aria-label="启用状态" {...stylex.props(controlStyles.field,styles.select)} value={enabledFilter} onChange={event=>setEnabledFilter(event.target.value)}>
           <option value="all">全部</option><option value="enabled">已启用</option><option value="disabled">已停用</option>
@@ -260,7 +291,7 @@ export function AgentsWorkspace({session,onNavigation,onOpenToolLibrary,onAgentD
         <Button variant="ghost" size="sm" disabled={isLoading || !session || isActionBlocked} onClick={()=>setReload(value=>value+1)}>刷新</Button></footer>
     </aside>
     <section {...stylex.props(styles.preview,isListVisible && styles.mobileHidden)} aria-label="智能体预览">
-      <header {...stylex.props(styles.toolbar)}><Button variant="ghost" size="icon-sm" xstyle={styles.mobileOnly} aria-label="返回智能体列表" onClick={()=>setIsListVisible(true)}><ArrowLeft/></Button><span>智能体 / {selectedAgent?.name || '选择智能体'}</span>{selectedAgent&&session?.getAgent&&session.saveAgent&&<Button variant="outline" disabled={isActionBlocked} onClick={()=>void openEditor()}>编辑智能体</Button>}{selectedAgent&&session?.createAgent&&<Button variant="outline" disabled={isActionBlocked} onClick={()=>void openNewEditor(selectedAgent)}>复制智能体</Button>}</header>
+      <header {...stylex.props(styles.toolbar)}><Button variant="ghost" size="icon-sm" xstyle={styles.mobileOnly} aria-label="返回智能体列表" onClick={()=>setIsListVisible(true)}><ArrowLeft/></Button><span>智能体 / {selectedAgent?.name || '选择智能体'}</span>{selectedAgent&&session?.getAgent&&session.saveAgent&&<Button variant="outline" disabled={isEditorBlocked} onClick={()=>void openEditor()}>编辑智能体</Button>}{selectedAgent&&session?.createAgent&&<Button variant="outline" disabled={isEditorBlocked} onClick={()=>void openNewEditor(selectedAgent)}>复制智能体</Button>}</header>
       {editorError&&<p {...stylex.props(styles.message)} role="alert">{editorError}</p>}
       {actions.error&&<p {...stylex.props(styles.message)} role="alert">{actions.error}</p>}
       {actions.notice&&<p {...stylex.props(styles.message)} role="status">{actions.notice}</p>}
