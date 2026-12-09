@@ -5,6 +5,8 @@
 
 2026-10-23 工具模块补充：持久工具库、HTTP／Python／MCP、OpenAPI、草稿测试及同步／异步复用已有实现。工具自身能力归 `tools`，Agent 注册与组装归 `core`，Agent／Run 协调归 `runtime`；具体开发依据见[工具库指南](wayfinder/tools-workflow/README.md)和[模块布局](wayfinder/tools-workflow/tool-module-layout.md)。
 
+2026-12-09 智能体管理首版交付。配置、会话绑定、按次装配、删除和草稿测试的当前契约见[智能体管理开发指南](wayfinder/agent-management/README.md)，开发过程和验收见[实施索引](wayfinder/agent-management/implementation/index.md)。
+
 ## 架构与入口
 
 产品 Run 表示一次用户任务，可跨多次 Graph 调用；RunExecution 表示进程内的一次执行。
@@ -35,7 +37,7 @@ checkpoint 由 Graph 与注入的 saver 管理；工厂不隐式创建 checkpoin
 2026-11-16 固定委派：general／bash 已接通子模型覆盖、独立工具、同等审批及精确恢复，取消等待实际工具退出；
 配置、生效时点、checkpoint身份及SDK依赖限制见[实现记录](wayfinder/agent-management/fixed-subagent-implementation.md)。本轮接口约束、下一轮已保存智能体委派的装配、
 执行归属、审批恢复及升级检查，见[智能体委派扩展指南](wayfinder/agent-management/delegation-extension-guide.md)。
-已保存智能体委派与有界多层委派合入[下一轮需求](../.scratch/agent-delegation/PRD.md)，当前不实现递归调度。
+已保存智能体委派与有界多层委派合入下一轮，待决项见[委派设计交接](wayfinder/agent-management/delegation-extension-guide.md#5-下一轮开始前需要确认的产品规则)。
 该指南区分现状与待实现设计，不表示已支持将用户创建的智能体作为委派目标。
 
 ## 运行接口与资源生命周期
@@ -46,8 +48,9 @@ checkpoint 由 Graph 与注入的 saver 管理；工厂不隐式创建 checkpoin
 
 | 操作 | 共享接口 | 语义 |
 | --- | --- | --- |
-| 创建会话 | `threads.create_thread()` | 返回 Thread 身份 |
+| 创建会话 | `threads.create_thread(agent_id=...)` | 使用显式指定或当前默认智能体，返回 `thread_id` |
 | 浏览会话 | `threads.list_threads(limit=20, cursor=None)` | 按调用方指定条数返回 `data` 与 `next_cursor`，含当前／最近发起 Run 的身份及状态 |
+| 读取会话 | `threads.get_thread(thread_id)` | 与列表共用 `ThreadDetail`，含智能体归属 |
 | 开始任务 | `runs.start_run(thread_id, message)` | 创建事务提交后启动执行，返回 RunExecution |
 | 等待执行 | `runs.wait_run(execution)` | 等待本次执行和持久化收尾；暂停返回 interrupted，不等待未来人工审批 |
 | 查询任务 | `runs.read_run(thread_id, run_id)` | 读取持久快照；暂停状态会在 Thread 锁内再次校验 |

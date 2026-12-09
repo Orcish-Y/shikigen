@@ -2,7 +2,7 @@
 
 ## 一、这一票要解决什么
 
-想象你把窗口缩窄，打开一个智能体，改完系统指令后开始测试。测试里出现一张待审批卡，你要能看到工具参数、提交决定、查看结果，然后回到编辑页保存。窗口大小改变后，这条路仍要走得通。第 12 票就是用真实应用把这些步骤走一遍，修正控件被挡住、找不到入口、滚不到底等问题。[第 12 票](../../../.scratch/agent-management/issues/12-responsive-end-to-end-workflows.md) · [首版规格](../../../.scratch/agent-management/PRD.md)
+想象你把窗口缩窄，打开一个智能体，改完系统指令后开始测试。测试里出现一张待审批卡，你要能看到工具参数、提交决定、查看结果，然后回到编辑页保存。窗口大小改变后，这条路仍要走得通。第 12 票就是用真实应用把这些步骤走一遍，修正控件被挡住、找不到入口、滚不到底等问题。[第 12 票](implementation/12-responsive-end-to-end-workflows.md) · [首版规格](../../archive/2026-12-09/agent-management/PRD.md)
 
 设计以用户确认的三份调整版为准。预览页沿用项目扩展页的布局，编辑页隐藏智能体列表，测试从右侧贴边按钮打开。系统指令预览用 Markdown 文档样式，编辑保留原文。现有保存、会话绑定、审批和清理规则继续生效。[预览稿](../../../design/demo-智能体预览-调整版.html) · [编辑稿](../../../design/demo-智能体编辑-调整版.html) · [测试稿](../../../design/demo-智能体测试-调整版.html) · [UI 调整记录](../../../design/智能体UI调整记录.md)
 
@@ -37,6 +37,6 @@
 
 1. **先补齐页面正常路径。** 依次检查列表／预览、编辑保存、回到聊天选择智能体。短窗先排查哪个区域负责滚动，窄屏先核对按钮和菜单能否到达。实现沿用 StyleX、主题变量和共用控件。已有原生用例会在四种尺寸测预览，本票可以在它的基础上补保存和开聊的真实操作。[智能体原生验收](../../../frontend/src-tauri/tests/agent_management_acceptance.py) · [原生尺寸调整](../../../frontend/src-tauri/tests/responsive_navigation_acceptance.py)
 2. **再验测试与错误分支。** 用可控模型触发一次需要批准的 `write_file`，让真实工具只操作独立验收目录。批准前检查文件不存在，提交后查看结果和详情，收起与展开后输入仍在。再检查搜索、默认设置、启停、删除确认，以及保存明确失败和结果待核实时能否留在原页处理。已有 HTTP／SSE 和 DOM 测试继续核对行为，实际窗口负责确认布局和焦点。[测试 API 专项](../../../tests/test_agent_tests_api.py) · [智能体管理 DOM 专项](../../../frontend/tests/agent-management-dom.test.mjs) · [测试抽屉 DOM 专项](../../../frontend/tests/agent-test-dom.test.mjs)
-3. **最后做桌面回归并留证。** 用本次构建的产品保存四种尺寸的截图，记录实际视口和操作结果。再跑受影响的 DOM、HTTP／SSE、类型检查、lint、构建和必要的整体回归。真实桌面覆盖最小化、托盘恢复和退出确认，按第 11 票的新规则，点 X 隐藏到托盘会保留同一编辑页、草稿、测试和审批。[共同验收约定](../../../.scratch/agent-management/issues/README.md#共同验收约定) · [第 11 票实现说明](editor-exit-development.md)
+3. **最后做桌面回归并留证。** 用本次构建的产品保存四种尺寸的截图，记录实际视口和操作结果。再跑受影响的 DOM、HTTP／SSE、类型检查、lint、构建和必要的整体回归。真实桌面覆盖最小化、托盘恢复和退出确认，按第 11 票的新规则，点 X 隐藏到托盘会保留同一编辑页、草稿、测试和审批。[共同验收约定](../../archive/2026-12-09/agent-management/task-index.md#共同验收约定) · [第 11 票实现说明](editor-exit-development.md)
 
-第 08 票和第 11 票已完成。第 11 票在正常 Windows 桌面权限下复验了托盘隐藏、恢复、审批和退出保存。第 12 票的跨尺寸操作由独立原生用例验证，运行使用可控模型和临时目录中的真实工具。[第 11 票验收项](../../../.scratch/agent-management/issues/11-editor-exit-and-test-cleanup.md) · [第 11 票桌面用例](../../../frontend/src-tauri/tests/agent_editor_exit_acceptance.py) · [第 12 票桌面用例](../../../frontend/src-tauri/tests/agent_responsive_acceptance.py)
+第 08 票和第 11 票已完成。第 11 票在正常 Windows 桌面权限下复验了托盘隐藏、恢复、审批和退出保存。第 12 票的跨尺寸操作由独立原生用例验证，运行使用可控模型和临时目录中的真实工具。[第 11 票验收项](implementation/11-editor-exit-and-test-cleanup.md) · [第 11 票桌面用例](../../../frontend/src-tauri/tests/agent_editor_exit_acceptance.py) · [第 12 票桌面用例](../../../frontend/src-tauri/tests/agent_responsive_acceptance.py)

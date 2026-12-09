@@ -1,6 +1,6 @@
 # 第 10 票｜草稿测试的工具、审批与停止
 
-第 09 票已经能用未保存的草稿连续聊天。第 10 票要让用户在同一个测试抽屉里验证工具是否真的能用，包括主智能体调用的工具，以及它交给 `general` 或 `bash` 子智能体执行的任务。用户可以查看调用参数和结果、处理审批，也可以停止当前这轮或清空重测。[第 10 票](../../../.scratch/agent-management/issues/10-test-tools-approvals-and-stop.md) · [第 09 票实现记录](draft-test-implementation.md)
+第 09 票已经能用未保存的草稿连续聊天。第 10 票要让用户在同一个测试抽屉里验证工具是否真的能用，包括主智能体调用的工具，以及它交给 `general` 或 `bash` 子智能体执行的任务。用户可以查看调用参数和结果、处理审批，也可以停止当前这轮或清空重测。[第 10 票](implementation/10-test-tools-approvals-and-stop.md) · [第 09 票实现记录](draft-test-implementation.md)
 
 ## 1. 从一次测试看本票要做什么
 
@@ -24,7 +24,7 @@
 
 沿用现在的发送请求，继续传 `message` 和 `draft`。测试复用普通聊天的启动顺序。`RunService.start_run` 先创建 Run 并记录用户消息，再按草稿装配工具。如果遇到工具停用、删除或来源失效，这轮按现有启动失败流程结束，抽屉通过 SSE 显示错误。[Run 的启动顺序](../../../packages/harness/shikigen/runtime/runs.py) · [工具装配](../../../packages/harness/shikigen/core/agent_assembly.py)
 
-发送前检查和拦截失效工具、标出问题项并保留本次输入，由用户后续单独处理。第 10 票验收按普通聊天现有的装配失败行为执行。[第 10 票范围调整](../../../.scratch/agent-management/issues/10-test-tools-approvals-and-stop.md#comments)
+发送前检查和拦截失效工具、标出问题项并保留本次输入，由用户后续单独处理。第 10 票验收按普通聊天现有的装配失败行为执行。[第 10 票范围调整](implementation/10-test-tools-approvals-and-stop.md#comments)
 
 开启委派后，仍由 `create_lead_agent` 装配 `task`。子类型配置了模型就使用自己的模型，留空时继承这轮主智能体实际使用的模型。工具有三种情况。
 
@@ -56,7 +56,7 @@
 
 收到完整的暂停或终态事件后，SSE 正常结束，抽屉显示对应状态。收起抽屉再打开时，继续使用已有连接和本地状态。
 
-连接意外断开且结果无法确认时，保留已收到的内容，显示“结果未确认”，避免重复提交消息或审批。如果完整暂停事件早于断流，抽屉可以继续处理这组审批。如果停止回包丢失，原流里随后收到的终态同样可以确认这轮已经结束。已收到当前 `run_id` 时可以走现有入口停止这轮。尚未收到 `run_id` 时，可以清空测试，等后端收尾后再开始。只读查询和重连恢复由后续补充。[测试控制器](../../../frontend/src/agent-test-state.ts) · [第 10 票范围调整](../../../.scratch/agent-management/issues/10-test-tools-approvals-and-stop.md#comments)
+连接意外断开且结果无法确认时，保留已收到的内容，显示“结果未确认”，避免重复提交消息或审批。如果完整暂停事件早于断流，抽屉可以继续处理这组审批。如果停止回包丢失，原流里随后收到的终态同样可以确认这轮已经结束。已收到当前 `run_id` 时可以走现有入口停止这轮。尚未收到 `run_id` 时，可以清空测试，等后端收尾后再开始。只读查询和重连恢复由后续补充。[测试控制器](../../../frontend/src/agent-test-state.ts) · [第 10 票范围调整](implementation/10-test-tools-approvals-and-stop.md#comments)
 
 ## 4. 抽屉怎么显示，停止和清空怎么区分
 
@@ -68,7 +68,7 @@
 | 停止 | 复用现有取消请求。正在运行时等工具和子任务退出，待审批时结束原 Run 并写入审批失效事件。保留已有对话、中止正文和真实错误 |
 | 清空并重新测试 | 沿用第 09 票的 `DELETE /api/agent-tests/{test_session_id}`。先停止尚未结束的 Run，等收尾后关闭私有 SQLite 并清除旧 Thread 的 checkpoint。前端收到关闭成功后清掉对话、保留配置草稿，下一次发送时创建新的测试会话和 Thread |
 
-停止请求进行中显示“正在停止…”。待审批时，抽屉用现有取消接口返回的终态更新显示，收起原审批的操作按钮。清空过程中保持“正在结束测试…”，旧流迟到的事件只归原测试。已经写出的文件等实际副作用会保留。窗口隐藏、刷新后失联及更完整的离开保护由第 11 票处理。[取消接口](../../../app/routes/agent_tests.py) · [取消与等待](../../../packages/harness/shikigen/runtime/run_execution.py) · [第 11 票](../../../.scratch/agent-management/issues/11-editor-exit-and-test-cleanup.md)
+停止请求进行中显示“正在停止…”。待审批时，抽屉用现有取消接口返回的终态更新显示，收起原审批的操作按钮。清空过程中保持“正在结束测试…”，旧流迟到的事件只归原测试。已经写出的文件等实际副作用会保留。窗口隐藏、刷新后失联及更完整的离开保护由第 11 票处理。[取消接口](../../../app/routes/agent_tests.py) · [取消与等待](../../../packages/harness/shikigen/runtime/run_execution.py) · [第 11 票](implementation/11-editor-exit-and-test-cleanup.md)
 
 ## 5. 开发顺序和验收
 
@@ -76,4 +76,4 @@
 2. **接审批和结果提示。** 分别走通主工具和子工具的审批。用文件或调用次数确认批准前无副作用、拒绝不执行、批准只执行原动作。覆盖多动作选择、审批后进入下一次暂停、断流提示结果未确认且没有重复请求，以及等待审批期间修改草稿。
 3. **接抽屉并验证停止和清空。** 复用聊天卡片，验证详情来回、收起后继续和待审批时停止。分别在工具或子任务正在执行、以及 Run 等待审批时清空，确认关闭在收尾完成后才返回成功，下次发送从空白开始。并行跑一轮正式聊天，确认它的工具、审批、用量和取消按原规则运行。
 
-后端以公开 HTTP／SSE 和实际工具副作用验收。第 09 票中限制工具和委派的用例更新为实际执行用例，保留测试接口的范围检查。前端用 DOM 测试覆盖交互，桌面验收验证真实工具审批和清空。验证命令、回归结果及覆盖限制见报告。[测试会话 API](../../../tests/test_agent_tests_api.py) · [固定子任务 API](../../../tests/test_fixed_subagents_api.py) · [抽屉 DOM](../../../frontend/tests/agent-test-dom.test.mjs) · [验证报告](../../../.scratch/agent-management/verification/10-final/report.md)
+后端以公开 HTTP／SSE 和实际工具副作用验收。第 09 票中限制工具和委派的用例更新为实际执行用例，保留测试接口的范围检查。前端用 DOM 测试覆盖交互，桌面验收验证真实工具审批和清空。验证命令、回归结果及覆盖限制见报告。[测试会话 API](../../../tests/test_agent_tests_api.py) · [固定子任务 API](../../../tests/test_fixed_subagents_api.py) · [抽屉 DOM](../../../frontend/tests/agent-test-dom.test.mjs) · [验证报告](validation.md#本机原始证据)

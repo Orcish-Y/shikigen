@@ -2,9 +2,9 @@
 
 > **更新时间**：2026-11-22
 >
-> **关联票据**：本地 [第07票](../../../.scratch/agent-management/issues/07-fixed-subagent-capabilities.md)
+> **关联票据** [第 07 票](implementation/07-fixed-subagent-capabilities.md)
 >
-> **相关文档**：验收结果见 [验证报告目录](../../../.scratch/agent-management/verification/07-final/)；多层委派与已保存智能体间委派见 [下一轮需求 PRD](../../../.scratch/agent-delegation/PRD.md)。
+> 验收结果和下一轮委派设计分别见[验证索引](validation.md#本机原始证据)与[委派扩展指南](delegation-extension-guide.md)。
 
 本文档系统梳理固定子智能体（`general` / `bash`）的实现方案、架构职责分工以及运行时兼容边界。
 
@@ -150,7 +150,7 @@
 
 ### 5.3 验收结论
 
-第 07 票实现阶段的最终验证结果记录于 [最终验证报告](../../../.scratch/agent-management/verification/07-final/report.md)，以下为当时的验收记录，不代表本次文档修订重新执行了测试：
+第 07 票实现阶段的最终验证结果记录于 [最终验证报告](validation.md#本机原始证据)，以下为当时的验收记录，不代表本次文档修订重新执行了测试：
 
 - 固定委派核心用例 17 项通过，1 项子模型取消清理异常用例当时记录为 `expectedFailure`；
 - 前端测试 473 项全套通过，TypeScript 类型检查与构建打包全部通过。

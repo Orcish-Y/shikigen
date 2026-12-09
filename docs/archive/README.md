@@ -1,5 +1,7 @@
 # 历史材料与证据归档
 
+智能体管理首版的原始规格、拆票与进度记录见 [2026-12-09 智能体管理资料](2026-12-09/agent-management/README.md)。当前实现与开发入口见[智能体管理开发指南](../wayfinder/agent-management/README.md)。
+
 工具模块最新整理见 [2026-10-23 工具库资料](2026-10-23/tools-workflow/README.md)，包含历史 PRD、原发布索引及已迁入版本控制的 14 张开发票入口。当前工具开发从[工具库指南](../wayfinder/tools-workflow/README.md)进入。
 
 首版前端与 Windows 开发材料见 [2026-10-07 开发文档归档](2026-10-07/README.md)和[开发交接](../development-handoff.md)。下面保留 2026-10-02 的归档背景，按各阶段范围阅读。

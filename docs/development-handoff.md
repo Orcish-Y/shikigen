@@ -1,5 +1,7 @@
 # 开发交接与当前状态
 
+2026-12-09 智能体管理首版完成，基线为 `0626adc`。接手顺序是[开发指南](wayfinder/agent-management/README.md)、[12 张实施票](wayfinder/agent-management/implementation/index.md)、[验证与复现](wayfinder/agent-management/validation.md)。正式会话按稳定智能体 ID 装配新的运行，草稿测试使用独立内存 SQLite 和 checkpoint。Windows 已验证跨尺寸操作和托盘恢复，后端全量的旧配置夹具问题仍有记录。历史需求与发布过程见[文档整理记录](archive/2026-12-09/agent-management/README.md)，已保存智能体之间的委派和多层委派见[扩展指南](wayfinder/agent-management/delegation-extension-guide.md)。
+
 2026-10-23 工具开发交接：从[工具库开发指南](wayfinder/tools-workflow/README.md)阅读当前契约、延期项和原型要求；[实施索引](wayfinder/tools-workflow/implementation/index.md)保存 14 张开发票，[验证入口](wayfinder/tools-workflow/validation.md)定位测试与阶段报告。同步调用和工具库迁移已包含在 `c42a50f`。原 `.scratch/tools-workflow` 的长期资料已迁入版本化文档，本机日志和截图仍留原位。
 
 以下保留 2026-10-07 的交接快照，测试数字和“本次清空”等描述属于当时阶段；原有三项待调查问题的状态未在本次整理中重新核验。

@@ -4,7 +4,7 @@
 
 2026-11-01 用户指定智能体示例，明确浏览态为左侧列表、右侧只读预览；默认智能体置顶且进入时选中，编辑时才隐藏列表。后续进一步要求以项目当前工具页面实际实现为基准：沿用相同的应用外壳、64px 紧凑主导航、280px 扩展列表、内容工具栏、卡片和控件，不改写聊天页面导航偏好；此前使用旧独立工具列表的 256px 已被替代。智能体编辑保留已确认的紧凑资料区、1:1 双栏，以及右侧覆盖测试抽屉。
 
-当前布局、返回选择、默认和草稿交互的唯一正文见[智能体布局决议](../docs/wayfinder/agent-management/tickets/005-layout-stitch-handoff.resolution.md)，设计交接使用[Stitch 输入](../docs/wayfinder/agent-management/stitch-design-brief.md)。固定静态副本为[预览调整版](../design/demo-智能体预览-调整版.html)、[编辑调整版](../design/demo-智能体编辑-调整版.html)、[测试调整版](../design/demo-智能体测试-调整版.html)，原稿保持不变。逐轮改动与浏览器核对见[调整记录](../design/智能体UI调整记录.md)。静态稿已检查桌面、短窗口、窄屏和抽屉基本操作；产品功能与完整生命周期尚未实现或验收。版本、统计、温度与模板语法等示例内容不自动纳入功能范围。
+原型布局决议见[智能体布局决议](../docs/wayfinder/agent-management/tickets/005-layout-stitch-handoff.resolution.md)，设计交接使用[Stitch 输入](../docs/wayfinder/agent-management/stitch-design-brief.md)。固定静态副本为[预览调整版](../design/demo-智能体预览-调整版.html)、[编辑调整版](../design/demo-智能体编辑-调整版.html)、[测试调整版](../design/demo-智能体测试-调整版.html)，逐轮改动见[调整记录](../design/智能体UI调整记录.md)。首版产品已完成四种窗口尺寸的 Windows WebView 操作验收，后续修改以[实际布局和交互](../docs/wayfinder/agent-management/responsive-workflow-development.md)及[验证范围](../docs/wayfinder/agent-management/validation.md#最终桌面验收)为准。原型中版本、统计、温度与模板语法仍是示例。
 
 ## 工具页面原型
 

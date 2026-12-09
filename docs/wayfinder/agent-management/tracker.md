@@ -2,6 +2,8 @@
 
 沿用[仓库 issue tracker](../../agents/issue-tracker.md)及既有 Wayfinder 地图惯例。
 
+首版 12 张已完成的开发票见[实施索引](implementation/index.md)，下方约定适用于规划地图及其六张决策票。
+
 ## Wayfinding operations
 
 - `map.md` 是唯一地图；`tickets/` 中非 `.resolution.md` 文件为子票据。front matter 使用 `id`、`title`、`parent` 表示稳定身份、名称与所属地图。

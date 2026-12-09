@@ -1,6 +1,6 @@
 # 文档导航
 
-更新于 2026-10-23。后续 agent 先读 [开发交接与当前状态](development-handoff.md)。工具相关开发进入[工具库开发指南](wayfinder/tools-workflow/README.md)，查当前约定、14 张开发票、同步／异步调用及验证范围。2026-10-07 的首版前端与后端整理继续保留在[历史归档](archive/2026-10-07/README.md)。
+更新于 2026-12-09。接手先读[开发交接与当前状态](development-handoff.md)。智能体和正式会话接入见[智能体管理开发指南](wayfinder/agent-management/README.md)，工具定义和调用见[工具库开发指南](wayfinder/tools-workflow/README.md)。
 
 开发时从这里找材料。当前项目行为以 [项目开发参考](project.md)、最终接口契约及代码/测试为准；外部调查保留原调查日期，历史建议不自动成为当前待办。
 
@@ -18,6 +18,7 @@
 | 执行成本复盘 | [启动欢迎页修复复盘](retrospectives/2026-10-24-startup-welcome.md) | 重复验证、验收环境与日志缺口造成的耗时及改进检查点 |
 | 外部 Agent 架构对照 | [研究索引](research/README.md) | 持久化/执行边界、子 Agent/多会话、MCP 三个主题摘要 |
 | 工具库与消费者复用 | [开发指南](wayfinder/tools-workflow/README.md)、[14 票实施索引](wayfinder/tools-workflow/implementation/index.md)、[验证与报告](wayfinder/tools-workflow/validation.md) | HTTP／Python／MCP、OpenAPI、草稿与冲突、同步／异步复用；当前约定和延期项集中索引 |
+| 智能体管理与会话接入 | [开发指南](wayfinder/agent-management/README.md)、[12 票实施索引](wayfinder/agent-management/implementation/index.md)、[验证与复现](wayfinder/agent-management/validation.md) | 默认与启停、会话归属、固定子任务、草稿测试、资源清理及跨尺寸桌面验收 |
 | 框架 API 速查 | [LangGraph 标识](research/langgraph-identifiers.md)、[状态存储](research/runtime-context-and-storage-strategy.md) | 开发参考，保留原文 |
 | 决策依据 | [Windows 决策地图](wayfinder/windows-backend-lifecycle/map.md) | 保留已关闭票据和最终 resolution；长讨论已归档 |
 | 学习与走读 | [learning-records/](../learning-records/) | 教学材料保留；本机 `doc/1.txt` 与 `doc/带你一行行走读 run_agent().md` 未纳入版本控制，按本机环境查阅 |

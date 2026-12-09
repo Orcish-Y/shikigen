@@ -8,6 +8,8 @@ assignee: codex
 
 # 智能体管理与会话接入决策地图
 
+本文记录开发前决策。首版的完成范围和实际行为见[开发指南](README.md)与[12 张实施票](implementation/index.md)。
+
 ## Destination
 
 结合主流项目调查与本项目现状，形成经过用户逐项确认的智能体首版功能、配置和会话接入规则；功能确认后给出建议布局及可交给 Stitch 的设计输入。
@@ -28,7 +30,7 @@ assignee: codex
 - 2026-11-01 用户纠正浏览态理解，布局票据与 Stitch 输入已同步：浏览时左列表／右只读预览，默认置顶并在进入模块时选中，编辑时隐藏列表。参考用户指定的两份 HTML，正文仍统一保存在布局决议。
 - 2026-11-03 用户修订工作目录展示要求，已更新[配置决议](tickets/003-agent-configuration.resolution.md)，并同步布局与 Stitch 输入；地图保持结案。
 - 2026-11-03 用户确认 UI 设计已就绪，并指定预览、编辑、测试三份调整版 HTML；当前设计交接资产与后续边界统一记录在[确认智能体页面布局与 Stitch 设计输入](tickets/005-layout-stitch-handoff.resolution.md)。
-- 2026-11-03 用户调用 to-spec，已将已确认决议与就绪 UI 稿整理为[智能体管理与会话接入首版规格](../../../.scratch/agent-management/PRD.md)，发布到本地 tracker，状态为 ready-for-agent；本地图继续保持结案。
+- 2026-11-03 用户调用 to-spec，已将已确认决议与就绪 UI 稿整理为[智能体管理与会话接入首版规格](../../archive/2026-12-09/agent-management/PRD.md)，发布到本地 tracker，状态为 ready-for-agent；本地图继续保持结案。
 
 ## Decisions so far
 
@@ -38,7 +40,7 @@ assignee: codex
 
 同日启动职责确认：`AgentService` 只接收依赖、提供业务读取，不再单独初始化；已有配置校验、历史归属补齐及工具清理统一由 `Runtime.prepare_startup()` 执行。同步构造不执行异步存储操作，日常查询不承担这些启动写入。
 
-2026-11-04 后续确认：智能体配置与默认指定统一存入 `config.json.agent_library`，SQLite 仅保存会话的稳定 `agent_id`；使用 `is_deleted` 软删除并保留原配置与身份，普通入口过滤，历史仍显示名称与删除标记，已删除项不能继续执行。当前处于开发期，不增加 SQLite 智能体配置迁出兼容逻辑。已同步[规格](../../../.scratch/agent-management/PRD.md)及第 01／02／04／08 开发票；完整删除与活动任务协调仍在第 08 票，本地图保持结案。
+2026-11-04 后续确认：智能体配置与默认指定统一存入 `config.json.agent_library`，SQLite 仅保存会话的稳定 `agent_id`；使用 `is_deleted` 软删除并保留原配置与身份，普通入口过滤，历史仍显示名称与删除标记，已删除项不能继续执行。当前处于开发期，不增加 SQLite 智能体配置迁出兼容逻辑。已同步[规格](../../archive/2026-12-09/agent-management/PRD.md)及第 01／02／04／08 开发票；完整删除与活动任务协调仍在第 08 票，本地图保持结案。
 
 <!-- 只索引已关闭票据；建图范围确认记在 Notes。 -->
 

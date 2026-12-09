@@ -1,6 +1,6 @@
 # 第 08 票｜删除智能体与保留历史会话开发设计
 
-本文记录第 08 票的设计与实现，开发前源码基线为 `344a679`。第 08 票依赖的第 04、06 票都已完成。第 09 票「草稿的临时多轮测试」可以独立推进。[开发票](../../../.scratch/agent-management/issues/08-delete-agent-and-retain-history.md)、[首版规格](../../../.scratch/agent-management/PRD.md#implementation-decisions)
+本文记录第 08 票的设计与实现，开发前源码基线为 `344a679`。第 08 票依赖的第 04、06 票都已完成。第 09 票「草稿的临时多轮测试」可以独立推进。[开发票](implementation/08-delete-agent-and-retain-history.md)、[首版规格](../../archive/2026-12-09/agent-management/PRD.md#implementation-decisions)
 
 ## 1. 用户流程与状态规则
 
@@ -125,7 +125,7 @@ HTTP 路由从 Runtime 取得共享的 `AgentService`、`RunService` 和 `Applic
 - **写入故障。** 分别注入业务取消事务失败、checkpoint 写入失败、配置替换失败，依据独立提交结果检查状态。模拟工具库在取消期间提交并改变版本，检查工具库写入仍在且删除未生效。模拟重复请求和响应丢失，检查事件与工具副作用不重复。读取核实过程中，使用公开 Run 与事件查询区分存储结果和网络结果。
 - **页面。** 覆盖取消确认不提交、确认只发送一次、运行中明确拒绝、默认／内置保护、成功后预览回退、菜单不再列出该项、结果不明时重读、历史会话禁用发送和审批。覆盖已加载但在首屏列表之外的会话与迟到列表响应。
 
-后端可沿用 [AgentApiFixture](../../../tests/agent_management_fixtures.py)、[启停与接收竞争](../../../tests/test_agent_availability_api.py)、[审批配置](../../../tests/test_agent_approval_configuration_api.py)、[取消](../../../tests/test_run_cancel.py)、[固定子智能体](../../../tests/test_fixed_subagents_api.py) 和 [恢复](../../../tests/test_recovery.py) 的测试入口。前端从[管理页 DOM](../../../frontend/tests/agent-management-dom.test.mjs)、[新会话 DOM](../../../frontend/tests/new-conversation-dom.test.mjs)与[会话状态](../../../frontend/tests/conversation-state.test.mjs)补齐验收。实现后按[索引的共同验收约定](../../../.scratch/agent-management/issues/README.md#共同验收约定)执行专项、相关集成回归与必要的完整回归。风险等级按 Runtime 取消、事务与并发归为高风险，最终验证交给约定的轻量测试子 agent。
+后端可沿用 [AgentApiFixture](../../../tests/agent_management_fixtures.py)、[启停与接收竞争](../../../tests/test_agent_availability_api.py)、[审批配置](../../../tests/test_agent_approval_configuration_api.py)、[取消](../../../tests/test_run_cancel.py)、[固定子智能体](../../../tests/test_fixed_subagents_api.py) 和 [恢复](../../../tests/test_recovery.py) 的测试入口。前端从[管理页 DOM](../../../frontend/tests/agent-management-dom.test.mjs)、[新会话 DOM](../../../frontend/tests/new-conversation-dom.test.mjs)与[会话状态](../../../frontend/tests/conversation-state.test.mjs)补齐验收。实现后按[索引的共同验收约定](../../archive/2026-12-09/agent-management/task-index.md#共同验收约定)执行专项、相关集成回归与必要的完整回归。风险等级按 Runtime 取消、事务与并发归为高风险，最终验证交给约定的轻量测试子 agent。
 
 ## 7. 实现入口与扩展交接
 

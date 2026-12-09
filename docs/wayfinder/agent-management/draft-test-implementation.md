@@ -1,6 +1,6 @@
 # 草稿临时多轮测试实现记录
 
-更新日期：2026-12-08。对应[第 09 票](../../../.scratch/agent-management/issues/09-draft-multiturn-test.md)，设计背景见[系统分析与开发设计](draft-test-development.md)。本文记录第 09 票的无工具草稿测试，工具和审批的接入见[第 10 票实现说明](draft-test-tools-development.md)，宿主窗口和失联回收由第 11 票接续。
+更新日期：2026-12-08。对应[第 09 票](implementation/09-draft-multiturn-test.md)，设计背景见[系统分析与开发设计](draft-test-development.md)。本文记录第 09 票的无工具草稿测试，工具和审批的接入见[第 10 票实现说明](draft-test-tools-development.md)，宿主窗口和失联回收由第 11 票接续。
 
 ## 当前行为
 
@@ -51,7 +51,7 @@
 - [智能体管理 DOM 回归](../../../frontend/tests/agent-management-dom.test.mjs)：更新新建成功后的留页行为，保留创建一次、独立详情读取、迟到响应、保存与离开保护等检查。
 - [真实组件布局入口](../../../frontend/tests/fixtures/agent-test-acceptance.html)：通过前端开发服务器访问 `/tests/fixtures/agent-test-acceptance.html`。该页面装配真实编辑器和抽屉，确定性配置传输只用于布局，不作为真实模型或 HTTP 集成证据。
 
-完整命令、实际模型、计数、首次失败、日志和覆盖限制见[第 09 票最终验证](../../../.scratch/agent-management/verification/09-final/report.md)。测试子 agent 使用 `gpt-6-luna`、`max`。审查沿 Standards 与 Spec 两轴进行，原始发现和修复后的复验分别保留于[规范审查](../../../.scratch/agent-management/verification/09-final/standards-review.md)和[规格审查](../../../.scratch/agent-management/verification/09-final/spec-review.md)。
+测试子 agent 使用 `gpt-6-luna`、`max`。第 09 票的完整命令、计数和失败记录见验证索引。本机 `.scratch/agent-management/verification/09-final/` 还保留两轴审查和复验，文件为 `standards-review.md` 和 `spec-review.md`。[验证索引](validation.md#本机原始证据)
 
 桌面验收通过项目的 Tauri 验收入口启动实际 WebView、当前前端构建及 Python 后端，使用临时数据目录与确定性模型。实机尺寸、操作结果和截图见最终验证报告。窗口 X、托盘、刷新失联与复杂子执行清理由后续票据接续。
 
