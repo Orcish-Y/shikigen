@@ -148,13 +148,12 @@ SSE 依据：[run_contract.py](../../app/run_contract.py)。已有 metadata、de
 | 系统设置 | 配置模型/文件加载已有；启动重试读取配置 | 没有前端可读的配置快照、受控写入和变更生效契约 | 决定字段可见范围、编辑范围及重启/后续 Run 生效规则；不直接把完整配置原样返回 |
 | 独立运行日志与追踪 | 当前 Run 的持久事件和宿主启动 stderr 已有 | 没有全局 Run 查询与独立页面；启动日志不等于某次 Run 的持久业务事件 | 先补 Run 查询，再决定页面的时间范围与过滤；启动日志仍走 get_backend_logs |
 | 子 Agent 委派视图 | task 工具等待子 Agent 返回，父 Run 能看到该工具结果 | 没有独立子 Run 历史、结构化任务关系与子状态事件 | 新增委派事件/关系契约后再建设结构化视图 |
-| Goal 与 checkpoint 视图 | GoalMiddleware、checkpoint 与恢复已有 | Graph 内部状态不是已暴露的产品查询契约 | 先定产品状态与只读数据范围，再决定接口；不能把 Run interrupted 当 Goal paused |
 | 模型切换、reasoning、联网策略、附件 | 当前 HTTP 只接收 message；reasoning 是预留字段 | 没有对应请求/执行/事件契约；不得启用没有作用的开关 | 按需新增明确契约，再恢复对应控件 |
 | 上下文占用、工具耗时、吞吐率、费用 | 只有已知 token 用量，没有价格或这些指标 | 需要采集来源和一致的数据口径 | 先定义计量，再展示；不以 token/calls 推算准确账单 |
 
 已有工具：get_current_time、add、read_file、write_file、list_dir、grep、bash、web_fetch_tool、web_search_tool、task，以及实际配置成功加载的 MCP 工具。能力依据是工厂装配，具体可用性仍取决于配置、凭证及运行环境。
 
-额外发现：现有 GoalMiddleware 识别以 /goal 加空格开头的文本，默认最多续跑 5 次。这可经现有 message API 触发；PRD 没有介绍这项输入约定。它不等于已有 Goal 管理页、进度接口、跨进程调度器或暂停/恢复控制。
+Goal 自动续跑功能已移除；`/goal ...` 不再触发特殊执行行为。
 
 当前标准主 Agent 审批 write_file、bash；子 Agent 通过独立 create_agent 构建，没有自动继承这套审批 middleware。前端只能展示后端实际发送的审批，不能宣称所有子 Agent 或 MCP 副作用操作均受同一审批策略保护。
 
@@ -168,7 +167,7 @@ SSE 依据：[run_contract.py](../../app/run_contract.py)。已有 metadata、de
 | 原 frontend/design.md | 更新“仅页面框架”“HTTP/SSE 待接入”等阶段描述 | 原设计文档停留在 2026-09-24；本次已按代码更新 |
 | PRD 的原型相对路径 | 已修正为从 docs/frontend 指向根 design 的 ../../design/ | 文件移动后 ../design/ 指向错误位置；原型本身仍存在 |
 | docs/README 与历史工作记录的 PRD 链接 | 总导航已修正；历史工作记录中的旧路径仍应按当前位置理解 | 当前文件实际位于 docs/frontend/frontend-prd.md，原 docs/frontend-prd.md 已不存在 |
-| NOTES.md | 当前能力清单落后于代码，不能用作完成度判断 | Token/Web/Goal/子 Agent 与桌面接入已经有实现；学习进度由用户主导维护 |
+| NOTES.md | 当前能力清单落后于代码，不能用作完成度判断 | Token/Web/子 Agent 与桌面接入已经有实现；学习进度由用户主导维护 |
 
 本次保留原 PRD 的功能正文，使用本审计记录差距；不把建议中的产品决策直接改写为已确认需求。设计规范已更新到当前代码依据。
 

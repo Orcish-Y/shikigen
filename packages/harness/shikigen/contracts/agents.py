@@ -65,7 +65,6 @@ class AgentPreview(AgentConfiguration):
   model_name: str
   model_provider: str
   approval_tools: list[str]
-  goal_max_continuations: int
 
 
 class AgentCatalog(BaseModel):

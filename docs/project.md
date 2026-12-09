@@ -284,7 +284,7 @@ Run 与 invocation、保存中止正文、状态、事件和用量。事务内�
 
 ### 用量结算
 
-每次 invocation 独立 tracker，主模型、Goal evaluator 与子 Agent 继承 callbacks，
+每次 invocation 独立 tracker，主模型与子 Agent 继承 callbacks，
 不额外挂第二个 tracker 或遍历消息再次累计。run_usage 用 `(thread_id, run_id, invocation_seq)`
 作为幂等键，invocation_seq 复用 running 事实 seq；同键同内容不重复累计，内容不同报冲突。
 查询汇总 input/output/tokens、calls 和 by_model。
@@ -366,8 +366,8 @@ uv run ty check app packages/harness
 保留当前 uv workspace 与可安装 harness 包，吸收 copy 的持久 Run、原子业务事务、
 重建和审批恢复设计。没有整套照搬 copy：跨 Run 归属、Thread busy 冲突映射、
 取消广播和完成前用量结算都需要按当前契约补齐。
-模型创建、MCP 加载、web 工具、GoalMiddleware、task 工具和 TokenTracker 算法并非此次新增能力。
-Goal 的 Graph 内续跑也不等于跨进程长时调度器，task 等待返回不等于后台委派。
+模型创建、MCP 加载、web 工具、task 工具和 TokenTracker 算法并非此次新增能力。
+task 等待返回不等于后台委派。
 
 | 阶段 | 完成结果与历史验收 |
 | --- | --- |

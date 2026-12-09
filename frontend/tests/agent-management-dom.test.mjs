@@ -27,7 +27,7 @@ test('历史归属显示已删除状态并保留稳定 ID', async () => {
   assert.ok(screen.getByText('deleted-agent'));
 });
 
-const assistant = {id:'builtin-assistant',name:'内置助手',icon:'🤖',description:'日常聊天与任务',system_prompt:'## 工作方式\n\n保留 **历史**。',model_name:'fixture-model',model_provider:'openai',is_builtin:true,is_enabled:true,is_deleted:false,delegation_enabled:true,tools:[{catalog:'runtime',id:'add',name:'add',kind:'native',tags:['计算'],unavailable_reason:null}],approval_tools:['bash','write_file'],goal_max_continuations:5};
+const assistant = {id:'builtin-assistant',name:'内置助手',icon:'🤖',description:'日常聊天与任务',system_prompt:'## 工作方式\n\n保留 **历史**。',model_name:'fixture-model',model_provider:'openai',is_builtin:true,is_enabled:true,is_deleted:false,delegation_enabled:true,tools:[{catalog:'runtime',id:'add',name:'add',kind:'native',tags:['计算'],unavailable_reason:null}],approval_tools:['bash','write_file']};
 
 test('自建智能体确认后删除，预览回到默认项并通知历史会话', async()=>{
   const other={...assistant,id:'other',name:'备用助手',is_builtin:false};
@@ -445,7 +445,7 @@ test('进入选中默认，按全部分类搜索并切换是否隐藏禁用智�
   assert.match(within(list).getAllByRole('button')[0].textContent,/内置助手/);
   assert.ok(within(preview).getByRole('heading',{name:'工作方式'}));
   assert.ok(within(preview).getByText('fixture-model'));
-  assert.ok(within(preview).getByText('最多 5 次'));
+  assert.ok(within(preview).getByText('bash、write_file 需批准或拒绝'));
   const classification=within(preview).getByLabelText('add 的分类');
   assert.ok(within(classification).getByText('运行时目录'));
   assert.ok(within(classification).getByText('本地函数'));

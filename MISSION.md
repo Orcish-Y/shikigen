@@ -1,7 +1,7 @@
 # Mission: 构建并运营自己的长时运行 Agent 系统
 
 ## Why
-从 Web 前端转行 AI Agent 工程师——**已达成**。经过 18 个学习记录、227 个测试的实践，已能独立设计、实现和演进 AI Agent Harness（shikigen：harness/app 分层、checkpoint、MCP、goal 续跑、human-in-the-loop）。当前目标是让 shikigen 成为真正可用的长时运行 Agent 系统。
+从 Web 前端转行 AI Agent 工程师——**已达成**。经过 18 个学习记录、227 个测试的实践，已能独立设计、实现和演进 AI Agent Harness（shikigen：harness/app 分层、checkpoint、MCP、human-in-the-loop）。当前目标是让 shikigen 成为真正可用的长时运行 Agent 系统。
 
 ## Success looks like
 - Shikigen 有 Web UI，能像 deer-flow 一样通过浏览器对话

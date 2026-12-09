@@ -255,7 +255,7 @@ export function AgentEditor({session,initial,preview,sourceAgentId,defaultAgentI
             {toolError&&<p role="alert">{toolError}</p>}
           </section>
           <section {...stylex.props(styles.panel)}><h2 {...stylex.props(styles.title)}>固定子智能体委派</h2><label {...stylex.props(styles.checkbox)}><input type="checkbox" role="switch" aria-label="允许固定子智能体委派" checked={draft.delegation_enabled} disabled={isBusy} onChange={event=>updateDraftField('delegation_enabled',event.target.checked)}/>允许固定子智能体委派</label><p {...stylex.props(styles.note)}>general / bash · {draft.delegation_enabled?'已开启':'未开启'}。开启后可使用子类型独立配置的工具，沿用全局审批。修改保存后生效。</p></section>
-          <section {...stylex.props(styles.panel)}><h2 {...stylex.props(styles.title)}>全局运行信息</h2><p {...stylex.props(styles.note)}>{preview.approval_tools.join('、')||'无'}：沿用全局审批。/goal 最多自动续跑 {preview.goal_max_continuations} 次。</p></section>
+          <section {...stylex.props(styles.panel)}><h2 {...stylex.props(styles.title)}>全局运行信息</h2><p {...stylex.props(styles.note)}>{preview.approval_tools.join('、')||'无'}：沿用全局审批。</p></section>
         </div>
       </div>
     </form>

@@ -81,7 +81,7 @@ test('带失效选中缓存启动仍展示欢迎页，示例只追加草稿且�
   assert.equal(screen.queryByRole('alert'), null);
 });
 
-const agentDefault={id:'default',name:'日常助手',description:'处理日常问题',icon:'🤖',system_prompt:null,model_name:'fixture',model_provider:'openai',tools:[],delegation_enabled:false,is_builtin:false,is_enabled:true,is_deleted:false,approval_tools:[],goal_max_continuations:5};
+const agentDefault={id:'default',name:'日常助手',description:'处理日常问题',icon:'🤖',system_prompt:null,model_name:'fixture',model_provider:'openai',tools:[],delegation_enabled:false,is_builtin:false,is_enabled:true,is_deleted:false,approval_tools:[]};
 const agentOther={...agentDefault,id:'other',name:'翻译助手',description:'翻译文字',icon:'🌐'};
 
 for(const isEnabled of [true,false])test(`没有默认且${isEnabled?'有启用项':'全部停用'}时入口提示和管理导航正确`,async()=>{

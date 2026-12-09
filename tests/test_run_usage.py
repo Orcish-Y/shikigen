@@ -17,7 +17,6 @@ from shikigen.core.approval import build_approval_middleware
 from shikigen.core.execution import ExecutionOutcome, ExecutionReason
 from shikigen.core.subagents import build_task_tool
 from shikigen.core.tool_registry import ToolRegistry
-from shikigen.middleware.goal_middleware import GoalEvaluator, GoalMiddleware
 from shikigen.persistence import ChatStore
 from shikigen.runtime.run_transitions import RunTransitions
 
@@ -64,7 +63,7 @@ class RunUsageTests(unittest.IsolatedAsyncioTestCase):
     self.addAsyncCleanup(runtime.lifecycle.shutdown)
     return runtime
 
-  async def test_callbacks_include_parent_child_and_goal_once(self):
+  async def test_callbacks_include_parent_and_child_once(self):
     child = ToolModel(responses=[reply("child")])
     task = build_task_tool(child, ToolRegistry())
     parent = ToolModel(
@@ -82,13 +81,12 @@ class RunUsageTests(unittest.IsolatedAsyncioTestCase):
         reply(),
       ]
     )
-    evaluator = GoalEvaluator(ToolModel(responses=[reply("YES done")]))
-    agent = create_agent(parent, tools=[task], middleware=[GoalMiddleware(evaluator)])
+    agent = create_agent(parent, tools=[task])
     runtime = self.runtime(agent)
-    execution = await runtime.runs.start_run("t", "/goal work")
+    execution = await runtime.runs.start_run("t", "work")
     result = await runtime.runs.wait_run(execution)
-    self.assertEqual(result["usage"]["calls"], 4)
-    self.assertEqual(result["usage"]["total_tokens"], 40)
+    self.assertEqual(result["usage"]["calls"], 3)
+    self.assertEqual(result["usage"]["total_tokens"], 30)
     self.assertFalse(result["usage_pending"])
     events = [e async for e in execution.stream.subscribe()]
     usages = [e for e in events if e.event == "usage"]

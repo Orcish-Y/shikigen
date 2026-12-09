@@ -20,7 +20,6 @@ from shikigen.core.tool_assembly import (
   create_builtin_registry,
 )
 from shikigen.core.tool_registry import ToolRegistry
-from shikigen.middleware.goal_middleware import GoalEvaluator, GoalMiddleware
 from shikigen.middleware.logging_middleware import LoggingMiddleware
 from shikigen.middleware.tool_error_handling_middleware import (
   ToolErrorHandlingMiddleware,
@@ -139,7 +138,6 @@ async def _create_lead_graph(
     )
 
   agent_middlewares: list[AgentMiddleware[Any, AgentRunContext]] = [
-    GoalMiddleware(evaluator=GoalEvaluator(model)),
     *(middlewares or []),
     ToolErrorHandlingMiddleware(),
     LoggingMiddleware(),

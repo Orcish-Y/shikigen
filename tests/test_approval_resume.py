@@ -420,12 +420,24 @@ class ApprovalResumeTests(unittest.IsolatedAsyncioTestCase):
       resumed = await self.runtime.runs.resume_run(
         self.thread, self.run_id, await self.responses()
       )
+      execution_task = resumed.task
+      assert execution_task is not None
+      tool_message_waiter = asyncio.create_task(entered.wait())
       try:
-        await asyncio.wait_for(entered.wait(), 3)
+        ready, _ = await asyncio.wait(
+          {tool_message_waiter, execution_task},
+          timeout=30,
+          return_when=asyncio.FIRST_COMPLETED,
+        )
+        if execution_task in ready:
+          await execution_task
+        self.assertIn(tool_message_waiter, ready, "未观察到工具结果开始写入")
         observation = await self.runtime.runs.observe_run(self.thread, self.run_id)
         self.assertEqual(observation.metadata["status"], "running")
       finally:
         release.set()
+        tool_message_waiter.cancel()
+        await asyncio.gather(tool_message_waiter, return_exceptions=True)
       seen = [e.data async for e in observation if e.event == "durable_event"]
       await self.runtime.runs.wait_run(resumed)
     self.assertEqual(seen, await self.facts())

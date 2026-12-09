@@ -126,8 +126,7 @@ function AgentDetails({agent,isDefault,onOpenToolLibrary}:{agent:AgentPreview;is
           <header {...stylex.props(styles.panelHeading)}><h2 {...stylex.props(styles.panelTitle)}>全局运行信息</h2></header>
           <div {...stylex.props(styles.panelBody)}><dl {...stylex.props(styles.facts)}>
             <dt>工具审批</dt><dd {...stylex.props(styles.factValue)}>{agent.approval_tools.length ? `${agent.approval_tools.join('、')} 需批准或拒绝` : '未设置需审批工具'}</dd>
-            <dt>Goal 自动续跑</dt><dd {...stylex.props(styles.factValue)}>最多 {agent.goal_max_continuations} 次</dd>
-          </dl><p {...stylex.props(styles.note)}>沿用全局审批策略；Goal 次数仅用于 /goal 自动续跑。</p></div>
+          </dl><p {...stylex.props(styles.note)}>沿用全局审批策略。</p></div>
         </section>
       </div>
     </div>

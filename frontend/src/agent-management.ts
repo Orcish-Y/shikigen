@@ -14,14 +14,13 @@ export interface AgentPreview {
   is_deleted:boolean;
   model_provider:string;
   approval_tools:string[];
-  goal_max_continuations:number;
 }
 
 export interface AgentCatalog {data:AgentPreview[]; default_agent_id:string | null;version:string}
 export interface ConversationAgent {id:string; name:string; icon:string | null; is_deleted?:boolean}
 
 export interface AgentConfigurationDraft {name:string;icon:string|null;description:string;system_prompt:string|null;model_name:string|null;is_enabled:boolean;tools:ToolReference[];delegation_enabled:boolean}
-export interface AgentConfiguration extends Omit<AgentPreview,'model_name'|'tools'|'model_provider'|'approval_tools'|'goal_max_continuations'> {model_name:string|null;tools:ToolReference[]}
+export interface AgentConfiguration extends Omit<AgentPreview,'model_name'|'tools'|'model_provider'|'approval_tools'> {model_name:string|null;tools:ToolReference[]}
 export interface AgentConfigurationRead {configuration:AgentConfiguration;version:string;global_model_name:string;default_agent_id:string|null}
 export interface AgentDetail extends AgentConfigurationRead {data:AgentPreview}
 export interface AgentCreate {configuration:AgentConfigurationDraft;version:string;source_agent_id?:string}

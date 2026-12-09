@@ -31,10 +31,6 @@ class AgentManagementApiTests(unittest.IsolatedAsyncioTestCase):
       mcp=McpConfig(),
       workspace_root=self.directory.name,
       storage={"path": str(Path(self.directory.name) / "chat.db")},
-      checkpointer={
-        "type": "sqlite",
-        "path": str(Path(self.directory.name) / "chat.db"),
-      },
     )
     self.config_path = Path(self.directory.name) / "config.json"
     self.config_path.write_text(self.config.model_dump_json(), encoding="utf-8")
@@ -220,7 +216,6 @@ class AgentManagementApiTests(unittest.IsolatedAsyncioTestCase):
       not in {
         "model_provider",
         "approval_tools",
-        "goal_max_continuations",
       }
     }
     configuration.update(
@@ -422,11 +417,21 @@ class AgentManagementApiTests(unittest.IsolatedAsyncioTestCase):
       self.assertEqual(result.status_code, 409, result.text)
       events = (await client.get(run_path + "/events")).json()["data"]
       self.assertEqual(events[: len(original["data"])], original["data"])
+      recovery_events = events[len(original["data"]) :]
       self.assertEqual(
-        [event["event_type"] for event in events[len(original["data"]) :]],
-        ["invalidated", "status_changed"],
+        [(event["category"], event["event_type"]) for event in recovery_events],
+        [
+          ("message", "created"),
+          ("approval", "invalidated"),
+          ("lifecycle", "status_changed"),
+        ],
       )
-      self.assertEqual(events[-2]["payload"]["reason"], "configuration_changed")
+      tool_result, invalidation, status_change = recovery_events
+      self.assertEqual(tool_result["payload"]["type"], "tool")
+      self.assertEqual(tool_result["payload"]["tool_call_id"], "pending-write")
+      self.assertEqual(tool_result["payload"]["status"], "error")
+      self.assertEqual(invalidation["payload"]["reason"], "configuration_changed")
+      self.assertEqual(status_change["payload"]["status"], "error")
       self.assertEqual(
         (await client.get(run_path)).json()["data"]["error_code"],
         "configuration_incompatible",

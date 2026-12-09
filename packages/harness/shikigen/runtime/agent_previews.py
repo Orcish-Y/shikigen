@@ -10,7 +10,6 @@ from shikigen.contracts.agents import (
 )
 from shikigen.contracts.tool_catalog import ToolCatalogRead, ToolPreview, ToolReference
 from shikigen.core.approval import APPROVAL_POLICY
-from shikigen.middleware.goal_middleware import DEFAULT_MAX_CONTINUATIONS
 from shikigen.persistence.agent_store import AgentLibrarySnapshot
 from shikigen.tools.catalog import ToolCatalog
 
@@ -48,7 +47,6 @@ async def _build_previews(
       approval_tools=sorted(
         tool_name for tool_name, policy in APPROVAL_POLICY.items() if policy
       ),
-      goal_max_continuations=DEFAULT_MAX_CONTINUATIONS,
     )
     for configuration in configurations
   ]

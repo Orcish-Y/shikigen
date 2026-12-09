@@ -358,7 +358,7 @@ test('测试创建结果未知时，清空会补清旧测试并等后端确认',
 test('新建保存后保留当前编辑器和测试输入，返回才释放测试',async()=>{
   const {AgentsWorkspace}=await import('../src/components/agents/AgentsWorkspace.tsx');
   const builtin={id:'builtin-assistant',name:'内置助手',icon:'🤖',description:'',system_prompt:null,model_name:null,is_enabled:true,is_builtin:true,is_deleted:false,tools:[],delegation_enabled:false};
-  const createPreview=configuration=>({...configuration,model_name:'fixture-model',model_provider:'openai',approval_tools:[],goal_max_continuations:5});
+  const createPreview=configuration=>({...configuration,model_name:'fixture-model',model_provider:'openai',approval_tools:[]});
   let savedConfiguration=null,creates=0,defaultAgentId=builtin.id;
   const defaultChanges=[];
   const session={

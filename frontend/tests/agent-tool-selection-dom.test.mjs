@@ -14,7 +14,7 @@ afterEach(cleanup);
 const add={catalog:'runtime',id:'add',name:'add',display_name:'加法',kind:'native',tags:['计算'],unavailable_reason:null};
 const remote={catalog:'tool_library',id:'stable-id',name:'query_current',display_name:'资料查询',kind:'http',tags:['搜索'],unavailable_reason:null};
 const missingToolPreview={catalog:'tool_library',id:'deleted-id',name:'old_query',kind:null,tags:[],unavailable_reason:'工具已删除'};
-const assistant={id:'builtin-assistant',name:'内置助手',icon:'🤖',description:'',system_prompt:null,model_name:'fixture',model_provider:'openai',is_builtin:true,is_enabled:true,is_deleted:false,delegation_enabled:false,tools:[add,missingToolPreview],approval_tools:['write_file','bash'],goal_max_continuations:5};
+const assistant={id:'builtin-assistant',name:'内置助手',icon:'🤖',description:'',system_prompt:null,model_name:'fixture',model_provider:'openai',is_builtin:true,is_enabled:true,is_deleted:false,delegation_enabled:false,tools:[add,missingToolPreview],approval_tools:['write_file','bash']};
 
 test('选择工具只改变草稿，保留失效原因，可移除并保存稳定引用',async()=>{
   let configuration={...assistant,model_name:null};
