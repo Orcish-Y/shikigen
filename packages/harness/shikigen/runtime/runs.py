@@ -183,6 +183,9 @@ class RunService:
     thread_id: str,
     run_id: str,
     responses: dict[str, InterruptResponse] | dict[str, Any],
+    *,
+    run_configuration: AgentRunConfiguration | None = None,
+    expected_checkpoint_id: str | None = None,
   ) -> RunExecution:
     """接受当前全部审批响应；同 Run 在准确 checkpoint 上开启下一次执行。
 
@@ -198,7 +201,11 @@ class RunService:
       if previous is not None:
         await self.wait_run(previous)
       async with self._agent_service.coordinate_execution():
-        agent, required = await self.recovery.prepare_resume(run)
+        agent, required = await self.recovery.prepare_resume(
+          run,
+          run_configuration=run_configuration,
+          expected_checkpoint_id=expected_checkpoint_id,
+        )
         validate_responses(required, submission)
         accepted = await self._transitions.accept_approval_decisions(
           thread_id=thread_id, run_id=run_id, submission=submission

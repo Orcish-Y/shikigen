@@ -3,15 +3,24 @@
 import asyncio
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from dataclasses import dataclass
 from functools import partial
 from uuid import uuid4
 
 from langgraph.checkpoint.memory import InMemorySaver
 
 from shikigen.app_config import AppConfig
-from shikigen.contracts.agent_tests import AgentTestSend, AgentTestUnavailable
+from shikigen.contracts.agent_tests import (
+  AgentTestApprovalSubmission,
+  AgentTestSend,
+  AgentTestUnavailable,
+)
 from shikigen.contracts.agents import AgentRunConfiguration
-from shikigen.contracts.runs import StorageConflict
+from shikigen.contracts.runs import (
+  ApprovalConfigurationConflict,
+  RunNotFound,
+  StorageConflict,
+)
 from shikigen.core.agent import create_lead_agent
 from shikigen.core.execution import ExecutionRegistry, RunExecution
 from shikigen.persistence.agent_store import AgentStore
@@ -20,9 +29,16 @@ from shikigen.runtime.agents import AgentService
 from shikigen.runtime.lifecycle import ApplicationLifecycle
 from shikigen.runtime.run_events import RunEventIngestor
 from shikigen.runtime.run_execution import RunExecutionCoordinator
+from shikigen.runtime.run_observation import RunObservation
 from shikigen.runtime.run_transitions import RunTransitions
 from shikigen.runtime.runs import RunService
 from shikigen.tools.tool_library import ToolLibrary
+
+
+@dataclass(frozen=True, slots=True)
+class AgentTestRunConfiguration:
+  run_id: str
+  configuration: AgentRunConfiguration
 
 
 class AgentTestSession:
@@ -33,6 +49,7 @@ class AgentTestSession:
     self.lock = asyncio.Lock()
     self.is_closing = False
     self.close_task: asyncio.Task | None = None
+    self.run_configuration: AgentTestRunConfiguration | None = None
     self.checkpointer = InMemorySaver()
     executions = ExecutionRegistry()
     ingestor = RunEventIngestor(store, executions)
@@ -88,7 +105,7 @@ class AgentTestService:
     self._operations: set[asyncio.Task] = set()
 
   async def accept(self, operation):
-    """客户端断开不撤销已开始的创建、发送或结束。"""
+    """客户端断开不撤销已接收的测试操作。"""
     if self._is_closing:
       operation.close()
       raise StorageConflict("应用正在结束测试")
@@ -132,11 +149,45 @@ class AgentTestService:
     self, test_session_id: str, request: AgentTestSend
   ) -> RunExecution:
     async with self.borrow(test_session_id) as session:
-      return await session.runs.start_run(
+      run_configuration = AgentRunConfiguration.from_configuration(request.draft)
+      execution = await session.runs.start_run(
         session.thread_id,
         request.message,
-        run_configuration=AgentRunConfiguration.from_configuration(request.draft),
+        run_configuration=run_configuration,
       )
+      session.run_configuration = AgentTestRunConfiguration(
+        execution.run_id, run_configuration
+      )
+      return execution
+
+  async def resume_run(
+    self, test_session_id: str, run_id: str, submission: AgentTestApprovalSubmission
+  ) -> RunObservation:
+    resume_result = await self.accept(
+      self._resume_run(test_session_id, run_id, submission)
+    )
+    if isinstance(resume_result, RunExecution):
+      return RunObservation.from_execution(resume_result)
+    return resume_result
+
+  async def _resume_run(
+    self, test_session_id: str, run_id: str, submission: AgentTestApprovalSubmission
+  ) -> RunExecution | RunObservation:
+    async with self.borrow(test_session_id) as session:
+      run_configuration = session.run_configuration
+      if run_configuration is None or run_configuration.run_id != run_id:
+        raise RunNotFound("测试运行不存在或已结束")
+      try:
+        return await session.runs.resume_run(
+          session.thread_id,
+          run_id,
+          submission.responses,
+          run_configuration=run_configuration.configuration,
+          expected_checkpoint_id=submission.checkpoint_id,
+        )
+      except ApprovalConfigurationConflict:
+        run = await session.runs.get_run_snapshot(session.thread_id, run_id)
+        return await RunObservation.rebuild(run, store=session.store)
 
   async def close(self, test_session_id: str):
     session = self._sessions.get(test_session_id)

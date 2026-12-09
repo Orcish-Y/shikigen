@@ -25,7 +25,7 @@ export interface ApprovalTimeline {
   activeRunId:string | null; canVerify:boolean;
   canEdit:(identity:string) => boolean; canSubmit:(identity:string) => boolean;
   onChoose:(identity:string, interruptId:string, index:number, choice:Partial<ApprovalChoice>) => void;
-  onSubmit:(identity:string) => void; onVerify:() => void;
+  onSubmit:(identity:string) => void; onVerify?:() => void;
 }
 
 export interface ConversationActions { rememberReadingPosition:() => void; locateApproval:() => void }
@@ -169,7 +169,7 @@ export function Conversation({
         {approvalStatus && !hasCurrentCard && <section id="current-approval-status" data-reading-anchor={`approval:${approvalIdentity}`}
           tabIndex={-1} className="business-notice" aria-label="当前审批">
           <p role="status">{approvalStatus}</p>
-          {approvals && <button className="secondary-button" disabled={!approvals.canVerify} onClick={approvals.onVerify}>重新核实审批</button>}
+          {approvals?.onVerify && <button className="secondary-button" disabled={!approvals.canVerify} onClick={approvals.onVerify}>重新核实审批</button>}
           <button className="secondary-button" disabled={!canCancel} onClick={onCancel}>取消运行</button>
         </section>}
       </div>

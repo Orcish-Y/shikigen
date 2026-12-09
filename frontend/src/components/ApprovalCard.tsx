@@ -8,7 +8,7 @@ export function ApprovalCard({record, draft, isCurrent, canEdit, canSubmit, canC
   canSubmit:boolean; canCancel:boolean; isPending:boolean; isAccepted:boolean; hasEnded:boolean;
   canVerify:boolean; isActiveRun:boolean;
   onChoose:(identity:string, interruptId:string, index:number, choice:Partial<ApprovalChoice>) => void;
-  onSubmit:(identity:string) => void; onCancel:() => void; onVerify:() => void;
+  onSubmit:(identity:string) => void; onCancel:() => void; onVerify?:() => void;
   onView:(view:ContentView) => void;
 }) {
   const requestModel = parseApproval(record.request);
@@ -68,17 +68,17 @@ export function ApprovalCard({record, draft, isCurrent, canEdit, canSubmit, canC
     </section>)}
     {!record.resolution && !hasEnded && <footer className="approval-footer">
       <p role="status">{isPending ? '提交中…，暂时不能编辑或取消' : isAccepted ? '已确认接收，等待服务端实际处理记录'
-        : requestModel.issue ? '本组只读，请核实或取消运行' : !canEdit ? '正在核实审批，当前只读'
+        : !onVerify && !canEdit ? '当前审批不可提交' : requestModel.issue ? '本组只读，请核实或取消运行' : !canEdit ? '正在核实审批，当前只读'
         : canSubmit ? '全部动作已选择，核对后提交' : '请逐项选择所有动作后统一提交'}</p>
       <div className="approval-actions">
         <button className="primary-button" disabled={!canSubmit} onClick={()=>onSubmit(record.identity)}>提交决策</button>
         <button className="secondary-button" disabled={!canCancel} onClick={onCancel}>取消运行</button>
-        {!canEdit && !isPending && !isAccepted && <button className="secondary-button" disabled={!canVerify} onClick={onVerify}>重新核实审批</button>}
+        {onVerify && !canEdit && !isPending && !isAccepted && <button className="secondary-button" disabled={!canVerify} onClick={onVerify}>重新核实审批</button>}
       </div>
     </footer>}
     {!record.resolution && hasEnded && <footer className="approval-footer">
       <p>尚未读取服务端审批处理记录；本请求已停止操作。</p>
-      {isActiveRun && <button className="secondary-button" disabled={!canVerify} onClick={onVerify}>读取审批记录</button>}
+      {onVerify && isActiveRun && <button className="secondary-button" disabled={!canVerify} onClick={onVerify}>读取审批记录</button>}
     </footer>}
   </section>;
 }

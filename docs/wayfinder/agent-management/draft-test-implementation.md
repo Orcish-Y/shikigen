@@ -1,6 +1,6 @@
 # 草稿临时多轮测试实现记录
 
-更新日期：2026-12-08。对应[第 09 票](../../../.scratch/agent-management/issues/09-draft-multiturn-test.md)，设计背景见[系统分析与开发设计](draft-test-development.md)。本轮范围为无工具且关闭委派的草稿测试；工具与审批属于第 10 票，宿主窗口和失联回收属于第 11 票。
+更新日期：2026-12-08。对应[第 09 票](../../../.scratch/agent-management/issues/09-draft-multiturn-test.md)，设计背景见[系统分析与开发设计](draft-test-development.md)。本文记录第 09 票的无工具草稿测试，工具和审批的接入见[第 10 票实现说明](draft-test-tools-development.md)，宿主窗口和失联回收由第 11 票接续。
 
 ## 当前行为
 

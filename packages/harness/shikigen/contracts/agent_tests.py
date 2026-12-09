@@ -1,8 +1,10 @@
 """编辑器临时测试请求，不包含正式存储和模型连接配置。"""
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from shikigen.contracts.agents import AgentConfigurationDraft
+from shikigen.contracts.events import ApprovalSubmission
+from shikigen.contracts.messages import Identity
 
 
 class AgentTestSend(BaseModel):
@@ -10,13 +12,16 @@ class AgentTestSend(BaseModel):
   message: str = Field(min_length=1)
   draft: AgentConfigurationDraft
 
-  @model_validator(mode="after")
-  def require_supported_draft(self):
-    if not self.message.strip():
+  @field_validator("message")
+  @classmethod
+  def require_message_text(cls, message: str) -> str:
+    if not message.strip():
       raise ValueError("消息不能为空白")
-    if self.draft.tools or self.draft.delegation_enabled:
-      raise ValueError("当前草稿测试仅支持无工具且关闭委派的配置")
-    return self
+    return message
+
+
+class AgentTestApprovalSubmission(ApprovalSubmission):
+  checkpoint_id: Identity
 
 
 class AgentTestUnavailable(ValueError):

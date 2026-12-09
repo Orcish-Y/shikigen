@@ -1,8 +1,10 @@
 """草稿测试私有寻址，运行事实和 SSE 沿用聊天契约。"""
 
-from fastapi import APIRouter, Request, Response
+from fastapi import APIRouter, HTTPException, Request, Response
 from fastapi.responses import StreamingResponse
-from shikigen.contracts.agent_tests import AgentTestSend
+from shikigen.contracts.agent_tests import AgentTestApprovalSubmission, AgentTestSend
+from shikigen.contracts.agents import AgentConfigurationUnavailable
+from shikigen.contracts.runs import InvalidApprovalResponse, InvalidRunState
 from shikigen.runtime.run_observation import RunObservation
 from starlette.datastructures import MutableHeaders
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
@@ -55,6 +57,29 @@ async def send_test(
   return ObservationResponse(RunObservation.from_execution(execution))
 
 
+@router.post("/{test_session_id}/runs/{run_id}/approval-decisions")
+async def submit_test_approval(
+  test_session_id: str,
+  run_id: str,
+  body: AgentTestApprovalSubmission,
+  request: Request,
+) -> StreamingResponse:
+  tests = request.app.state.runtime.agent_tests
+  try:
+    observation = await tests.resume_run(test_session_id, run_id, body)
+  except InvalidApprovalResponse as error:
+    raise HTTPException(422, str(error)) from error
+  except AgentConfigurationUnavailable as error:
+    raise HTTPException(
+      503,
+      detail={"code": "approval_configuration_unavailable", "message": str(error)},
+      headers={"Retry-After": "1"},
+    ) from error
+  except InvalidRunState as error:
+    raise HTTPException(503, str(error), headers={"Retry-After": "1"}) from error
+  return ObservationResponse(observation)
+
+
 @router.post("/{test_session_id}/runs/{run_id}/cancel")
 async def cancel_test(test_session_id: str, run_id: str, request: Request):
   tests = request.app.state.runtime.agent_tests
@@ -63,7 +88,11 @@ async def cancel_test(test_session_id: str, run_id: str, request: Request):
     async with tests.borrow(test_session_id) as session:
       return await session.runs.cancel_run(session.thread_id, run_id)
 
-  return {"data": project_test_run(await tests.accept(cancel()))}
+  try:
+    run = await tests.accept(cancel())
+  except InvalidRunState as error:
+    raise HTTPException(503, str(error), headers={"Retry-After": "1"}) from error
+  return {"data": project_test_run(run)}
 
 
 @router.delete("/{test_session_id}", status_code=204)

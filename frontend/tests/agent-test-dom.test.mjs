@@ -5,11 +5,156 @@ const browser=new JSDOM('<!doctype html><html><body></body></html>',{url:'http:/
 for(const name of ['window','document','navigator','HTMLElement','Element','Node','Text','MutationObserver','Event','KeyboardEvent','MouseEvent'])Object.defineProperty(globalThis,name,{configurable:true,value:name==='window'?browser.window:browser.window[name]});
 globalThis.ResizeObserver=class{observe(){} disconnect(){}};
 globalThis.getComputedStyle=browser.window.getComputedStyle.bind(browser.window);
+browser.window.HTMLDialogElement.prototype.showModal=function(){this.setAttribute('open','');};
+browser.window.HTMLDialogElement.prototype.close=function(){this.removeAttribute('open');};
 globalThis.IS_REACT_ACT_ENVIRONMENT=true;
 const React=await import('react');
-const {render,cleanup,screen,fireEvent,waitFor}=await import('@testing-library/react');
+const {render,cleanup,screen,fireEvent,waitFor,within}=await import('@testing-library/react');
 const {AgentTestDrawer}=await import('../src/components/agents/AgentTestDrawer.tsx');
+const {BackendRequestError}=await import('../src/backend-client.ts');
 afterEach(cleanup);
+
+function testApprovalFixture(){
+  const run={thread_id:'thread',run_id:'run',status:'running'};
+  const checkpoint={configurable:{thread_id:'thread',checkpoint_ns:'',checkpoint_id:'checkpoint'}};
+  const request={status:'required',checkpoint,interrupts:[{
+    id:'interrupt',namespace:'child',value:{
+      action_requests:[{name:'write_file',args:{path:'report.txt'},description:'子智能体 general · 写报告'}],
+      review_configs:[{action_name:'write_file',allowed_decisions:['approve','reject']}],
+    },
+  }]};
+  function streamApproval(_testId,_threadId,_draft,receiveFrame){
+    receiveFrame({event:'metadata',data:run});
+    receiveFrame({event:'event',data:{seq:1,created_at:'2026-12-08T01:00:00Z',category:'approval',event_type:'required',payload:request}});
+    receiveFrame({event:'metadata',data:{...run,status:'interrupted'}});
+  }
+  return {run,checkpoint,streamApproval};
+}
+
+test('草稿工具审批复用聊天卡片并直接接收提交后的事件流',async()=>{
+  const {run,checkpoint,streamApproval}=testApprovalFixture();
+  const submissions=[];
+  const session={
+    createAgentTest:async()=>({test_session_id:'test',thread_id:'thread'}),
+    sendAgentTest:async(...args)=>{streamApproval(...args);throw new TypeError('connection lost after pause');},
+    submitAgentTestApproval:async(testId,threadId,runId,submission,receiveFrame)=>{
+      submissions.push({testId,threadId,runId,submission});
+      receiveFrame({event:'metadata',data:run});
+      receiveFrame({event:'event',data:{seq:2,created_at:'2026-12-08T01:00:01Z',category:'approval',event_type:'resolved',payload:{status:'resolved',checkpoint,responses:submission.responses}}});
+      receiveFrame({event:'event',data:{seq:3,created_at:'2026-12-08T01:00:02Z',category:'message',event_type:'created',payload:{message_id:'reply',type:'ai',tool_calls:[],content:'已收到拒绝'}}});
+      receiveFrame({event:'metadata',data:{...run,status:'completed'}});
+    },
+    closeAgentTest:async()=>{},
+  };
+  render(React.createElement(AgentTestDrawer,{session,draft:{name:'草稿助手',tools:[{catalog:'runtime',id:'write_file',name:'write_file'}],delegation_enabled:true},onBindClose:()=>{}}));
+  fireEvent.click(screen.getByRole('button',{name:'打开智能体测试'}));
+  fireEvent.change(screen.getByRole('textbox',{name:'消息草稿'}),{target:{value:'创建报告'}});
+  fireEvent.click(screen.getByRole('button',{name:'发送'}));
+  let card=await screen.findByRole('region',{name:'工具审批'});
+  fireEvent.click(within(card).getByRole('radio',{name:'拒绝'}));
+  fireEvent.change(within(card).getByRole('textbox',{name:'拒绝原因（可选）'}),{target:{value:'保留原文件'}});
+  const parameters=within(card).getByText('查看参数').closest('details');
+  parameters.open=true;
+  fireEvent.click(within(parameters).getByRole('button',{name:'查看完整内容'}));
+  assert.match(screen.getByLabelText('write_file · 完整参数').textContent,/report\.txt/);
+  fireEvent.click(screen.getByRole('button',{name:'返回测试对话'}));
+  fireEvent.click(screen.getByRole('button',{name:'收起测试'}));
+  fireEvent.click(screen.getByRole('button',{name:'打开智能体测试'}));
+  card=screen.getByRole('region',{name:'工具审批'});
+  assert.equal(within(card).getByRole('textbox',{name:'拒绝原因（可选）'}).value,'保留原文件');
+  fireEvent.click(within(card).getByRole('button',{name:'提交决策'}));
+  await screen.findByText('已收到拒绝');
+  assert.deepEqual(submissions,[{testId:'test',threadId:'thread',runId:'run',submission:{
+    checkpoint_id:'checkpoint',responses:{interrupt:{decisions:[{type:'reject',message:'保留原文件'}]}},
+  }}]);
+});
+
+test('明确拒绝后可继续审批，响应断开后只能停止或清空',async()=>{
+  const {run,streamApproval}=testApprovalFixture();
+  let submissionCount=0;
+  let finishCancellation;
+  const session={
+    createAgentTest:async()=>({test_session_id:'test',thread_id:'thread'}),
+    sendAgentTest:async(...args)=>streamApproval(...args),
+    submitAgentTestApproval:async()=>{
+      if(submissionCount++===0)throw new BackendRequestError(503,JSON.stringify({detail:{code:'approval_configuration_unavailable',message:'工具库暂不可读'}}),'1');
+      throw new TypeError('connection lost');
+    },
+    cancelAgentTest:async(testId,threadId,runId)=>{
+      assert.deepEqual([testId,threadId,runId],['test','thread','run']);
+      await new Promise(resolve=>finishCancellation=resolve);
+      return {...run,status:'cancelled'};
+    },
+    closeAgentTest:async()=>{},
+  };
+  render(React.createElement(AgentTestDrawer,{session,draft:{name:'草稿助手',tools:[],delegation_enabled:true},onBindClose:()=>{}}));
+  fireEvent.click(screen.getByRole('button',{name:'打开智能体测试'}));
+  fireEvent.change(screen.getByRole('textbox',{name:'消息草稿'}),{target:{value:'创建报告'}});
+  fireEvent.click(screen.getByRole('button',{name:'发送'}));
+  const card=await screen.findByRole('region',{name:'工具审批'});
+  fireEvent.click(within(card).getByRole('radio',{name:'批准'}));
+  fireEvent.click(within(card).getByRole('button',{name:'提交决策'}));
+  await screen.findByRole('alert');
+  assert.equal(within(card).getByRole('radio',{name:'批准'}).checked,true);
+  assert.equal(within(card).getByRole('button',{name:'提交决策'}).disabled,false);
+  fireEvent.click(within(card).getByRole('button',{name:'提交决策'}));
+  await screen.findByText('结果未确认');
+  assert.equal(within(card).getByRole('button',{name:'提交决策'}).disabled,true);
+  assert.equal(within(card).queryByRole('button',{name:'重新核实审批'}),null);
+  fireEvent.click(within(card).getByRole('button',{name:'取消运行'}));
+  await screen.findByText('正在停止测试…');
+  await React.act(async()=>finishCancellation());
+  await screen.findByText('运行已结束，审批不可操作');
+  assert.equal(submissionCount,2);
+});
+
+test('停止回包丢失后，收到原发送流的取消终态即可继续测试',async()=>{
+  const run={thread_id:'thread',run_id:'run',status:'running'};
+  let finishStream;
+  const session={
+    createAgentTest:async()=>({test_session_id:'test',thread_id:'thread'}),
+    sendAgentTest:async(_testId,_threadId,_draft,receiveFrame)=>{
+      receiveFrame({event:'metadata',data:run});
+      await new Promise(resolve=>finishStream=resolve);
+      receiveFrame({event:'metadata',data:{...run,status:'cancelled'}});
+    },
+    cancelAgentTest:async()=>{throw new TypeError('stop response lost');},
+    closeAgentTest:async()=>{},
+  };
+  render(React.createElement(AgentTestDrawer,{session,draft:{name:'草稿助手',tools:[],delegation_enabled:false},onBindClose:()=>{}}));
+  fireEvent.click(screen.getByRole('button',{name:'打开智能体测试'}));
+  const input=screen.getByRole('textbox',{name:'消息草稿'});
+  fireEvent.change(input,{target:{value:'启动运行'}});
+  fireEvent.click(screen.getByRole('button',{name:'发送'}));
+  fireEvent.click(await screen.findByRole('button',{name:'取消运行'}));
+  await screen.findByText('结果未确认');
+  await React.act(async()=>finishStream());
+  await screen.findByText('已取消');
+  fireEvent.change(input,{target:{value:'下一轮'}});
+  assert.equal(screen.getByRole('button',{name:'发送'}).disabled,false);
+  assert.equal(screen.queryByText('结果未确认'),null);
+});
+
+test('发送首帧丢失时保留输入，清空前禁止再次发送',async()=>{
+  let sends=0;
+  const session={
+    createAgentTest:async()=>({test_session_id:'test',thread_id:'thread'}),
+    sendAgentTest:async()=>{sends++;throw new TypeError('first frame lost');},
+    closeAgentTest:async()=>{},
+  };
+  render(React.createElement(AgentTestDrawer,{session,draft:{name:'草稿助手',tools:[],delegation_enabled:false},onBindClose:()=>{}}));
+  fireEvent.click(screen.getByRole('button',{name:'打开智能体测试'}));
+  const input=screen.getByRole('textbox',{name:'消息草稿'});
+  fireEvent.change(input,{target:{value:'写一份报告'}});
+  fireEvent.click(screen.getByRole('button',{name:'发送'}));
+  await screen.findByText('结果未确认');
+  assert.equal(input.value,'写一份报告');
+  assert.equal(screen.getByRole('button',{name:'发送'}).disabled,true);
+  assert.equal(sends,1);
+  fireEvent.click(screen.getByRole('button',{name:'清空并重新测试'}));
+  await waitFor(()=>assert.equal(input.value,''));
+  assert.equal(screen.queryByText('结果未确认'),null);
+});
 
 test('测试抽屉共用输入，收起和 Esc 保留草稿，清空先等待后端释放',async()=>{
   let closed=false,releaseCloseFn;
@@ -196,6 +341,7 @@ test('新建保存后保留当前编辑器和测试输入，返回才释放测�
   const defaultChanges=[];
   const session={
     listAgents:async()=>({data:[createPreview(builtin),...(savedConfiguration?[createPreview(savedConfiguration)]:[])],default_agent_id:defaultAgentId,version:'v1'}),
+    listTools:async()=>({data:[],unavailable_reason:null}),
     getAgent:async id=>({configuration:id===builtin.id?builtin:savedConfiguration,version:'v1',global_model_name:'fixture-model',data:createPreview(id===builtin.id?builtin:savedConfiguration)}),
     createAgent:async request=>{creates++;savedConfiguration={...builtin,...request.configuration,id:'saved',is_builtin:false};return {agent_id:'saved'};},
     saveAgent:async()=>{throw new Error('无需再次保存');},
@@ -207,6 +353,18 @@ test('新建保存后保留当前编辑器和测试输入，返回才释放测�
   await screen.findByRole('textbox',{name:'名称'});
   fireEvent.click(screen.getByRole('button',{name:'打开智能体测试'}));
   fireEvent.change(screen.getByRole('textbox',{name:'消息草稿'}),{target:{value:'保存期间保留'}});
+  fireEvent.click(screen.getByRole('button',{name:'选择工具'}));
+  await screen.findByRole('dialog',{name:'选择工具'});
+  assert.equal(screen.queryByRole('complementary',{name:'智能体草稿测试'}),null);
+  fireEvent.click(screen.getByRole('button',{name:'完成选择'}));
+  fireEvent.click(screen.getByRole('button',{name:'打开智能体测试'}));
+  assert.equal(screen.getByRole('textbox',{name:'消息草稿'}).value,'保存期间保留');
+  fireEvent.change(screen.getByRole('textbox',{name:'名称'}),{target:{value:'新智能体（测试草稿）'}});
+  fireEvent.click(screen.getByRole('button',{name:'取消新建'}));
+  await screen.findByRole('dialog',{name:'未保存的智能体配置'});
+  assert.equal(screen.queryByRole('complementary',{name:'智能体草稿测试'}),null);
+  fireEvent.click(screen.getByRole('button',{name:'继续编辑'}));
+  fireEvent.click(screen.getByRole('button',{name:'打开智能体测试'}));
   fireEvent.click(screen.getByRole('button',{name:'保存智能体'}));
   await screen.findByText('智能体已保存。');
   assert.ok(screen.getByRole('region',{name:'智能体编辑器'}));
@@ -216,6 +374,6 @@ test('新建保存后保留当前编辑器和测试输入，返回才释放测�
   await waitFor(()=>assert.deepEqual(defaultChanges,['saved']));
   await screen.findByText('已设置默认智能体。');
   fireEvent.click(screen.getByRole('button',{name:'返回预览'}));
-  await screen.findByRole('heading',{name:'新智能体',level:1});
+  await screen.findByRole('heading',{name:'新智能体（测试草稿）',level:1});
   assert.equal(screen.queryByRole('region',{name:'智能体编辑器'}),null);
 });

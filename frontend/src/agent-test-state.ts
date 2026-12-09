@@ -1,9 +1,18 @@
 import type {AgentConfigurationDraft} from './agent-management';
-import type {BackendSession,AgentTestIdentity} from './backend-client';
+import {BackendRequestError,type BackendSession,type AgentTestIdentity,type RunFrame} from './backend-client';
+import {buildApprovalResponses,createApprovalDraft,createApprovalIdentity,parseApproval,updateApprovalChoice,type ApprovalChoice,type ApprovalDraft} from './approval-decisions';
 import {RunProjection,terminalRun} from './run-projection';
 import {RunStream} from './run-stream';
 
-export type AgentTestClient=Pick<BackendSession,'createAgentTest'|'sendAgentTest'|'cancelAgentTest'|'closeAgentTest'>;
+export type AgentTestClient=Pick<BackendSession,'createAgentTest'|'sendAgentTest'|'submitAgentTestApproval'|'cancelAgentTest'|'closeAgentTest'>;
+
+function isKnownRejection(failure:unknown) {
+  if(!(failure instanceof BackendRequestError))return false;
+  if(failure.status<500)return failure.status!==409;
+  if(failure.status!==503)return false;
+  try {return JSON.parse(failure.detail)?.detail?.code==='approval_configuration_unavailable';}
+  catch {return false;}
+}
 
 /** 单个编辑器的临时测试所有者；不访问前端持久存储或正式会话列表。 */
 export class AgentTestController {
@@ -11,25 +20,85 @@ export class AgentTestController {
   private listeners=new Set<()=>void>();
   private test:AgentTestIdentity|null=null;
   private creationTask:Promise<AgentTestIdentity>|null=null;
-  private sendController:AbortController|null=null;
+  private streamController:AbortController|null=null;
   private closeTask:Promise<void>|null=null;
   private inputVersion=0;
-  private snapshot={...this.projection.snapshot(),input:'',sending:false,closing:false,cancelling:false,error:null as string|null,lastDraft:null as string|null,acceptedSendId:null as string|null};
+  private snapshot={...this.projection.snapshot(),input:'',sending:false,closing:false,cancelling:false,
+    isApproving:false,isResultUnknown:false,approvalDraft:null as ApprovalDraft|null,acceptedApprovalIdentity:null as string|null,
+    error:null as string|null,lastDraft:null as string|null,acceptedSendId:null as string|null};
   constructor(private session:Partial<AgentTestClient>){}
   subscribe=(listener:()=>void)=>{this.listeners.add(listener);return()=>{this.listeners.delete(listener);};};
   getSnapshot=()=>this.snapshot;
   private publish(update:Partial<typeof this.snapshot>={}) {
-    this.snapshot={...this.snapshot,...this.projection.snapshot(),...update};
+    const projection=this.projection.snapshot();
+    const run=projection.run;
+    const approval=run?.status==='interrupted' ? this.projection.approval(projection.events[run.run_id]??[],true) : null;
+    const draft=update.approvalDraft??this.snapshot.approvalDraft;
+    const approvalDraft=run&&approval ? (
+      draft?.identity===createApprovalIdentity(run.run_id,approval.request.payload) ? draft : createApprovalDraft(run.run_id,approval.request.payload)
+    ) : null;
+    this.snapshot={...this.snapshot,...projection,...update,approvalDraft};
     this.listeners.forEach(listener=>listener());
   }
   updateInput=(input:string)=>{this.inputVersion++;this.publish({input});};
-  canSend=()=>!this.sendController&&!this.snapshot.closing&&!this.snapshot.cancelling&&(!this.snapshot.run||terminalRun(this.snapshot.run));
+  canSend=()=>!this.streamController&&!this.snapshot.closing&&!this.snapshot.cancelling&&!this.snapshot.isResultUnknown
+    &&(!this.snapshot.run||terminalRun(this.snapshot.run));
+  canCancel=()=>Boolean(this.session.cancelAgentTest&&this.snapshot.run&&!terminalRun(this.snapshot.run)
+    &&!this.snapshot.closing&&!this.snapshot.cancelling&&!this.snapshot.isApproving);
+  canEditApproval=(identity:string)=>{
+    const draft=this.snapshot.approvalDraft;
+    return Boolean(this.session.submitAgentTestApproval&&draft?.identity===identity&&!this.streamController
+      &&!this.snapshot.closing&&!this.snapshot.cancelling&&!this.snapshot.isResultUnknown&&!parseApproval(draft.request).issue);
+  };
+  canSubmitApproval=(identity:string)=>this.canEditApproval(identity)&&Boolean(buildApprovalResponses(this.snapshot.approvalDraft!));
+  chooseApproval=(identity:string,interruptId:string,index:number,choice:Partial<ApprovalChoice>)=>{
+    if(this.canEditApproval(identity))this.publish({approvalDraft:updateApprovalChoice(this.snapshot.approvalDraft!,interruptId,index,choice)});
+  };
+
+  private receiveFrame(stream:RunStream,frame:RunFrame,onAccepted:()=>Partial<typeof this.snapshot>) {
+    if(frame.event==='metadata'&&frame.data.usage&&frame.data.usage_pending===undefined){
+      frame={...frame,data:{...frame.data,usage_pending:false}};
+    }
+    const isFirstMetadata=stream.receive(frame);
+    const run=this.projection.run;
+    if(run&&frame.event==='event'&&frame.data.category==='lifecycle'&&frame.data.payload.status==='error'){
+      const {message,error_code}=frame.data.payload;
+      this.projection.metadata({...run,error:message,error_code});
+    }
+    const update=isFirstMetadata?onAccepted():{};
+    if(run&&terminalRun(run)&&this.snapshot.isResultUnknown){
+      update.isResultUnknown=false;
+      update.error=null;
+    }
+    this.publish(update);
+  }
+  private requireRunResult(stream:RunStream) {
+    if(!stream.finish()||(this.snapshot.run?.status==='interrupted'&&!this.snapshot.approvalDraft)){
+      throw new Error('测试未收到完整运行结果');
+    }
+  }
+  private reportStreamFailure(stream:RunStream,failure:unknown,label:string,isRequestSent:boolean) {
+    const run=this.projection.run;
+    const hasRunResult=run&&run.run_id===stream.runId&&(terminalRun(run)
+      || run.status==='interrupted'&&this.snapshot.approvalDraft?.runId===run.run_id);
+    if(hasRunResult&&failure instanceof TypeError)return;
+    const isResultUnknown=isRequestSent&&!hasRunResult&&!isKnownRejection(failure);
+    this.publish({isResultUnknown,error:`${label}${isResultUnknown?'结果未确认':'失败'}：${String(failure)}`});
+  }
+  private endStream(controller:AbortController) {
+    if(this.streamController!==controller)return;
+    this.streamController=null;
+    const run=this.projection.run;
+    this.publish({sending:false,isApproving:false,cancelling:this.snapshot.cancelling&&!(run&&terminalRun(run))});
+  }
+
   send=async(draft:AgentConfigurationDraft)=>{
     if(!this.canSend()||!this.snapshot.input.trim())return;
     const sendRequest={message:this.snapshot.input,draft:structuredClone(draft)};
     const submittedVersion=this.inputVersion;
-    const controller=this.sendController=new AbortController();
+    const controller=this.streamController=new AbortController();
     const stream=new RunStream(this.projection);
+    let isRequestSent=false;
     this.publish({sending:true,error:null});
     try {
       if(!this.session.createAgentTest||!this.session.sendAgentTest)throw new Error('当前连接不支持草稿测试');
@@ -40,37 +109,44 @@ export class AgentTestController {
       }
       if(controller.signal.aborted||this.snapshot.closing)return;
       const test=this.test;
+      isRequestSent=true;
       await this.session.sendAgentTest(test.test_session_id,test.thread_id,sendRequest,frame=>{
         if(controller.signal.aborted)return;
-        // 草稿测试每轮只执行一次，带用量的后续帧来自这次执行的结算。
-        if(frame.event==='metadata'&&frame.data.usage&&frame.data.usage_pending===undefined){
-          frame={...frame,data:{...frame.data,usage_pending:false}};
-        }
-        const isFirstMetadata=stream.receive(frame);
-        const run=this.projection.run;
-        if(run&&frame.event==='event'&&frame.data.category==='lifecycle'&&frame.data.payload.status==='error'){
-          const {message,error_code}=frame.data.payload;
-          this.projection.metadata({...run,error:message,error_code});
-        }
-        this.publish(isFirstMetadata?{
-          sending:false,lastDraft:JSON.stringify(sendRequest.draft),acceptedSendId:stream.runId,
+        this.receiveFrame(stream,frame,()=>({
+          sending:false,lastDraft:JSON.stringify(sendRequest.draft),acceptedSendId:stream.runId,acceptedApprovalIdentity:null,
           ...(this.inputVersion===submittedVersion?{input:''}:{}),
-        }:{});
+        }));
       },controller.signal);
-      if(!controller.signal.aborted&&!stream.finish())throw new Error('测试未收到运行结果');
+      if(!controller.signal.aborted)this.requireRunResult(stream);
     } catch(failure) {
-      if(!controller.signal.aborted)this.publish({error:`测试发送失败：${String(failure)}`});
+      if(!controller.signal.aborted)this.reportStreamFailure(stream,failure,'测试发送',isRequestSent);
     } finally {
-      if(this.sendController===controller){
-        this.sendController=null;
-        const run=this.projection.run;
-        this.publish({sending:false,cancelling:this.snapshot.cancelling&&!(run&&terminalRun(run))});
-      }
+      this.endStream(controller);
+    }
+  };
+  submitApproval=async(identity:string)=>{
+    if(!this.canSubmitApproval(identity)||!this.test||!this.session.submitAgentTestApproval)return;
+    const test=this.test;
+    const draft=this.snapshot.approvalDraft!;
+    const submission={checkpoint_id:draft.request.checkpoint.configurable.checkpoint_id,responses:buildApprovalResponses(draft)!};
+    const controller=this.streamController=new AbortController();
+    const stream=new RunStream(this.projection,draft.runId);
+    this.publish({isApproving:true,error:null});
+    try {
+      await this.session.submitAgentTestApproval(test.test_session_id,test.thread_id,draft.runId,submission,frame=>{
+        if(controller.signal.aborted)return;
+        this.receiveFrame(stream,frame,()=>({isApproving:false,acceptedApprovalIdentity:identity}));
+      },controller.signal);
+      if(!controller.signal.aborted)this.requireRunResult(stream);
+    } catch(failure) {
+      if(!controller.signal.aborted)this.reportStreamFailure(stream,failure,'审批提交',true);
+    } finally {
+      this.endStream(controller);
     }
   };
   cancel=async()=>{
     const test=this.test,run=this.snapshot.run;
-    if(!test||!run||terminalRun(run)||this.snapshot.cancelling||this.snapshot.closing)return;
+    if(!test||!run||!this.canCancel())return;
     const isCurrentCancellation=()=>this.test===test&&this.snapshot.run?.run_id===run.run_id&&this.snapshot.cancelling;
     this.publish({cancelling:true,error:null});
     try {
@@ -78,8 +154,13 @@ export class AgentTestController {
       if(!isCurrentCancellation())return;
       if(!terminalRun(snapshot))throw new Error('取消尚未终结');
       this.projection.metadata(snapshot);
-      this.publish({cancelling:false});
-    } catch(failure){if(isCurrentCancellation())this.publish({cancelling:false,error:`取消测试失败：${String(failure)}`});}
+      this.publish({cancelling:false,isResultUnknown:false,error:null});
+    } catch(failure){
+      if(!isCurrentCancellation())return;
+      const isCancellationUnknown=!isKnownRejection(failure);
+      this.publish({cancelling:false,isResultUnknown:this.snapshot.isResultUnknown||isCancellationUnknown,
+        error:`${isCancellationUnknown?'停止结果未确认':'取消测试失败'}：${String(failure)}`});
+    }
   };
   close=():Promise<void>=>{
     if(this.closeTask)return this.closeTask;
@@ -88,11 +169,12 @@ export class AgentTestController {
       // 已发出的创建可能还未返回 ID。等这次请求完成后关闭它。
       const test=this.test??await this.creationTask?.catch(()=>null);
       if(test)await this.session.closeAgentTest!(test.test_session_id);
-      this.sendController?.abort();
-      this.sendController=null;
+      this.streamController?.abort();
+      this.streamController=null;
       this.test=null;
       this.projection=new RunProjection();
-      this.publish({input:'',sending:false,closing:false,cancelling:false,lastDraft:null,acceptedSendId:null});
+      this.publish({input:'',sending:false,closing:false,cancelling:false,isApproving:false,isResultUnknown:false,
+        acceptedApprovalIdentity:null,lastDraft:null,acceptedSendId:null,error:null});
     })().catch(failure=>{this.publish({closing:false,error:`结束测试失败：${String(failure)}`});throw failure;}).finally(()=>{this.closeTask=null;});
     return this.closeTask;
   };

@@ -131,6 +131,7 @@ export type RunFrame =
 
 export interface AgentTestIdentity {test_session_id:string; thread_id:string}
 export interface AgentTestSendRequest {message:string; draft:AgentConfigurationDraft}
+export interface AgentTestApprovalSubmission {checkpoint_id:string; responses:ApprovalResponses}
 
 /** One address lease. Retained callers can never use it after the host revokes it. */
 export class BackendSession {
@@ -176,6 +177,9 @@ export class BackendSession {
   }
   sendAgentTest(testSessionId:string,threadId:string,request:AgentTestSendRequest,receiveFrame:(frame:RunFrame)=>void,signal?:AbortSignal) {
     return this.sendRun(`/api/agent-tests/${encodeURIComponent(testSessionId)}/stream`,threadId,request,receiveFrame,signal);
+  }
+  submitAgentTestApproval(testSessionId:string,threadId:string,runId:string,submission:AgentTestApprovalSubmission,receiveFrame:(frame:RunFrame)=>void,signal?:AbortSignal) {
+    return this.submitRunApproval(`/api/agent-tests/${encodeURIComponent(testSessionId)}/runs/${encodeURIComponent(runId)}/approval-decisions`,threadId,runId,submission,receiveFrame,signal);
   }
   async cancelAgentTest(testSessionId:string,threadId:string,runId:string):Promise<Run> {
     const {data:run}=await this.json<{data:Run}>(`/api/agent-tests/${encodeURIComponent(testSessionId)}/runs/${encodeURIComponent(runId)}/cancel`,{method:'POST'});
@@ -496,8 +500,12 @@ export class BackendSession {
   }
 
   submitApproval(threadId:string, runId:string, responses:ApprovalResponses, receiveFrame:(frame:RunFrame) => void, signal?:AbortSignal) {
-    return this.stream(`/api/threads/${encodeURIComponent(threadId)}/runs/${encodeURIComponent(runId)}/approval-decisions`, {
-      method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({responses}),
+    return this.submitRunApproval(`/api/threads/${encodeURIComponent(threadId)}/runs/${encodeURIComponent(runId)}/approval-decisions`,threadId,runId,{responses},receiveFrame,signal);
+  }
+
+  private submitRunApproval(path:string, threadId:string, runId:string, submission:{responses:ApprovalResponses}, receiveFrame:(frame:RunFrame) => void, signal?:AbortSignal) {
+    return this.stream(path, {
+      method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(submission),
     }, this.createRunFrameReceiver(threadId, receiveFrame, runId), signal);
   }
 

@@ -18,6 +18,7 @@ from shikigen.contracts.agents import (
 )
 from shikigen.contracts.events import ApprovalRequired
 from shikigen.contracts.runs import (
+  ApprovalConfigurationConflict,
   ApprovalConflict,
   InvalidRunState,
   QueryUnavailable,
@@ -164,16 +165,26 @@ class RunRecoveryCoordinator:
     run: RunSnapshot,
     *,
     purpose: Literal["configuration", "continuation"] = "continuation",
+    run_configuration: AgentRunConfiguration | None = None,
+    expected_checkpoint_id: str | None = None,
   ) -> tuple[Any, ApprovalRequired]:
     """一次读取、一次装配；共享启动检查与审批接收的兼容性规则。"""
     required = None
     try:
       required = await self._read_pending_approval(run)
-      agent_id = await self._store.get_thread_agent_id(run["thread_id"])
-      if agent_id is None:
-        raise AgentUnavailable("会话尚未关联智能体，无法装配执行")
-      configuration = await self._agent_service.resolve_agent(agent_id, purpose=purpose)
-      run_configuration = AgentRunConfiguration.from_configuration(configuration)
+      if (
+        expected_checkpoint_id is not None
+        and required.checkpoint.configurable.checkpoint_id != expected_checkpoint_id
+      ):
+        raise ApprovalConflict("审批请求已变化，无法提交这组决策")
+      if run_configuration is None:
+        agent_id = await self._store.get_thread_agent_id(run["thread_id"])
+        if agent_id is None:
+          raise AgentUnavailable("会话尚未关联智能体，无法装配执行")
+        configuration = await self._agent_service.resolve_agent(
+          agent_id, purpose=purpose
+        )
+        run_configuration = AgentRunConfiguration.from_configuration(configuration)
       assembly = await self._agent_service.create_run_agent(run_configuration)
       validate_tool_bindings(
         required,
@@ -215,7 +226,7 @@ class RunRecoveryCoordinator:
       raise
     if code == "approval_state_corrupt":
       raise InvalidRunState(message)
-    raise ApprovalConflict(message)
+    raise ApprovalConfigurationConflict(message)
 
   async def _read_pending_approval(self, run: RunSnapshot) -> ApprovalRequired:
     history = await self._store.list_run_events(run["thread_id"], run["id"])

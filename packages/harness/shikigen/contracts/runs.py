@@ -51,6 +51,10 @@ class ApprovalConflict(StorageConflict):
   """审批已被接受或响应对应旧暂停；调用者应读取当前事实。"""
 
 
+class ApprovalConfigurationConflict(ApprovalConflict):
+  """原动作与当前工具或执行图不兼容，审批与所属 Run 已结束。"""
+
+
 class InvalidApprovalResponse(RunError):
   """响应数量或决策不符合当前审批请求。"""
 
