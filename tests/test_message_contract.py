@@ -47,6 +47,7 @@ async def two_round_agent(
   tool_registry,
   system_prompt=None,
   delegation_enabled=True,
+  auto_compaction_enabled=True,
   subagent_tools=None,
 ):
   class TwoRoundModel(ToolModel):

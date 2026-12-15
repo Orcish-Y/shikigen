@@ -30,6 +30,7 @@ async def execute_agent_loop(
   checkpoint: dict | None = None,
   execution: RunExecution,
   token_tracker: TokenTracker | None = None,
+  append_event: Callable[..., Awaitable[int]] | None = None,
   ingest_delta: Callable[[MessageData], Awaitable[None]] | None = None,
   ingest_message: Callable[[dict[str, Any]], Awaitable[int]] | None = None,
 ) -> ExecutionOutcome:
@@ -118,6 +119,7 @@ async def execute_agent_loop(
       context=AgentRunContext(
         thread_id=execution.thread_id,
         run_id=execution.run_id,
+        append_event=append_event,
       ),
       version="v3",
       transformers=[CheckpointsTransformer],

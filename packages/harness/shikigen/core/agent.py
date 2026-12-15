@@ -3,7 +3,7 @@ from typing import Any
 
 from langchain.agents import create_agent
 from langchain.agents.middleware import AgentMiddleware
-from langchain.chat_models import BaseChatModel
+from langchain.chat_models import BaseChatModel, init_chat_model
 from langgraph.checkpoint.base import BaseCheckpointSaver
 from langgraph.graph.state import CompiledStateGraph
 
@@ -21,6 +21,9 @@ from shikigen.core.tool_assembly import (
 )
 from shikigen.core.tool_registry import ToolRegistry
 from shikigen.middleware.logging_middleware import LoggingMiddleware
+from shikigen.middleware.summarization_middleware import (
+  LeadSummarizationMiddleware,
+)
 from shikigen.middleware.tool_error_handling_middleware import (
   ToolErrorHandlingMiddleware,
 )
@@ -40,6 +43,7 @@ async def create_lead_agent(
   task_tool_registry: ToolRegistry | None = None,
   config: AppConfig | None = None,
   delegation_enabled: bool = True,
+  auto_compaction_enabled: bool = True,
   tool_references: list[ToolReference] | None = None,
   tool_library: ToolLibrary | None = None,
 ) -> RunAgentAssembly:
@@ -76,6 +80,7 @@ async def create_lead_agent(
     checkpointer=checkpointer,
     system_prompt=system_prompt,
     delegation_enabled=delegation_enabled,
+    auto_compaction_enabled=auto_compaction_enabled,
     **({"model": model} if model is not None else {}),
     **(
       {"task_tool_registry": task_tool_registry}
@@ -97,12 +102,15 @@ async def _create_lead_graph(
   checkpointer: BaseCheckpointSaver | None,
   system_prompt: str | None,
   delegation_enabled: bool,
+  auto_compaction_enabled: bool = True,
   model: str | BaseChatModel | None = None,
   task_tool_registry: ToolRegistry | None = None,
   subagent_tools: dict[str, SubagentTools] | None = None,
 ) -> CompiledStateGraph[Any, AgentRunContext, Any, Any]:
   if model is None:
     model = create_chat_model(config.model)
+  elif isinstance(model, str):
+    model = init_chat_model(model)
   if tool_registry is None:
     tool_registry = await create_agent_tool_registry(config)
   if task_tool_registry is None:
@@ -142,13 +150,21 @@ async def _create_lead_graph(
     ToolErrorHandlingMiddleware(),
     LoggingMiddleware(),
   ]
+  prompt = system_prompt if system_prompt and system_prompt.strip() else None
+  summary_middleware = (
+    LeadSummarizationMiddleware.create_for_model(model, prompt, tools)
+    if auto_compaction_enabled
+    else None
+  )
+  if summary_middleware is not None:
+    agent_middlewares.append(summary_middleware)
   agent = create_agent(
     model=model,
     tools=tools,
     middleware=agent_middlewares,
     context_schema=AgentRunContext,
     checkpointer=checkpointer,
-    system_prompt=system_prompt if system_prompt and system_prompt.strip() else None,
+    system_prompt=prompt,
   )
 
   logger.info(

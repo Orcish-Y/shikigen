@@ -6,6 +6,13 @@ from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from pydantic import BaseModel, ConfigDict, Field, JsonValue, TypeAdapter
 
 
+def is_summary_message(message: object) -> bool:
+  return (
+    isinstance(message, HumanMessage)
+    and message.additional_kwargs.get("lc_source") == "summarization"
+  )
+
+
 class StrictModel(BaseModel):
   model_config = ConfigDict(extra="forbid", strict=True, allow_inf_nan=False)
 

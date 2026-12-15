@@ -57,6 +57,7 @@ async def deterministic_agent(
   tool_registry,
   system_prompt=None,
   delegation_enabled=True,
+  auto_compaction_enabled=True,
   subagent_tools=None,
   tool_call_id="call-1",
 ):

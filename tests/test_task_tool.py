@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import unittest
 from tempfile import TemporaryDirectory
-from typing import Any
+from typing import Any, TypedDict
 from unittest.mock import patch
 
 from langchain.agents import create_agent
@@ -16,6 +16,11 @@ from shikigen.checkpoint.json_checkpointer import JsonCheckpointer
 from shikigen.core.subagents import build_task_tool
 from shikigen.core.tool_assembly import create_builtin_registry
 from shikigen.core.tool_registry import ToolRegistry
+
+
+class LeadAgentTestOptions(TypedDict, total=False):
+  task_tool_registry: ToolRegistry | None
+  checkpointer: None
 
 
 class ToolAwareFakeChatModel(FakeMessagesListChatModel):
@@ -42,7 +47,7 @@ class TaskToolTests(unittest.IsolatedAsyncioTestCase):
         with self.subTest(mode=mode, agent_type=agent_type):
           registry = create_builtin_registry()
           original_names = registry.names
-          kwargs = {}
+          kwargs: LeadAgentTestOptions = {}
           expected = set(original_names)
           if mode == "none":
             kwargs["task_tool_registry"] = None
@@ -92,7 +97,8 @@ class TaskToolTests(unittest.IsolatedAsyncioTestCase):
           self.assertEqual(result["messages"][-1].text, "done")
 
   async def test_lead_agent_runs_without_checkpoint_or_thread_id(self) -> None:
-    for kwargs in ({}, {"checkpointer": None}):
+    cases: tuple[LeadAgentTestOptions, ...] = ({}, {"checkpointer": None})
+    for kwargs in cases:
       with self.subTest(kwargs=kwargs):
         model = ToolAwareFakeChatModel(responses=[AIMessage(content="done")])
         assembly = await create_lead_agent(model, config=self.app_config, **kwargs)

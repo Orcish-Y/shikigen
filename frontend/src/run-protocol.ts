@@ -80,6 +80,14 @@ export function validateEvent(value: unknown, threadId: string): asserts value i
   } else if (value.category === 'lifecycle') {
     requireValid(value.event_type === 'status_changed' && validStatus(value.payload.status)
       && ['message','error_code'].every(key => optional(value.payload as ObjectValue, key, nullableText)), '生命周期事件载荷无效', value);
+  } else if (value.category === 'compaction') {
+    const {event_type, payload} = value;
+    const hasEstimate = event_type === 'completed' || event_type === 'unchanged';
+    const hasReason = event_type === 'failed' || event_type === 'unchanged';
+    requireValid((event_type === 'started' || hasEstimate || hasReason)
+      && identity(payload.compaction_id) && sequence(payload.tokens_before)
+      && (hasEstimate ? sequence(payload.tokens_after) : !Object.hasOwn(payload,'tokens_after'))
+      && (hasReason ? identity(payload.reason) : !Object.hasOwn(payload,'reason')), '压缩事件载荷无效', value);
   } else requireValid(value.category === 'approval' && approval(value, threadId), '审批事件载荷或身份无效', value);
 }
 

@@ -1,3 +1,4 @@
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 
 from shikigen.contracts.events import DelegationCall
@@ -11,8 +12,9 @@ class DelegationOrigin:
 
 @dataclass(frozen=True, slots=True)
 class AgentRunContext:
-  """本次根执行的身份和当前委派路径。"""
+  """本次执行的身份、委派路径和运行事件写入接口。"""
 
   thread_id: str
   run_id: str
   delegation_path: tuple[DelegationCall, ...] = ()
+  append_event: Callable[..., Awaitable[int]] | None = None

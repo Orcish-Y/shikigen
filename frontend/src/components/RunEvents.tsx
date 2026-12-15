@@ -4,12 +4,15 @@ import type { EventRead } from '../run-event-history';
 import type { ContentView } from './MessageBody';
 import { CopyContent } from './ContentViewer';
 
-const categoryLabels={lifecycle:'运行',approval:'审批',message:'消息'};
+const categoryLabels={compaction:'上下文',lifecycle:'运行',approval:'审批',message:'消息'};
 const lifecycleLabels={running:'进入运行中',interrupted:'等待审批',completed:'运行已完成',cancelled:'运行已取消',error:'运行失败'};
 
 export function formatEventTitle(event:RunEvent) {
   if(event.category==='lifecycle') return lifecycleLabels[event.payload.status];
   if(event.category==='approval') return {required:'请求审批',resolved:'审批已处理',invalidated:'审批已失效'}[event.payload.status];
+  if(event.category==='compaction') return {
+    started:'开始压缩上下文',completed:'上下文压缩完成',failed:'上下文压缩失败',unchanged:'沿用原上下文',
+  }[event.event_type];
   return {human:'用户消息已保存',ai:'Agent 消息已保存',tool:'工具结果已保存'}[event.payload.type];
 }
 function EventSummary({event}: {event:RunEvent}) {
@@ -21,6 +24,10 @@ function EventSummary({event}: {event:RunEvent}) {
     {event.payload.type==='ai' && event.payload.generation_status && event.payload.generation_status!=='complete'
       && <p>中止消息 · {event.payload.generation_status==='cancelled'?'已取消':'生成失败'}</p>}
     {event.payload.type==='tool' && <p>工具状态：{event.payload.status==='error'?'失败':'成功'}</p>}
+  </>;
+  if(event.category==='compaction') return <>
+    <p>预计输入 {event.payload.tokens_before}{'tokens_after' in event.payload && ` → ${event.payload.tokens_after}`} token</p>
+    {'reason' in event.payload && <p>{event.payload.reason}</p>}
   </>;
   const payload=event.payload;
   if(payload.status==='invalidated') return <p>因运行取消失效（{payload.reason}）</p>;

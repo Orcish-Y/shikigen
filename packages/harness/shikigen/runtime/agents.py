@@ -231,4 +231,5 @@ class AgentService:
       tool_references=list(run_configuration.tool_references),
       system_prompt=run_configuration.system_prompt,
       delegation_enabled=run_configuration.delegation_enabled,
+      auto_compaction_enabled=run_configuration.auto_compaction_enabled,
     )

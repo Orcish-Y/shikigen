@@ -4,7 +4,11 @@ from typing import Any
 
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 
-from shikigen.contracts.messages import message_content, message_identity
+from shikigen.contracts.messages import (
+  is_summary_message,
+  message_content,
+  message_identity,
+)
 from shikigen.contracts.stream import MessageData
 
 
@@ -81,6 +85,8 @@ class GraphEventAdapter:
     result = []
     for raw in messages:
       if not isinstance(raw, (HumanMessage, AIMessage, ToolMessage)):
+        continue
+      if is_summary_message(raw):
         continue
       content = message_content(raw)
       key = message_identity(content)[1]

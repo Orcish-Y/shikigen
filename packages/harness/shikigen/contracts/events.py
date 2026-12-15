@@ -1,6 +1,6 @@
 """协议无关事件载荷。持久事件可查询恢复，message/tool_call 仅作实时预览。"""
 
-from typing import Annotated, Literal
+from typing import Annotated, ClassVar, Literal
 
 from pydantic import Field, JsonValue, TypeAdapter, model_validator
 
@@ -90,13 +90,44 @@ class ApprovalInvalidated(StrictModel):
   )
 
 
+class CompactionEstimate(StrictModel):
+  event_type: ClassVar[str]
+  compaction_id: Identity
+  tokens_before: Annotated[int, Field(gt=0)]
+
+
+class CompactionStarted(CompactionEstimate):
+  event_type = "compaction_started"
+
+
+class CompactionCompleted(CompactionEstimate):
+  event_type = "compaction_completed"
+  tokens_after: Annotated[int, Field(gt=0)]
+
+
+class CompactionFailed(CompactionEstimate):
+  event_type = "compaction_failed"
+  reason: Identity
+
+
+class CompactionUnchanged(CompactionEstimate):
+  event_type = "compaction_unchanged"
+  tokens_after: Annotated[int, Field(gt=0)]
+  reason: Identity
+
+
+type CompactionPayload = (
+  CompactionStarted | CompactionCompleted | CompactionFailed | CompactionUnchanged
+)
+
+
 class DurableEvent(StrictModel):
   id: int
   thread_id: Identity
   run_id: Identity
   seq: Annotated[int, Field(gt=0)]
   event_type: str
-  category: Literal["message", "lifecycle", "approval"]
+  category: Literal["message", "lifecycle", "approval", "compaction"]
   event_key: Identity
   content: (
     CompleteMessage
@@ -104,6 +135,7 @@ class DurableEvent(StrictModel):
     | ApprovalRequired
     | ApprovalResolved
     | ApprovalInvalidated
+    | CompactionPayload
   )
   metadata: dict[str, JsonValue]
   created_at: str
@@ -114,6 +146,8 @@ class DurableEvent(StrictModel):
       self.content, (ApprovalRequired, ApprovalResolved, ApprovalInvalidated)
     ):
       expected = ("approval", f"approval_{self.content.status}")
+    elif isinstance(self.content, CompactionEstimate):
+      expected = ("compaction", self.content.event_type)
     elif isinstance(self.content, Lifecycle):
       expected = ("lifecycle", f"run_{self.content.status}")
     else:

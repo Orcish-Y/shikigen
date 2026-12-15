@@ -328,3 +328,19 @@ test('持久记录不兼容的结构化 500 只展示诊断原文，不接入事
   assert.equal(readView().observation,'open');
   assert.equal(queries.length,1);
 });
+
+test('压缩事件可从 SSE 和历史合并，详情区分生成、采用、失败和未缩小',async()=>{
+  const {validateFrame}=await import('../src/run-protocol.ts');
+  const events=['started','completed','failed','unchanged'].map((event_type,index)=>({
+    seq:index+1,created_at:time,category:'compaction',event_type,
+    payload:{compaction_id:'c',tokens_before:800,
+      ...(['completed','unchanged'].includes(event_type)?{tokens_after:index===1?500:801}:{}),
+      ...(index>=2?{reason:index===2?'摘要生成超时':'输入没有变小'}:{})},
+  }));
+  const projection=new RunProjection();
+  for(const event of events) projection.mergeEvent('r',validateFrame('event',event,'t').data);
+  projection.mergeEvents('r',events);
+  const html=renderToStaticMarkup(createElement(RunEvents,{events:projection.snapshot().events.r,eventRead:{phase:'ready'}}));
+  for(const label of ['开始压缩上下文','上下文压缩完成','上下文压缩失败','沿用原上下文','摘要生成超时','800 → 500']) assert.ok(html.includes(label),label);
+  assert.throws(()=>validateFrame('event',{...events[1],payload:events[0].payload},'t'),/协议问题/);
+});

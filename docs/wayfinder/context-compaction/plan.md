@@ -1,6 +1,6 @@
 # 上下文压缩首版开发方案
 
-2026-12-12 更新。最新 checkpoint 保存模型接下来使用的摘要和近期原文，业务数据库保存完整聊天历史和工具记录。主 Agent 和固定子智能体支持自动压缩，用户也可以在聊天页手动压缩空闲会话。决策来源见[首版决策地图](map.md)和[官方摘要中间件接入决议](tickets/003-official-summarization.resolution.md)。
+2026-12-15 更新。最新 checkpoint 保存模型接下来使用的摘要和近期原文，业务数据库保存完整聊天历史和工具记录。主 Agent 和固定子智能体支持自动压缩，用户也可以在聊天页手动压缩空闲会话。决策来源见[首版决策地图](map.md)和[官方摘要中间件接入决议](tickets/003-official-summarization.resolution.md)。
 
 ## 旧计划评审
 
@@ -19,7 +19,7 @@ flowchart TD
     C -->|否| F{请求可发送}
     C -->|是| D[记录开始事件并生成摘要]
     D --> E{摘要有效且请求变小}
-    E -->|是| S[同步保存新 checkpoint 后记录成功]
+    E -->|是| S[记录压缩成功并返回消息更新]
     E -->|否| T[记录失败或未采用并沿用原上下文]
     S --> F
     T --> F
@@ -46,7 +46,7 @@ flowchart TD
 
 - 摘要模型复用当前执行模型，使用官方默认 `summary_prompt` 和 `summarizer`，设置 `trim_tokens_to_summarize=None` 关闭预先裁剪。每次对话模型调用前最多发起一次压缩流程，允许官方在流程内重试，外层限制总等待时间。官方遇到上下文超限时仍可能删去输入中段后重试，验收时检查长输入下关键事实是否保留。 [官方参数与重试说明](https://reference.langchain.com/python/langchain/agents/middleware/summarization/SummarizationMiddleware)
 - 重新估算压缩后的完整请求。摘要有效且请求缩小时，采用官方返回的消息替换操作，最新 `messages` 包含一条摘要和保留的原文。后续运行直接从这份列表继续，下一次压缩把已有摘要和较早的原文一起总结。原始业务消息继续保存在聊天历史中。
-- 在图执行入口使用 `durability="sync"`。新 checkpoint 保存完成后，先记录压缩成功，再调用对话模型。保存失败走运行失败收尾，避免把未持久化的摘要标为成功。对话模型随后失败或运行取消时，已经保存的压缩结果仍可复用。 [执行循环](../../../packages/harness/shikigen/core/loop.py#L115) · [终态收尾](../../../packages/harness/shikigen/checkpoint/finalization.py#L58)
+- 执行循环通过 `AgentRunContext.append_event` 提供通用事件写入接口。中间件为每次压缩创建独立的记录器，在返回消息更新前记录结果。LangGraph 沿用默认的异步保存方式，对话模型可直接使用更新后的图消息。保存失败由运行错误流程处理，保留已记录的摘要生成结果。对话模型随后失败或运行取消时，已经保存的压缩结果仍可复用。 [执行循环](../../../packages/harness/shikigen/core/loop.py#L115) · [终态收尾](../../../packages/harness/shikigen/checkpoint/finalization.py#L58)
 - 主图只处理自己可见的消息。每次委派使用独立的子图 checkpoint，父图只看到委派请求及返回结果。审批继续沿用现有图签名校验。升级前遗留的待审批运行、等待审批时切换开关引起的签名变化，由项目作者后续处理。 [审批恢复](../../../packages/harness/shikigen/runtime/recovery.py#L163)
 - 主 Agent 首先只压缩以往轮次，保留整个当前 Run。支持同轮压缩时，再调整运行结算和下一次发送前的校验。允许成功压缩移除已提交的早期工具组，继续核对保留消息的身份和内容、终态标记及待执行任务。手动压缩后的根快照也要通过该校验。 [结算校验](../../../packages/harness/shikigen/runtime/run_consistency.py#L46) · [下一次发送](../../../packages/harness/shikigen/runtime/runs.py#L117)
 
@@ -60,9 +60,9 @@ flowchart TD
 | 运行事件 | 写入时机 |
 | --- | --- |
 | `compaction_started` | 确定有可压缩的历史，即将调用摘要模型 |
-| `compaction_completed` | 已确认压缩后的 checkpoint 保存成功 |
+| `compaction_completed` | 摘要有效且完整请求缩小，在返回消息更新前记录 |
 | `compaction_unchanged` | 生成了有效摘要，但完整请求没有缩小，沿用原上下文 |
-| `compaction_failed` | 摘要生成失败、超时、结果无效或保存失败。生成失败时，若原请求仍可发送则继续 |
+| `compaction_failed` | 摘要生成失败、超时、结果无效或生成期间取消。生成失败时，若原请求仍可发送则继续 |
 
 ## 手动入口和最小锁机制
 
@@ -78,7 +78,7 @@ flowchart TD
 
 | 开发票 | 前置工作 | 完成条件 |
 | --- | --- | --- |
-| 01 主 Agent 自动压缩长会话 | 可直接开始 | 旧轮次压缩、同步写入、运行事件查询与展示、聊天过滤、失败回退和用量统计贯通。 |
+| 01 主 Agent 自动压缩长会话 | 可直接开始 | 旧轮次压缩、异步保存、运行事件查询与展示、聊天过滤、失败回退和用量统计贯通。 |
 | 02 同一轮长工具链压缩后继续执行 | 主 Agent 自动压缩 | 同轮压缩、连续摘要、工具配对、结算校验、同配置审批恢复、取消和重启通过。用真实 DeepSeek 思考模式验证中文和大工具结果。 |
 | 03 在智能体编辑页控制自动压缩 | 主 Agent 自动压缩 | 验证新旧配置默认值、保存重读、动态装配和关闭后复用已保存摘要。 |
 | 04 固定子智能体独立压缩并恢复委派 | 长工具链、智能体设置 | 验证小窗口先触发、并行委派隔离、子图恢复及所属 Run 的事件与用量。 |

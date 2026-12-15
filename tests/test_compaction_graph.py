@@ -1,0 +1,340 @@
+"""通过装配后的主图验证触发时机、完整输入和整轮保留。"""
+
+import asyncio
+import unittest
+from unittest.mock import AsyncMock, patch
+
+from langchain.agents import create_agent
+from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
+from langchain_core.messages.utils import count_tokens_approximately
+from langchain_core.tools import tool
+from langgraph.checkpoint.memory import InMemorySaver
+from langgraph.types import Command
+from runtime_fixtures import ToolModel
+from shikigen.app_config import AppConfig, McpConfig, ModelConfig
+from shikigen.contracts.messages import is_summary_message
+from shikigen.core.agent import create_lead_agent
+from shikigen.core.approval import build_approval_middleware
+from shikigen.core.context import AgentRunContext
+from shikigen.core.tool_registry import ToolRegistry
+
+
+def build_history():
+  return [
+    message
+    for i in range(11)
+    for message in (
+      HumanMessage(content="old " * 250 if i == 0 else f"question {i}"),
+      AIMessage(content=f"reply {i}"),
+    )
+  ] + [HumanMessage(content="current")]
+
+
+class CompactionGraphTests(unittest.IsolatedAsyncioTestCase):
+  async def build_graph(
+    self,
+    input_token_limit,
+    responses,
+    *,
+    tools=(),
+    prompt=None,
+    auto_compaction_enabled=True,
+    delegation_enabled=False,
+  ):
+    model = ToolModel(
+      responses=responses,
+      profile={"max_input_tokens": input_token_limit} if input_token_limit else None,
+    )
+    assembly = await create_lead_agent(
+      model,
+      tool_registry=ToolRegistry().register_many(list(tools)),
+      config=AppConfig(model=ModelConfig(), mcp=McpConfig()),
+      delegation_enabled=delegation_enabled,
+      auto_compaction_enabled=auto_compaction_enabled,
+      system_prompt=prompt,
+    )
+    return assembly.agent
+
+  async def test_exact_threshold_counts_prompt_and_task_and_ignores_previous_usage(
+    self,
+  ):
+    messages = build_history()
+    messages[-2].usage_metadata = {
+      "total_tokens": 99999,
+      "input_tokens": 99998,
+      "output_tokens": 1,
+    }
+    prompt = "system instructions "
+
+    with patch("shikigen.core.agent.create_agent", wraps=create_agent) as factory:
+      await self.build_graph(None, [], delegation_enabled=True)
+      tools = factory.call_args.kwargs["tools"]
+      self.assertEqual([t.name for t in tools], ["task"])
+    while (
+      tokens := count_tokens_approximately(
+        [SystemMessage(content=prompt), *messages], tools=tools
+      )
+    ) % 4:
+      prompt += "abcd"
+    limit_at_threshold = tokens * 5 // 4
+    for input_token_limit, auto_compaction_enabled, should_compact in [
+      (limit_at_threshold, True, True),
+      (limit_at_threshold + 1, True, False),
+      (limit_at_threshold, False, False),
+      (None, True, False),
+    ]:
+      with self.subTest(
+        input_token_limit=input_token_limit,
+        auto_compaction_enabled=auto_compaction_enabled,
+      ):
+        graph = await self.build_graph(
+          input_token_limit,
+          [AIMessage(content="brief"), AIMessage(content="answer")],
+          prompt=prompt,
+          auto_compaction_enabled=auto_compaction_enabled,
+          delegation_enabled=True,
+        )
+        result = await graph.ainvoke({"messages": messages})
+        self.assertEqual(is_summary_message(result["messages"][0]), should_compact)
+        self.assertEqual(
+          result["messages"][-1].text, "answer" if should_compact else "brief"
+        )
+
+  async def test_parallel_tool_results_trigger_next_check_and_preserve_current_run(
+    self,
+  ):
+    calls = []
+
+    @tool
+    def lookup(key: str) -> str:
+      """Look up a long result."""
+      calls.append(key)
+      return key * 800
+
+    request = AIMessage(
+      content="",
+      tool_calls=[
+        {"name": "lookup", "args": {"key": key}, "id": key} for key in ["a", "b"]
+      ],
+    )
+    graph = await self.build_graph(
+      1000,
+      [request, AIMessage(content="brief"), AIMessage(content="answer")],
+      tools=[lookup],
+    )
+    result = (await graph.ainvoke({"messages": build_history()}))["messages"]
+    self.assertCountEqual(calls, ["a", "b"])
+    self.assertTrue(is_summary_message(result[0]))
+    self.assertEqual(
+      [m.type for m in result[-5:]], ["human", "ai", "tool", "tool", "ai"]
+    )
+    self.assertEqual(result[-5].text, "current")
+    self.assertEqual(result[-4].tool_calls, request.tool_calls)
+    self.assertCountEqual([m.tool_call_id for m in result[-3:-1]], ["a", "b"])
+    self.assertEqual(result[-1].text, "answer")
+
+  async def test_pending_tool_call_does_not_block_compaction_of_older_turns(self):
+    request = AIMessage(
+      content="", tool_calls=[{"name": "lookup", "id": "pending", "args": {}}]
+    )
+    messages = [*build_history(), request]
+    graph = await self.build_graph(
+      count_tokens_approximately(messages),
+      [AIMessage(content="brief"), AIMessage(content="answer")],
+    )
+    result = (await graph.ainvoke({"messages": messages}))["messages"]
+    self.assertTrue(is_summary_message(result[0]))
+    self.assertEqual(result[-3:-1], messages[-2:])
+    self.assertEqual(result[-1].text, "answer")
+
+  async def test_no_safe_cut_and_overflow(self):
+    summary = HumanMessage(
+      content="earlier", additional_kwargs={"lc_source": "summarization"}
+    )
+    current = HumanMessage(content="current")
+    tools = [
+      message
+      for i in range(11)
+      for message in (
+        AIMessage(
+          content="", tool_calls=[{"name": "lookup", "id": str(i), "args": {}}]
+        ),
+        ToolMessage(content="ok", tool_call_id=str(i)),
+      )
+    ]
+    for messages in (
+      [summary, current, *tools],
+      [current],
+    ):
+      tokens = count_tokens_approximately(messages)
+      graph = await self.build_graph(
+        tokens, [AIMessage(content="answer"), AIMessage(content="unexpected")]
+      )
+      result = await graph.ainvoke({"messages": messages})
+      self.assertEqual(result["messages"][-1].text, "answer")
+      self.assertEqual(len(result["messages"]), len(messages) + 1)
+    graph = await self.build_graph(12, [AIMessage(content="unexpected")])
+    with self.assertRaisesRegex(ValueError, "上下文超限"):
+      await graph.ainvoke({"messages": [current, *tools]})
+
+  async def test_approval_resumes_before_tool_result_triggers_compaction(self):
+    calls = []
+
+    @tool
+    def write_file() -> str:
+      """Record approval and return a long result."""
+      calls.append("write")
+      return "x" * 1600
+
+    model = ToolModel(
+      profile={"max_input_tokens": 1000},
+      responses=[
+        AIMessage(
+          content="", tool_calls=[{"id": "c", "name": "write_file", "args": {}}]
+        ),
+        AIMessage(content="brief"),
+        AIMessage(content="answer"),
+      ],
+    )
+    assembly = await create_lead_agent(
+      model,
+      ToolRegistry().register(write_file),
+      config=AppConfig(model=ModelConfig(), mcp=McpConfig()),
+      delegation_enabled=False,
+      checkpointer=InMemorySaver(),
+      middlewares=[build_approval_middleware(["write_file"])],
+    )
+    graph = assembly.agent
+    config = {"configurable": {"thread_id": "t"}}
+    pause_state = await graph.ainvoke({"messages": build_history()}, config)
+    self.assertTrue(pause_state["__interrupt__"])
+    self.assertFalse(is_summary_message(pause_state["messages"][0]))
+    self.assertEqual(calls, [])
+    result = await graph.ainvoke(
+      Command(resume={"decisions": [{"type": "approve"}]}), config
+    )
+    self.assertEqual(calls, ["write"])
+    self.assertTrue(is_summary_message(result["messages"][0]))
+    self.assertEqual(
+      [m.type for m in result["messages"][-4:]], ["human", "ai", "tool", "ai"]
+    )
+    self.assertEqual(result["messages"][-1].text, "answer")
+
+  async def test_direct_graph_rejects_truncated_summary(self):
+    graph = await self.build_graph(
+      480,
+      [
+        AIMessage(content="unfinished", response_metadata={"finish_reason": "length"}),
+        AIMessage(content="answer"),
+      ],
+    )
+    result = await graph.ainvoke({"messages": build_history()})
+    self.assertFalse(is_summary_message(result["messages"][0]))
+
+  async def test_unanswered_question_alone_is_not_a_completed_turn(self):
+    messages = build_history()
+    del messages[1]
+    graph = await self.build_graph(
+      480, [AIMessage(content="answer"), AIMessage(content="unexpected")]
+    )
+    result = await graph.ainvoke({"messages": messages})
+    self.assertEqual(result["messages"][-1].text, "answer")
+    self.assertFalse(is_summary_message(result["messages"][0]))
+
+  async def test_failed_start_never_creates_an_orphan_result(self):
+    append_event = AsyncMock(side_effect=OSError("write failed"))
+    graph = await self.build_graph(480, [])
+    with self.assertRaisesRegex(OSError, "write failed"):
+      await graph.ainvoke(
+        {"messages": build_history()},
+        context=AgentRunContext("t", "r", append_event=append_event),
+      )
+    append_event.assert_awaited_once()
+    self.assertEqual(
+      append_event.await_args_list[-1].kwargs["event_type"], "compaction_started"
+    )
+
+  async def test_failed_result_write_propagates_without_reclassifying_summary(self):
+    append_event = AsyncMock(side_effect=[1, OSError("write failed")])
+    graph = await self.build_graph(480, [AIMessage(content=" ")])
+    with self.assertRaisesRegex(OSError, "write failed"):
+      await graph.ainvoke(
+        {"messages": build_history()},
+        context=AgentRunContext("t", "r", append_event=append_event),
+      )
+    self.assertEqual(append_event.await_count, 2)
+    self.assertEqual(
+      append_event.await_args_list[-1].kwargs["content"]["reason"], "摘要为空"
+    )
+
+  async def test_second_summary_includes_previous_summary_and_next_old_turn(self):
+    prompts = []
+
+    class RecordingModel(ToolModel):
+      def _generate(self, messages, stop=None, run_manager=None, **kwargs):
+        prompts.append(messages)
+        return super()._generate(messages, stop, run_manager, **kwargs)
+
+    messages = build_history()
+    messages[2].content = "second turn " * 80
+    model = RecordingModel(
+      profile={"max_input_tokens": 510},
+      responses=[
+        AIMessage(content="first summary"),
+        AIMessage(content="first answer"),
+        AIMessage(content="second summary"),
+        AIMessage(content="second answer"),
+      ],
+    )
+    graph = (
+      await create_lead_agent(
+        model,
+        ToolRegistry(),
+        config=AppConfig(model=ModelConfig(), mcp=McpConfig()),
+        delegation_enabled=False,
+      )
+    ).agent
+    first = await graph.ainvoke({"messages": messages})
+    second = await graph.ainvoke(
+      {"messages": [*first["messages"], HumanMessage(content="next question " * 10)]}
+    )
+    self.assertEqual(len(prompts), 4)
+    self.assertIn("first summary", prompts[2][0].text)
+    self.assertIn("second turn", prompts[2][0].text)
+    self.assertNotIn("old old", prompts[2][0].text)
+    self.assertEqual(sum(map(is_summary_message, second["messages"])), 1)
+    self.assertIn("second summary", second["messages"][0].text)
+
+  async def test_failed_cancellation_event_preserves_cancellation(self):
+    append_event = AsyncMock(side_effect=[1, OSError("cannot record cancellation")])
+    graph = await self.build_graph(480, [])
+    module = "shikigen.middleware.summarization_middleware"
+    started = asyncio.Event()
+
+    async def wait_for_cancellation(*args):
+      started.set()
+      await asyncio.Event().wait()
+
+    with (
+      patch(
+        f"{module}.LeadSummarizationMiddleware._acreate_summary", wait_for_cancellation
+      ),
+      self.assertLogs(module, level="ERROR") as logs,
+    ):
+      task = asyncio.create_task(
+        graph.ainvoke(
+          {"messages": build_history()},
+          context=AgentRunContext("t", "r", append_event=append_event),
+        )
+      )
+      try:
+        await asyncio.wait_for(started.wait(), 5)
+      finally:
+        task.cancel()
+        with self.assertRaises(asyncio.CancelledError):
+          await task
+    self.assertIn("cannot record cancellation", logs.output[0])
+    self.assertEqual(append_event.await_count, 2)
+    self.assertEqual(
+      append_event.await_args_list[-1].kwargs["content"]["reason"], "压缩已取消"
+    )

@@ -9,6 +9,7 @@ from shikigen.contracts.events import (
   ApprovalInvalidated,
   ApprovalRequired,
   ApprovalResolved,
+  CompactionPayload,
   DurableEvent,
   Lifecycle,
   Usage,
@@ -59,6 +60,14 @@ class ApprovalEvent(StrictModel):
   ]
 
 
+class CompactionEvent(StrictModel):
+  seq: Annotated[int, Field(gt=0)]
+  created_at: str
+  category: Literal["compaction"]
+  event_type: Literal["started", "completed", "failed", "unchanged"]
+  payload: CompactionPayload
+
+
 class StreamErrorData(StrictModel):
   code: Identity
   message: Identity
@@ -78,7 +87,8 @@ class DeltaEnvelope(StrictModel):
 class EventEnvelope(StrictModel):
   event: Literal["event"] = "event"
   data: Annotated[
-    MessageEvent | LifecycleEvent | ApprovalEvent, Field(discriminator="category")
+    MessageEvent | LifecycleEvent | ApprovalEvent | CompactionEvent,
+    Field(discriminator="category"),
   ]
 
 
@@ -119,7 +129,7 @@ def observation_error(code: str) -> str:
 
 def project_run_event(
   event: DurableEvent,
-) -> MessageEvent | LifecycleEvent | ApprovalEvent:
+) -> MessageEvent | LifecycleEvent | ApprovalEvent | CompactionEvent:
   """JSON 查询与 SSE 共用的公开已提交事件，保留载荷中的原字段。"""
   return EventEnvelope.model_validate(
     {
@@ -129,6 +139,7 @@ def project_run_event(
         "category": event.category,
         "event_type": {
           "message": "created",
+          "compaction": event.event_type.removeprefix("compaction_"),
           "approval": event.event_type.removeprefix("approval_"),
           "lifecycle": "status_changed",
         }[event.category],

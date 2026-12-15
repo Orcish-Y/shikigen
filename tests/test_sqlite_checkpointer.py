@@ -3,9 +3,10 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from langchain_core.messages import AIMessage, HumanMessage
+from langchain_core.messages import AIMessage, HumanMessage, RemoveMessage, ToolMessage
 from langgraph.checkpoint.base import empty_checkpoint
 from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
+from langgraph.graph.message import REMOVE_ALL_MESSAGES
 from pydantic import ValidationError
 from shikigen.app_config import AppConfig, McpConfig, ModelConfig, StorageConfig
 from shikigen.checkpoint import make_checkpointer
@@ -112,6 +113,40 @@ class SqliteCheckpointerTests(unittest.IsolatedAsyncioTestCase):
           self.assertEqual(await saver.aget_tuple(thread), latest)
       finally:
         await store.close()
+
+  async def test_finalization_skips_only_pending_whole_history_replacements(self):
+    with tempfile.TemporaryDirectory() as temp_dir:
+      config = config_for(str(Path(temp_dir) / "messages.db"))
+      thread = {"configurable": {"thread_id": "t", "checkpoint_ns": ""}}
+      async with make_checkpointer(config) as saver:
+        question = HumanMessage(id="question", content="原始问题")
+        checkpoint = empty_checkpoint()
+        checkpoint["channel_values"] = {"messages": [question]}
+        checkpoint["channel_versions"] = {"messages": "1"}
+        source = await saver.aput(thread, checkpoint, {}, {})
+        replacement = [
+          RemoveMessage(id=REMOVE_ALL_MESSAGES),
+          HumanMessage(id="replacement", content="未保存的替换内容"),
+        ]
+        await saver.aput_writes(source, [("messages", replacement)], "replace")
+        # 仅有来源标记的普通追加不应被当成整体替换。
+        note = HumanMessage(
+          id="note", content="附注", additional_kwargs={"lc_source": "summarization"}
+        )
+        result = ToolMessage(content="工具结果", tool_call_id="lookup")
+        await saver.aput_writes(source, [("messages", [note, result])], "append")
+
+        await finish_checkpoint(saver, thread_id="t", run_id="run", status="error")
+
+        snapshot = await saver.aget_tuple(thread)
+        assert snapshot is not None
+        messages = snapshot.checkpoint["channel_values"]["messages"]
+        self.assertEqual(
+          [m.id for m in messages], ["question", "note", "tool-result:lookup"]
+        )
+        self.assertEqual(
+          [m.content for m in messages], ["原始问题", "附注", "工具结果"]
+        )
 
   async def test_setup_failure_closes_connection(self):
     connections = []

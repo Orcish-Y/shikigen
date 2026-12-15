@@ -107,6 +107,7 @@ class AgentRunConfiguration:
   system_prompt: str | None
   tool_references: tuple[ToolReference, ...]
   delegation_enabled: bool
+  auto_compaction_enabled: bool = True
 
   @classmethod
   def from_configuration(

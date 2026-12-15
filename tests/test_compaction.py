@@ -1,0 +1,273 @@
+import asyncio
+import tempfile
+import unittest
+from contextlib import asynccontextmanager
+from pathlib import Path
+from unittest.mock import patch
+
+import httpx
+from agent_fixtures import make_builtin_agent_library
+from langchain_core.exceptions import ModelInvalidRequestError
+from langchain_core.messages import AIMessage
+from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
+from runtime_fixtures import ToolModel
+from shikigen.app_config import AppConfig, McpConfig, ModelConfig
+from shikigen.checkpoint import make_checkpointer
+from shikigen.checkpoint.reader import read_checkpoint
+from shikigen.contracts.messages import is_summary_message
+from shikigen.runtime.composition import open_runtime
+from shikigen.runtime.run_events import RunEventIngestor
+from sse_fixtures import parse_sse_frames
+
+from app.server import create_app
+
+
+def make_reply(text, finish_reason="stop"):
+  return AIMessage(
+    content=text,
+    response_metadata={"finish_reason": finish_reason},
+    usage_metadata={"input_tokens": 7, "output_tokens": 3, "total_tokens": 10},
+  )
+
+
+def extract_compactions(frames):
+  return [
+    f["data"]
+    for f in frames
+    if f["event"] == "event" and f["data"]["category"] == "compaction"
+  ]
+
+
+class CompactionTests(unittest.IsolatedAsyncioTestCase):
+  async def asyncSetUp(self):
+    directory = tempfile.TemporaryDirectory()
+    self.addCleanup(directory.cleanup)
+    library = make_builtin_agent_library()
+    library.agents[0] = library.agents[0].model_copy(
+      update={"tools": [], "delegation_enabled": False}
+    )
+    self.config = AppConfig(
+      agent_library=library,
+      model=ModelConfig(),
+      mcp=McpConfig(),
+      storage={"path": str(Path(directory.name) / "chat.db")},
+    )
+    self.old_text = "old context " * 300
+    self.requests = []
+    self.responses = []
+    self.thread = ""
+    owner = self
+
+    class ChatModel(ToolModel):
+      async def _agenerate(self, messages, stop=None, run_manager=None, **kwargs):
+        owner.requests.append(messages)
+        response = owner.responses.pop(0)
+        if isinstance(response, asyncio.Event):
+          response.set()
+          await asyncio.Event().wait()
+        if isinstance(response, Exception):
+          raise response
+        self.responses = [response]
+        return await super()._agenerate(messages, stop, run_manager, **kwargs)
+
+    self.model = ChatModel(responses=[])
+    async with self.open_client() as client:
+      self.thread = (await client.post("/api/threads")).json()["thread_id"]
+      for i in range(11):
+        self.responses.append(make_reply(f"answer {i}"))
+        frames = await self.send_prompt(
+          client, self.old_text if i == 0 else f"question {i}"
+        )
+        self.assertEqual(frames[-1]["data"]["status"], "completed", frames[-2:])
+    self.requests.clear()
+    self.model.profile = {"max_input_tokens": 1250}
+
+  @asynccontextmanager
+  async def open_client(self):
+    with patch("shikigen.core.agent.create_chat_model", return_value=self.model):
+      async with open_runtime(self.config) as runtime:
+        self.runtime = runtime
+        app = create_app(runtime=runtime)
+        async with (
+          app.router.lifespan_context(app),
+          httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app), base_url="http://test"
+          ) as client,
+        ):
+          yield client
+
+  async def send_prompt(self, client, prompt):
+    response = await client.post(
+      f"/api/threads/{self.thread}/stream", json={"message": prompt}
+    )
+    response.raise_for_status()
+    return parse_sse_frames(response.text)
+
+  async def test_compressed_dialogue_is_persisted_and_hidden_from_history(self):
+    self.responses.extend([make_reply("PRIVATE SUMMARY"), make_reply("done")])
+    async with self.open_client() as client:
+      frames = await self.send_prompt(client, "current")
+      self.assertEqual(frames[-1]["data"]["status"], "completed", frames[-2:])
+      self.assertEqual(len(self.requests), 2)
+      self.assertIn(self.old_text, self.requests[0][0].text)
+      self.assertNotIn("question 1", self.requests[0][0].text)
+      async with make_checkpointer(self.config) as reader:
+        snapshot = await read_checkpoint(reader, self.thread)
+        assert snapshot
+        saved_messages = snapshot.checkpoint["channel_values"]["messages"]
+      self.assertIn("PRIVATE SUMMARY", saved_messages[0].text)
+      self.assertEqual(saved_messages[-1].text, "done")
+      self.assertEqual(
+        [m.id for m in self.requests[-1] if m.type != "system"],
+        [m.id for m in saved_messages[:-1]],
+      )
+      self.assertEqual(
+        [m.text for m in saved_messages[1::2]],
+        [f"question {i}" for i in range(1, 11)] + ["current"],
+      )
+      self.assertNotIn("PRIVATE SUMMARY", str(frames))
+      path = f"/api/threads/{self.thread}"
+      history = (await client.get(path + "/messages")).json()["data"]
+      self.assertEqual(len(history), 24)
+      self.assertEqual(history[0]["content"]["content"], self.old_text)
+      self.assertNotIn("PRIVATE SUMMARY", str(history))
+      run = path + "/runs/" + frames[-1]["data"]["run_id"]
+      events = (await client.get(run + "/events")).json()["data"]
+      replay = parse_sse_frames((await client.get(run + "/stream")).text)
+      for stream in (frames, replay):
+        self.assertEqual([f["data"] for f in stream if f["event"] == "event"], events)
+      attempts = [e for e in events if e["category"] == "compaction"]
+      self.assertEqual([e["event_type"] for e in attempts], ["started", "completed"])
+      start, end = [e["payload"] for e in attempts]
+      self.assertEqual(start["compaction_id"], end["compaction_id"])
+      self.assertLess(end["tokens_after"], start["tokens_before"])
+      usage = (await client.get(run)).json()["data"]["usage"]
+      self.assertEqual((usage["calls"], usage["total_tokens"]), (2, 20))
+
+  async def test_dialogue_failure_preserves_summary_across_restart(self):
+    self.responses.extend(
+      [make_reply("PRIVATE SUMMARY"), RuntimeError("dialogue failed")]
+    )
+    async with self.open_client() as client:
+      frames = await self.send_prompt(client, "first")
+      self.assertEqual(frames[-1]["data"]["status"], "error")
+      self.assertEqual(
+        [e["event_type"] for e in extract_compactions(frames)], ["started", "completed"]
+      )
+    self.model.profile = None
+    self.responses.append(make_reply("answer after restart"))
+    async with self.open_client() as client:
+      frames = await self.send_prompt(client, "second")
+      self.assertEqual(frames[-1]["data"]["status"], "completed", frames[-2:])
+      self.assertEqual(len(self.requests), 3)
+      self.assertIn("PRIVATE SUMMARY", self.requests[-1][1].text)
+      self.assertEqual([m.text for m in self.requests[-1][-2:]], ["first", "second"])
+      history = (await client.get(f"/api/threads/{self.thread}/messages")).json()[
+        "data"
+      ]
+      self.assertNotIn("PRIVATE SUMMARY", str(history))
+
+  async def test_unusable_summaries_fall_back_without_leaking(self):
+    async with self.open_client() as client:
+      for response, reason, status in [
+        (ModelInvalidRequestError("PRIVATE ERROR"), "摘要模型调用失败", "failed"),
+        (make_reply("   "), "摘要为空", "failed"),
+        (make_reply("PRIVATE PARTIAL", "length"), "摘要被截断", "failed"),
+        (make_reply("PRIVATE LONG" * 400), "输入没有变小", "unchanged"),
+      ]:
+        with self.subTest(reason=reason):
+          self.responses.extend([response, make_reply("done")])
+          frames = await self.send_prompt(client, "continue")
+          self.assertEqual(frames[-1]["data"]["status"], "completed", frames[-2:])
+          attempts = extract_compactions(frames)
+          self.assertEqual([e["event_type"] for e in attempts], ["started", status])
+          self.assertIn(reason, attempts[-1]["payload"]["reason"])
+          self.assertEqual(self.requests[-1][1].text, self.old_text)
+          self.assertNotIn("PRIVATE", str(frames))
+          run_id = frames[-1]["data"]["run_id"]
+          run = await self.runtime.runs.read_run(self.thread, run_id)
+          assert run["usage"] is not None
+          calls = 1 if isinstance(response, Exception) else 2
+          self.assertEqual(run["usage"]["calls"], calls)
+          self.assertEqual(run["usage"]["total_tokens"], 10 * calls)
+
+  async def test_checkpoint_failure_after_generation_fails_run_but_not_summary(self):
+    persist_checkpoint = AsyncSqliteSaver.aput
+    ingest_message = RunEventIngestor.ingest_message
+    reply_saved = asyncio.Event()
+
+    async def record_reply(ingestor, content, **kwargs):
+      seq = await ingest_message(ingestor, content, **kwargs)
+      if content["type"] == "ai" and content["content"] == "answer":
+        reply_saved.set()
+      return seq
+
+    async def fail_summary_write(saver, config, checkpoint, *args, **kwargs):
+      messages = checkpoint["channel_values"].get("messages", [])
+      if messages and is_summary_message(messages[0]):
+        # 固定故障时序，先提交业务回复，再让图快照写入失败。
+        await asyncio.wait_for(reply_saved.wait(), 5)
+        raise OSError("checkpoint failure")
+      return await persist_checkpoint(saver, config, checkpoint, *args, **kwargs)
+
+    self.responses.extend([make_reply("PRIVATE SUMMARY"), make_reply("answer")])
+    async with self.open_client() as client:
+      with (
+        patch.object(AsyncSqliteSaver, "aput", fail_summary_write),
+        patch.object(RunEventIngestor, "ingest_message", record_reply),
+      ):
+        frames = await self.send_prompt(client, "current")
+      self.assertEqual(len(self.requests), 2)
+      self.assertTrue(reply_saved.is_set())
+      self.assertIn("PRIVATE SUMMARY", self.requests[-1][1].text)
+      self.assertEqual(
+        [e["event_type"] for e in extract_compactions(frames)], ["started", "completed"]
+      )
+      self.assertEqual(frames[-1]["event"], "error", frames[-2:])
+      self.assertEqual(frames[-1]["data"]["code"], "run_checkpoint_inconsistent")
+      run = await self.runtime.runs.read_run(self.thread, frames[0]["data"]["run_id"])
+      self.assertEqual(run["status"], "error")
+      error = run["error"]
+      assert error is not None
+      self.assertIn("checkpoint failure", error)
+      async with make_checkpointer(self.config) as reader:
+        snapshot = await read_checkpoint(reader, self.thread)
+        assert snapshot
+        messages = snapshot.checkpoint["channel_values"]["messages"]
+        self.assertFalse(any(is_summary_message(m) for m in messages))
+        self.assertEqual(messages[0].text, self.old_text)
+      retry = await client.post(
+        f"/api/threads/{self.thread}/stream", json={"message": "retry"}
+      )
+      self.assertEqual(retry.status_code, 409)
+      self.assertEqual(len(self.requests), 2)
+
+  async def test_cancel_during_summary_closes_one_attempt(self):
+    summary_started = asyncio.Event()
+    self.responses.append(summary_started)
+    async with self.open_client():
+      execution = await self.runtime.runs.start_run(self.thread, "current")
+      await asyncio.wait_for(summary_started.wait(), 10)
+      result = await self.runtime.runs.cancel_run(self.thread, execution.run_id)
+      self.assertEqual(result["status"], "cancelled")
+      events = await self.runtime.runs.list_run_events(self.thread, execution.run_id)
+      attempts = [e for e in events if e["category"] == "compaction"]
+      self.assertEqual(
+        [e["event_type"] for e in attempts], ["compaction_started", "compaction_failed"]
+      )
+      self.assertIn("取消", attempts[-1]["content"]["reason"])
+      self.assertEqual(len(self.requests), 1)
+
+  async def test_timeout_falls_back_without_sending_a_second_summary(self):
+    self.responses.extend([asyncio.Event(), make_reply("done")])
+    async with self.open_client() as client:
+      with patch(
+        "shikigen.middleware.summarization_middleware.SUMMARY_TIMEOUT_SECONDS", 0.4
+      ):
+        frames = await self.send_prompt(client, "current")
+      self.assertEqual(frames[-1]["data"]["status"], "completed", frames[-2:])
+      self.assertEqual(
+        extract_compactions(frames)[-1]["payload"]["reason"], "摘要生成超时"
+      )
+      self.assertEqual(self.requests[-1][1].text, self.old_text)
+      self.assertEqual(len(self.requests), 2)

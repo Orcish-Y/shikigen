@@ -119,7 +119,12 @@ export type ApprovalPayload = ApprovalRequired
   | { status:'resolved'; checkpoint:Checkpoint; responses:Record<string, {decisions:({type:'approve'} | {type:'reject'; message?:string | null})[]}> }
   | { status:'invalidated'; checkpoint:Checkpoint; interrupt_ids:string[];
       reason:'run_cancelled' | 'configuration_changed' | 'checkpoint_corrupt' };
+interface CompactionEstimate { compaction_id:string; tokens_before:number }
 export type RunEvent = {seq:number; created_at:string} & (
+  | {category:'compaction'; event_type:'started'; payload:CompactionEstimate}
+  | {category:'compaction'; event_type:'completed'; payload:CompactionEstimate & {tokens_after:number}}
+  | {category:'compaction'; event_type:'unchanged'; payload:CompactionEstimate & {tokens_after:number; reason:string}}
+  | {category:'compaction'; event_type:'failed'; payload:CompactionEstimate & {reason:string}}
   | {category:'message'; event_type:'created'; payload:MessageContent}
   | {category:'lifecycle'; event_type:'status_changed'; payload:{status:RunStatus; message?:string | null; error_code?:string | null}}
   | {category:'approval'; event_type:'required' | 'resolved' | 'invalidated'; payload:ApprovalPayload});

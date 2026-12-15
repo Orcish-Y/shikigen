@@ -237,6 +237,11 @@ class RunExecutionCoordinator:
         execution=execution,
         checkpoint=checkpoint,
         token_tracker=tracker,
+        append_event=(
+          partial(self._ingestor.append_event, **identity)
+          if self._ingestor is not None
+          else None
+        ),
         ingest_delta=(
           partial(self._ingestor.ingest_delta, **identity)
           if self._ingestor is not None
