@@ -2,12 +2,14 @@
 
 import asyncio
 import unittest
+from itertools import chain
 from unittest.mock import AsyncMock, patch
 
 from langchain.agents import create_agent
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
 from langchain_core.messages.utils import count_tokens_approximately
 from langchain_core.tools import tool
+from langchain_deepseek import ChatDeepSeek
 from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.types import Command
 from runtime_fixtures import ToolModel
@@ -147,14 +149,115 @@ class CompactionGraphTests(unittest.IsolatedAsyncioTestCase):
     self.assertEqual(result[-3:-1], messages[-2:])
     self.assertEqual(result[-1].text, "answer")
 
+  async def test_long_turn_preserves_parallel_group_and_summarizes_twice(self):
+    requests = []
+
+    class RecordingModel(ToolModel):
+      def _generate(self, messages, stop=None, run_manager=None, **kwargs):
+        requests.append(messages)
+        return super()._generate(messages, stop, run_manager, **kwargs)
+
+    def make_tool_group(i):
+      ids = ["7", "parallel"] if i == 7 else [str(i)]
+      return [
+        AIMessage(
+          id=f"ai-{i}",
+          content="",
+          tool_calls=[{"name": "lookup", "id": key, "args": {}} for key in ids],
+          additional_kwargs={"reasoning_content": f"reasoning-{i}"},
+        ),
+        *[ToolMessage(content=f"result-{key} " * 30, tool_call_id=key) for key in ids],
+      ]
+
+    @tool
+    def lookup() -> str:
+      """Read the next result."""
+      return "result-17 " * 170
+
+    user_request = HumanMessage(content="只检查权限", id="task")
+    groups = [make_tool_group(i) for i in range(1, 17)]
+    initial_messages = [user_request, *chain.from_iterable(groups)]
+    model = RecordingModel(
+      profile={"max_input_tokens": count_tokens_approximately(initial_messages) - 1},
+      responses=[
+        AIMessage(content="summary A"),
+        AIMessage(
+          content="", id="next", tool_calls=[{"name": "lookup", "id": "17", "args": {}}]
+        ),
+        AIMessage(content="summary B"),
+        AIMessage(content="done"),
+      ],
+    )
+    graph = (
+      await create_lead_agent(
+        model,
+        ToolRegistry().register(lookup),
+        config=AppConfig(model=ModelConfig(), mcp=McpConfig()),
+        delegation_enabled=False,
+      )
+    ).agent
+    result = await graph.ainvoke({"messages": initial_messages})
+    self.assertIn("只检查权限", requests[0][0].text)
+    self.assertIn("result-6", requests[0][0].text)
+    self.assertNotIn("result-7", requests[0][0].text)
+    self.assertEqual(requests[1][1:], [user_request, *chain.from_iterable(groups[6:])])
+    self.assertEqual(
+      requests[1][2].additional_kwargs["reasoning_content"], "reasoning-7"
+    )
+    self.assertEqual(len(requests), 4)
+    self.assertIn("summary A", requests[2][0].text)
+    self.assertIn("result-7", requests[2][0].text)
+    self.assertIn("result-parallel", requests[2][0].text)
+    self.assertNotIn("result-6 ", requests[2][0].text)
+    self.assertEqual(sum(map(is_summary_message, result["messages"])), 1)
+    self.assertIn("summary B", requests[3][0].text)
+    self.assertEqual(requests[3][1:4], [user_request, *groups[7]])
+    self.assertEqual(requests[3][-1].tool_call_id, "17")
+    self.assertEqual(len(requests[3]), 22)
+
+  async def test_incomplete_parallel_group_stays_with_following_messages(self):
+    def make_tool_request(*ids):
+      return AIMessage(
+        content="",
+        tool_calls=[{"name": "lookup", "id": key, "args": {}} for key in ids],
+      )
+
+    user_request = HumanMessage(content="current")
+    incomplete_group = [
+      make_tool_request("a", "b"),
+      ToolMessage(content="a", tool_call_id="a"),
+    ]
+    recent_messages = [
+      message
+      for i in range(10)
+      for message in (
+        make_tool_request(str(i)),
+        ToolMessage(content="ok", tool_call_id=str(i)),
+      )
+    ]
+    messages = [
+      user_request,
+      make_tool_request("old"),
+      ToolMessage(content="x" * 2000, tool_call_id="old"),
+      *incomplete_group,
+      *recent_messages,
+    ]
+    graph = await self.build_graph(
+      count_tokens_approximately(messages),
+      [AIMessage(content="brief"), AIMessage(content="done")],
+    )
+    result = (await graph.ainvoke({"messages": messages}))["messages"]
+    self.assertTrue(is_summary_message(result[0]))
+    self.assertEqual(result[1:-1], [user_request, *incomplete_group, *recent_messages])
+
   async def test_no_safe_cut_and_overflow(self):
     summary = HumanMessage(
       content="earlier", additional_kwargs={"lc_source": "summarization"}
     )
-    current = HumanMessage(content="current")
+    user_request = HumanMessage(content="current")
     tools = [
       message
-      for i in range(11)
+      for i in range(5)
       for message in (
         AIMessage(
           content="", tool_calls=[{"name": "lookup", "id": str(i), "args": {}}]
@@ -163,8 +266,8 @@ class CompactionGraphTests(unittest.IsolatedAsyncioTestCase):
       )
     ]
     for messages in (
-      [summary, current, *tools],
-      [current],
+      [summary, user_request, *tools],
+      [user_request],
     ):
       tokens = count_tokens_approximately(messages)
       graph = await self.build_graph(
@@ -175,7 +278,47 @@ class CompactionGraphTests(unittest.IsolatedAsyncioTestCase):
       self.assertEqual(len(result["messages"]), len(messages) + 1)
     graph = await self.build_graph(12, [AIMessage(content="unexpected")])
     with self.assertRaisesRegex(ValueError, "上下文超限"):
-      await graph.ainvoke({"messages": [current, *tools]})
+      await graph.ainvoke({"messages": [user_request, *tools]})
+
+  async def test_deepseek_budget_counts_reasoning_and_chinese_tool_results(self):
+    @tool
+    def lookup() -> str:
+      """Read a result."""
+      return "result"
+
+    model = ChatDeepSeek(
+      model="deepseek-v4-flash",
+      api_key="test",
+      base_url="https://api.deepseek.com",
+      max_tokens=2400,
+      max_retries=0,
+      profile={"max_input_tokens": 9600},
+    )
+    graph = (
+      await create_lead_agent(
+        model,
+        ToolRegistry().register(lookup),
+        delegation_enabled=False,
+        config=AppConfig(model=ModelConfig(), mcp=McpConfig()),
+      )
+    ).agent
+    # 真实 DeepSeek 对第二个样本报告约 1 万输入 token，高于 7200 的测试预算。
+    for reasoning, output in [("x" * 30000, "done"), ("", "普通观测值正常。" * 1910)]:
+      messages = [
+        HumanMessage(content="查询"),
+        AIMessage(
+          content="",
+          tool_calls=[{"name": "lookup", "id": "c", "args": {}}],
+          additional_kwargs={"reasoning_content": reasoning},
+        ),
+        ToolMessage(content=output, tool_call_id="c"),
+      ]
+      with (
+        self.subTest(output_size=len(output)),
+        patch("httpx.AsyncClient.send", side_effect=AssertionError("超限请求不应发送")),
+        self.assertRaisesRegex(ValueError, "上下文超限"),
+      ):
+        await graph.ainvoke({"messages": messages})
 
   async def test_approval_resumes_before_tool_result_triggers_compaction(self):
     calls = []

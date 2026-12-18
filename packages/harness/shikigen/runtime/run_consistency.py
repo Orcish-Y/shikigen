@@ -1,16 +1,68 @@
 """只读核对 Run 的持久事件，以及已独立提交的 checkpoint。"""
 
+from typing import Any
+
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from langgraph.checkpoint.base import BaseCheckpointSaver
 
 from shikigen.checkpoint.reader import checkpoint_messages, read_checkpoint
-from shikigen.contracts.messages import message_content, message_identity
+from shikigen.contracts.messages import (
+  is_summary_message,
+  message_content,
+  message_identity,
+)
 from shikigen.contracts.runs import InvalidRunState, RunNotFound, RunStatus
 from shikigen.persistence import ChatStore
 
 
 class RunCheckpointMismatch(InvalidRunState):
   """Run 与 checkpoint 的结束标记、消息或待执行状态不匹配。"""
+
+
+def _find_compacted_tool_keys(
+  messages: list[Any],
+  history_by_key: dict[str | None, Any],
+  completed_compaction_ids: set[str],
+) -> set[str]:
+  """仅豁免本轮用户请求和首条保留工具请求之间的完整工具组。"""
+  if len(messages) < 3 or not is_summary_message(messages[0]):
+    return set()
+  summary, entry, first_tool_request = messages[:3]
+  if (
+    summary.id not in completed_compaction_ids
+    or not isinstance(entry, HumanMessage)
+    or not isinstance(first_tool_request, AIMessage)
+    or not first_tool_request.tool_calls
+  ):
+    return set()
+
+  # 轮内替换后摘要紧邻本轮入口。不能跳过孤立结果去寻找下一组请求。
+  history = iter(history_by_key.items())
+  entry_key = message_identity(message_content(entry))[1]
+  retained_key = message_identity(message_content(first_tool_request))[1]
+  if next(history, (None, None))[0] != entry_key:
+    return set()
+  omitted_keys = set()
+  pending_calls: set[str] = set()
+  for key, content in history:
+    if key is None:
+      return set()
+    if key == retained_key:
+      return omitted_keys if not pending_calls else set()
+    if pending_calls:
+      if content["type"] != "tool" or content["tool_call_id"] not in pending_calls:
+        return set()
+      pending_calls.remove(content["tool_call_id"])
+    elif (
+      content["type"] == "ai"
+      and content.get("generation_status") == "complete"
+      and content["tool_calls"]
+    ):
+      pending_calls = {call["id"] for call in content["tool_calls"]}
+    else:
+      return set()
+    omitted_keys.add(key)
+  return set()
 
 
 async def validate_run_checkpoint_consistency(
@@ -56,7 +108,19 @@ async def validate_run_checkpoint_consistency(
     for event in events
     if event["category"] == "message"
   }
+  completed_compaction_ids = {
+    event["content"]["compaction_id"]
+    for event in events
+    if event["event_type"] == "compaction_completed"
+  }
+  compacted_keys = _find_compacted_tool_keys(
+    messages, history_by_key, completed_compaction_ids
+  )
+  if compacted_keys.intersection(graph_by_key):
+    raise RunCheckpointMismatch(f"Run {run_id} 的压缩区间仍包含工具消息")
   for key, content in history_by_key.items():
+    if key in compacted_keys:
+      continue
     if content["type"] == "ai" and content.get("generation_status") != "complete":
       continue  # 中止正文只用于展示，不要求进入模型上下文。
     graph_content = graph_by_key.get(key)

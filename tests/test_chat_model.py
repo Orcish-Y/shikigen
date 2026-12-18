@@ -1,7 +1,11 @@
+import json
+import os
 import unittest
 from unittest.mock import Mock, patch
 
+import httpx
 from langchain_core.language_models.fake_chat_models import FakeMessagesListChatModel
+from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from langchain_deepseek import ChatDeepSeek
 from shikigen.app_config import ModelConfig
 from shikigen.core.model import create_chat_model, resolve_model_input_token_limit
@@ -28,6 +32,39 @@ class CreateChatModelTests(unittest.TestCase):
       model_provider="configured-provider",
       base_url="https://models.example.com/v1",
     )
+
+  def test_deepseek_tool_request_preserves_reasoning_on_the_wire(self):
+    messages = [
+      HumanMessage(content="查询"),
+      AIMessage(
+        content="",
+        additional_kwargs={"reasoning_content": "模拟推理"},
+        tool_calls=[{"name": "lookup", "id": "call-1", "args": {}}],
+      ),
+      ToolMessage(content="结果", tool_call_id="call-1"),
+    ]
+    tool = {"type": "function", "function": {"name": "lookup"}}
+
+    def send_response(request, **kwargs):
+      return httpx.Response(
+        200,
+        json={"choices": [{"message": {"role": "assistant", "content": "done"}}]},
+        request=request,
+      )
+
+    for provider in ("deepseek", "DeepSeek"):
+      with (
+        self.subTest(provider=provider),
+        patch.dict(os.environ, DEEPSEEK_API_KEY="test"),
+        patch.object(httpx.Client, "send", side_effect=send_response) as send,
+      ):
+        model = create_chat_model(
+          ModelConfig(provider=provider, base_url="https://api.deepseek.com")
+        )
+        model.bind_tools([tool]).invoke(messages)
+        payload = json.loads(send.call_args.args[0].content)
+        self.assertEqual(payload["messages"][1]["reasoning_content"], "模拟推理")
+        self.assertEqual(payload["messages"][2]["tool_call_id"], "call-1")
 
   def test_omits_missing_base_url(self) -> None:
     config = ModelConfig(default="configured-model", provider="configured-provider")
