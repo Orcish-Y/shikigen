@@ -26,8 +26,14 @@ class AgentCreationApiTests(AgentApiFixture):
     return (await client.get(f"/api/agents/{agent_id}")).json()["configuration"]
 
   async def test_create_and_copy_preserve_default_and_saved_source(self):
+    legacy_config = self.read_configuration()
+    legacy_config["agent_library"]["agents"][0].pop("auto_compaction_enabled", None)
+    self.save_configuration(legacy_config)
     async with self.client() as client:
       source = (await client.get("/api/agents/builtin-assistant")).json()
+      self.assertIs(source["configuration"]["auto_compaction_enabled"], True)
+      source = await self.update_agent(client, auto_compaction_enabled=False)
+      self.assertIs(source["configuration"]["auto_compaction_enabled"], False)
       response = await client.post(
         "/api/agents",
         json={
@@ -43,6 +49,7 @@ class AgentCreationApiTests(AgentApiFixture):
       self.assertEqual(UUID(agent_id).version, 4)
       self.assertFalse(created_configuration["is_builtin"])
       self.assertFalse(created_configuration["delegation_enabled"])
+      self.assertIs(created_configuration["auto_compaction_enabled"], True)
       self.assertEqual(created_configuration["tools"], [])
       response = await client.post(
         "/api/agents",
@@ -61,11 +68,16 @@ class AgentCreationApiTests(AgentApiFixture):
       self.assertNotEqual(copied_configuration["id"], agent_id)
       self.assertEqual(copied_configuration["tools"], source["configuration"]["tools"])
       self.assertTrue(copied_configuration["delegation_enabled"])
+      self.assertIs(copied_configuration["auto_compaction_enabled"], False)
       self.assertFalse(copied_configuration["is_builtin"])
       self.assertNotEqual(copied_configuration["id"], source["configuration"]["id"])
       catalog = (await client.get("/api/agents")).json()
       self.assertEqual(catalog["default_agent_id"], "builtin-assistant")
       self.assertEqual(len(catalog["data"]), 3)
+      self.assertEqual(
+        {agent["id"]: agent["auto_compaction_enabled"] for agent in catalog["data"]},
+        {"builtin-assistant": False, agent_id: True, copied_id: False},
+      )
       self.assertEqual(
         (await client.get(f"/api/agents/{agent_id}")).json()["configuration"],
         created_configuration,
@@ -79,7 +91,7 @@ class AgentCreationApiTests(AgentApiFixture):
         bindings.extend(tool.name for tool in tools)
         return self
 
-      async def _agenerate(self, messages, **kwargs):
+      async def _agenerate(self, messages, stop=None, run_manager=None, **kwargs):
         captures.append(messages)
         return ChatResult(
           generations=[ChatGeneration(message=AIMessage(content="完成"))]

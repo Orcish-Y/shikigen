@@ -144,6 +144,63 @@ class CompactionTests(unittest.IsolatedAsyncioTestCase):
       usage = (await client.get(run)).json()["data"]["usage"]
       self.assertEqual((usage["calls"], usage["total_tokens"]), (2, 20))
 
+  async def test_toggle_reuses_saved_summary_and_resumes_compaction(self):
+    async with self.open_client() as client:
+
+      async def set_auto_compaction(enabled):
+        path = "/api/agents/builtin-assistant"
+        detail = (await client.get(path)).json()
+        response = await client.put(
+          path,
+          json={
+            "version": detail["version"],
+            "configuration": {
+              "name": detail["configuration"]["name"],
+              "auto_compaction_enabled": enabled,
+            },
+          },
+        )
+        response.raise_for_status()
+        self.assertIs(
+          response.json()["configuration"]["auto_compaction_enabled"], enabled
+        )
+
+      self.responses.extend([make_reply("PRIVATE FIRST"), make_reply("first")])
+      initial_frames = await self.send_prompt(client, "first question")
+      self.assertEqual(initial_frames[-1]["data"]["status"], "completed")
+      self.assertEqual(len(self.requests), 2)
+      self.assertIn("PRIVATE FIRST", self.requests[-1][1].text)
+
+      await set_auto_compaction(False)
+      self.responses.append(make_reply("second"))
+      # 与首次触发使用同样长度的输入，关闭后应当只调用一次对话模型。
+      disabled_frames = await self.send_prompt(client, self.old_text)
+      self.assertEqual(
+        disabled_frames[-1]["data"]["status"], "completed", disabled_frames[-2:]
+      )
+      self.assertEqual(extract_compactions(disabled_frames), [])
+      self.assertEqual(len(self.requests), 3)
+      self.assertIn("PRIVATE FIRST", self.requests[-1][1].text)
+      self.assertEqual(self.requests[-1][-1].text, self.old_text)
+
+      await set_auto_compaction(True)
+      self.responses.extend([make_reply("PRIVATE NEXT"), make_reply("third")])
+      reenabled_frames = await self.send_prompt(client, "third question")
+      self.assertEqual(
+        reenabled_frames[-1]["data"]["status"], "completed", reenabled_frames[-2:]
+      )
+      self.assertEqual(len(self.requests), 5)
+      self.assertIn("PRIVATE FIRST", self.requests[-2][0].text)
+      self.assertIn("PRIVATE NEXT", self.requests[-1][1].text)
+      self.assertEqual(
+        [e["event_type"] for e in extract_compactions(reenabled_frames)],
+        ["started", "completed"],
+      )
+      history = (await client.get(f"/api/threads/{self.thread}/messages")).json()
+      self.assertNotIn(
+        "PRIVATE", str((initial_frames, disabled_frames, reenabled_frames, history))
+      )
+
   async def test_dialogue_failure_preserves_summary_across_restart(self):
     self.responses.extend(
       [make_reply("PRIVATE SUMMARY"), RuntimeError("dialogue failed")]

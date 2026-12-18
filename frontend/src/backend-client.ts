@@ -224,6 +224,7 @@ export class BackendSession {
         || !(agent.system_prompt===null || typeof agent.system_prompt==='string')
         || typeof agent.model_name!=='string' || !agent.model_name.trim() || typeof agent.model_provider!=='string'
         || typeof agent.is_enabled!=='boolean' || typeof agent.is_builtin!=='boolean' || typeof agent.is_deleted!=='boolean' || typeof agent.delegation_enabled!=='boolean'
+        || typeof agent.auto_compaction_enabled!=='boolean'
         || !Array.isArray(agent.tools) || !agent.tools.every(isToolPreview)
         || !Array.isArray(agent.approval_tools) || agent.approval_tools.some(name=>typeof name!=='string')) throw new Error('智能体配置格式无效');
       identities.add(agent.id);

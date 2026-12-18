@@ -23,6 +23,7 @@ class AgentConfiguration(BaseModel):
   model_name: str | None = None
   tools: list[ToolReference] = Field(default_factory=list)
   delegation_enabled: bool = True
+  auto_compaction_enabled: bool = True
   is_enabled: bool = True
   is_builtin: bool = True
   is_deleted: bool = False
@@ -84,6 +85,7 @@ class AgentConfigurationDraft(BaseModel):
   is_enabled: bool = True
   tools: list[ToolReference] = Field(default_factory=list)
   delegation_enabled: bool = False
+  auto_compaction_enabled: bool = True
 
   @field_validator("tools")
   @classmethod
@@ -118,6 +120,7 @@ class AgentRunConfiguration:
       system_prompt=configuration.system_prompt,
       tool_references=tuple(configuration.tools),
       delegation_enabled=configuration.delegation_enabled,
+      auto_compaction_enabled=configuration.auto_compaction_enabled,
     )
 
 

@@ -355,9 +355,40 @@ test('测试创建结果未知时，清空会补清旧测试并等后端确认',
   await waitFor(()=>assert.equal(composer.value,''));
 });
 
+function createBuiltinConfiguration(){
+  return {id:'builtin-assistant',name:'内置助手',icon:'🤖',description:'',system_prompt:null,model_name:null,is_enabled:true,is_builtin:true,is_deleted:false,tools:[],delegation_enabled:false,auto_compaction_enabled:true};
+}
+
+test('编辑器测试使用尚未保存的自动压缩开关',async()=>{
+  const {AgentsWorkspace}=await import('../src/components/agents/AgentsWorkspace.tsx');
+  const configuration=createBuiltinConfiguration();
+  const preview={...configuration,model_name:'fixture-model',model_provider:'openai',approval_tools:[]};
+  const submissions=[];
+  const session={
+    listAgents:async()=>({data:[preview],default_agent_id:configuration.id,version:'v1'}),
+    getAgent:async()=>({configuration,version:'v1',global_model_name:'fixture-model',data:preview}),
+    saveAgent:async()=>assert.fail('测试草稿不应保存配置'),
+    createAgentTest:async()=>({test_session_id:'test',thread_id:'thread'}),
+    sendAgentTest:async(_testId,_threadId,request,onRunFrame)=>{
+      submissions.push(request);
+      onRunFrame({event:'metadata',data:{thread_id:'thread',run_id:'run',status:'completed'}});
+    },
+    closeAgentTest:async()=>{},
+  };
+  render(React.createElement(AgentsWorkspace,{session}));
+  fireEvent.click(await screen.findByRole('button',{name:'编辑智能体'}));
+  fireEvent.click(await screen.findByRole('switch',{name:'自动压缩上下文'}));
+  fireEvent.click(screen.getByRole('button',{name:'打开智能体测试'}));
+  fireEvent.change(screen.getByRole('textbox',{name:'消息草稿'}),{target:{value:'测试草稿'}});
+  fireEvent.click(screen.getByRole('button',{name:'发送'}));
+  await waitFor(()=>assert.equal(submissions.length,1));
+  assert.equal(submissions[0].draft.auto_compaction_enabled,false);
+  assert.equal(configuration.auto_compaction_enabled,true);
+});
+
 test('新建保存后保留当前编辑器和测试输入，返回才释放测试',async()=>{
   const {AgentsWorkspace}=await import('../src/components/agents/AgentsWorkspace.tsx');
-  const builtin={id:'builtin-assistant',name:'内置助手',icon:'🤖',description:'',system_prompt:null,model_name:null,is_enabled:true,is_builtin:true,is_deleted:false,tools:[],delegation_enabled:false};
+  const builtin=createBuiltinConfiguration();
   const createPreview=configuration=>({...configuration,model_name:'fixture-model',model_provider:'openai',approval_tools:[]});
   let savedConfiguration=null,creates=0,defaultAgentId=builtin.id;
   const defaultChanges=[];

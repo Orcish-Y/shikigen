@@ -96,6 +96,10 @@ class CompactionGraphTests(unittest.IsolatedAsyncioTestCase):
           auto_compaction_enabled=auto_compaction_enabled,
           delegation_enabled=True,
         )
+        self.assertEqual(
+          "LeadSummarizationMiddleware.before_model" in graph.get_graph().nodes,
+          auto_compaction_enabled and input_token_limit is not None,
+        )
         result = await graph.ainvoke({"messages": messages})
         self.assertEqual(is_summary_message(result["messages"][0]), should_compact)
         self.assertEqual(

@@ -27,7 +27,7 @@ test('历史归属显示已删除状态并保留稳定 ID', async () => {
   assert.ok(screen.getByText('deleted-agent'));
 });
 
-const assistant = {id:'builtin-assistant',name:'内置助手',icon:'🤖',description:'日常聊天与任务',system_prompt:'## 工作方式\n\n保留 **历史**。',model_name:'fixture-model',model_provider:'openai',is_builtin:true,is_enabled:true,is_deleted:false,delegation_enabled:true,tools:[{catalog:'runtime',id:'add',name:'add',kind:'native',tags:['计算'],unavailable_reason:null}],approval_tools:['bash','write_file']};
+const assistant = {id:'builtin-assistant',name:'内置助手',icon:'🤖',description:'日常聊天与任务',system_prompt:'## 工作方式\n\n保留 **历史**。',model_name:'fixture-model',model_provider:'openai',is_builtin:true,is_enabled:true,is_deleted:false,delegation_enabled:true,auto_compaction_enabled:true,tools:[{catalog:'runtime',id:'add',name:'add',kind:'native',tags:['计算'],unavailable_reason:null}],approval_tools:['bash','write_file']};
 
 test('自建智能体确认后删除，预览回到默认项并通知历史会话', async()=>{
   const other={...assistant,id:'other',name:'备用助手',is_builtin:false};
@@ -278,8 +278,32 @@ for(const hasLocalChanges of [false,true])test(`默认冲突核实${hasLocalChan
   }else assert.equal(screen.getByRole('textbox',{name:'说明'}).value,'其他客户端的新说明');
 });
 
+test('自动压缩可以单独关闭，保存后重新打开编辑器仍为关闭',async()=>{
+  let configuration={...assistant};
+  const session={
+    listAgents:async()=>({data:[previewAgentConfiguration(configuration)],default_agent_id:assistant.id,version:'v1'}),
+    getAgent:async()=>({configuration,version:'v1',global_model_name:'fixture-model'}),
+    saveAgent:async(_id,draft)=>{
+      configuration={...configuration,...draft};
+      return {configuration,version:'v2',global_model_name:'fixture-model'};
+    },
+  };
+  render(React.createElement(AgentsWorkspace,{session}));
+  fireEvent.click(await screen.findByRole('button',{name:'编辑智能体'}));
+  const toggle=await screen.findByRole('switch',{name:'自动压缩上下文'});
+  assert.equal(toggle.checked,true);
+  fireEvent.click(toggle);
+  assert.equal(configuration.auto_compaction_enabled,true);
+  fireEvent.click(screen.getByRole('button',{name:'保存智能体'}));
+  await screen.findByText('智能体已保存。');
+  assert.equal(configuration.auto_compaction_enabled,false);
+  fireEvent.click(screen.getByRole('button',{name:'返回预览'}));
+  fireEvent.click(await screen.findByRole('button',{name:'编辑智能体'}));
+  assert.equal((await screen.findByRole('switch',{name:'自动压缩上下文'})).checked,false);
+});
+
 test('新建只创建草稿，取消恢复选择；复制保存后取得自建身份且默认不变', async()=>{
-  let savedConfiguration={...assistant,model_name:null};
+  let savedConfiguration={...assistant,model_name:null,auto_compaction_enabled:false};
   const catalog={data:[assistant],default_agent_id:assistant.id}, writes=[],reads=[];
   const session={
     listAgents:async()=>catalog,
@@ -293,6 +317,7 @@ test('新建只创建草稿，取消恢复选择；复制保存后取得自建�
   assert.equal((await screen.findByRole('textbox',{name:'名称'})).value,'新智能体');
   assert.ok(screen.getByText('未选择普通工具'));
   assert.match(screen.getByText(/general \/ bash/).textContent,/未开启/);
+  assert.equal(screen.getByRole('switch',{name:'自动压缩上下文'}).checked,true);
   assert.equal(writes.length,0);
   fireEvent.click(screen.getByRole('button',{name:'取消新建'}));
   fireEvent.click(screen.getByRole('button',{name:'放弃并离开'}));
@@ -305,6 +330,7 @@ test('新建只创建草稿，取消恢复选择；复制保存后取得自建�
   assert.equal(screen.getByRole('textbox',{name:'名称'}).value,'内置助手 副本');
   assert.equal(writes.length,1);
   assert.equal(writes[0].source_agent_id,'builtin-assistant');
+  assert.equal(writes[0].configuration.auto_compaction_enabled,false);
   assert.deepEqual(writes[0].configuration.tools,[{catalog:'runtime',id:'add',name:'add'}]);
   assert.notEqual(savedConfiguration.id,'builtin-assistant');
   assert.equal(writes[0].id,undefined);
@@ -424,6 +450,7 @@ test('迟到的复制响应不覆盖后发的新建草稿或带入来源能力',
   assert.equal(screen.getByRole('textbox',{name:'名称'}).value,'干净的新助手');
   assert.ok(screen.getByText('未选择普通工具'));
   assert.match(screen.getByText(/general \/ bash/).textContent,/未开启/);
+  assert.equal(screen.getByRole('switch',{name:'自动压缩上下文'}).checked,true);
   fireEvent.click(screen.getByRole('button',{name:'保存智能体'}));
   await waitFor(()=>assert.equal(reads.length,3));
   const configuration={...snapshot.configuration,...writes[0].configuration,id:'server-created-agent',is_builtin:false,tools:[],delegation_enabled:false};

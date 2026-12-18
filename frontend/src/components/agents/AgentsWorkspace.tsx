@@ -254,7 +254,7 @@ export function AgentsWorkspace({session,onNavigation,onOpenToolLibrary,onAgentD
       const result=await session.getAgent(source?.id??'builtin-assistant');
       if(editorRequestId.current!==requestId||currentSession.current!==selectedSession||previewedAgentIdRef.current!==previousId)return;
       const configuration=source?{...result.configuration,id:'',is_builtin:false,name:`${result.configuration.name.slice(0,117)} 副本`}
-        :{...result.configuration,id:'',name:'新智能体',icon:'🤖',description:'',system_prompt:'You are a helpful assistant.',model_name:null,tools:[],delegation_enabled:false,is_builtin:false,is_enabled:true,is_deleted:false};
+        :{...result.configuration,id:'',name:'新智能体',icon:'🤖',description:'',system_prompt:'You are a helpful assistant.',model_name:null,tools:[],delegation_enabled:false,auto_compaction_enabled:true,is_builtin:false,is_enabled:true,is_deleted:false};
       const templatePreview=result.data??source??catalog?.data[0];
       if(!templatePreview)throw new Error('无法读取智能体预览');
       const preview={...templatePreview,...configuration,tools:source?templatePreview.tools:[],model_name:configuration.model_name??result.global_model_name};
