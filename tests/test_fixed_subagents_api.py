@@ -12,12 +12,13 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 from agent_management_fixtures import AgentApiFixture
-from langchain_core.messages import AIMessage
+from langchain_core.messages import AIMessage, ToolMessage
 from langchain_core.utils.function_calling import convert_to_openai_tool
 from pydantic import Field
 from runtime_fixtures import ToolModel
 from shikigen.app_config import SubagentConfig
 from shikigen.contracts.tool_catalog import ToolReference
+from shikigen.core.approval import APPROVAL_POLICY
 from sse_fixtures import parse_sse_frames
 
 
@@ -458,6 +459,12 @@ class FixedSubagentsApiTests(AgentApiFixture):
       self.assertEqual(target.read_text(encoding="utf-8"), "approved child")
 
   async def test_parallel_children_can_approve_identical_local_tool_call_ids(self):
+    await self.check_parallel_child_decisions(reject_second=False)
+
+  async def test_parallel_children_apply_mixed_decisions_to_identical_call_ids(self):
+    await self.check_parallel_child_decisions(reject_second=True)
+
+  async def check_parallel_child_decisions(self, *, reject_second):
     targets = [Path(self.directory.name) / name for name in ("left.txt", "right.txt")]
     calls = [
       build_delegation_message("general", "left").tool_calls[0],
@@ -479,36 +486,88 @@ class FixedSubagentsApiTests(AgentApiFixture):
         len({pending["namespace"] for pending in required["interrupts"]}), 2
       )
       self.assertTrue(all(not target.exists() for target in targets))
-      response = await client.post(
-        run_path + "/approval-decisions", json=self.build_approval_decisions(required)
-      )
+      decisions = self.build_approval_decisions(required)
+      for pending in required["interrupts"]:
+        action = pending["value"]["action_requests"][0]
+        self.assertEqual(action["tool_call_id"], "child-write")
+        if reject_second and action["args"]["path"] == str(targets[1]):
+          decisions["responses"][pending["id"]]["decisions"][0]["type"] = "reject"
+      response = await client.post(run_path + "/approval-decisions", json=decisions)
       self.assertEqual(response.status_code, 200, response.text)
       self.assertEqual(
         parse_sse_frames(response.text)[-1]["data"]["status"], "completed"
       )
-      self.assertEqual(
-        [target.read_text(encoding="utf-8") for target in targets],
-        ["approved child", "approved child"],
-      )
+      self.assertEqual(targets[0].read_text(encoding="utf-8"), "approved child")
+      if reject_second:
+        self.assertFalse(targets[1].exists())
+      else:
+        self.assertEqual(targets[1].read_text(encoding="utf-8"), "approved child")
 
-  async def test_inherited_tool_removal_invalidates_child_without_replay(self):
+  async def test_child_approval_cannot_move_to_another_call_after_restart(self):
+    target = Path(self.directory.name) / "changed-policy.txt"
+    request = build_write_file_message(target)
+    request.tool_calls.append(
+      {
+        "id": "child-read",
+        "name": "read_file",
+        "args": {"path": str(target)},
+        "type": "tool_call",
+      }
+    )
+    async with self.client([build_delegation_message(), request]) as client:
+      _, run_path, _ = await self.start_delegation(client)
+      required = await self.get_required_approval(client, run_path)
+      actions = required["interrupts"][0]["value"]["action_requests"]
+      self.assertEqual([action["tool_call_id"] for action in actions], ["child-write"])
+    with patch.dict(APPROVAL_POLICY, {"write_file": False, "read_file": True}):
+      async with self.client() as client:
+        self.assertEqual(
+          (await client.get(run_path)).json()["data"]["status"], "interrupted"
+        )
+        self.assertFalse(target.exists())
+        response = await client.post(
+          run_path + "/approval-decisions", json=self.build_approval_decisions(required)
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(parse_sse_frames(response.text)[-1]["data"]["status"], "error")
+        run = (await client.get(run_path)).json()["data"]
+        self.assertEqual(run["error_code"], "execution_failed")
+        self.assertIn("审批决定与当前工具调用不匹配", run["error"])
+        self.assertFalse(target.exists())
+
+  async def test_inherited_tool_removal_returns_an_error_to_the_child(self):
     target = Path(self.directory.name) / "removed.txt"
     async with self.client(
-      [
-        build_delegation_message(),
-        build_write_file_message(target),
-        AIMessage(content="new run"),
-      ]
+      [build_delegation_message(), build_write_file_message(target)]
     ) as client:
       thread_path, run_path, _ = await self.start_delegation(client)
       required = await self.get_required_approval(client, run_path)
       await self.update_agent(client, tools=[])
+    model = RecordingToolModel(
+      responses=[
+        AIMessage(content="工具已移除"),
+        AIMessage(content="主任务完成"),
+        AIMessage(content="new run"),
+      ]
+    )
+    async with self.client(model=model) as client:
+      self.assertEqual(
+        (await client.get(run_path)).json()["data"]["status"], "interrupted"
+      )
+      self.assertEqual(model.model_inputs, [])
       response = await client.post(
         run_path + "/approval-decisions", json=self.build_approval_decisions(required)
       )
-      self.assertEqual(response.status_code, 409, response.text)
+      self.assertEqual(response.status_code, 200, response.text)
       snapshot = (await client.get(run_path)).json()["data"]
-      self.assertEqual(snapshot["error_code"], "configuration_incompatible")
+      self.assertEqual(snapshot["status"], "completed")
+      self.assertEqual(len(model.model_inputs), 2)
+      result = model.model_inputs[0][-1]
+      self.assertIsInstance(result, ToolMessage)
+      self.assertEqual(result.tool_call_id, "child-write")
+      self.assertEqual(result.status, "error")
+      self.assertIn("write_file is not a valid tool", result.content)
+      self.assertEqual(model.model_inputs[1][-1].content, "工具已移除")
       response = await client.post(
         thread_path + "/stream", json={"message": "新的任务"}
       )

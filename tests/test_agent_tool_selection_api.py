@@ -350,7 +350,8 @@ class AgentToolSelectionApiTests(AgentApiFixture):
               "args": {"path": str(target), "content": "never"},
             }
           ],
-        )
+        ),
+        AIMessage(content="工具不可用"),
       ]
     ) as client:
       thread_id = (await client.post("/api/threads")).json()["thread_id"]
@@ -374,9 +375,20 @@ class AgentToolSelectionApiTests(AgentApiFixture):
           }
         },
       )
-      self.assertEqual(response.status_code, 409, response.text)
+      self.assertEqual(response.status_code, 200, response.text)
+      self.assertEqual(
+        parse_sse_frames(response.text)[-1]["data"]["status"], "completed"
+      )
+      history = (await client.get(path + "/messages")).json()["data"]
+      results = [
+        m["content"]
+        for m in history
+        if m["content"].get("tool_call_id") == "removed-action"
+      ]
+      self.assertEqual(len(results), 1)
+      self.assertEqual(results[0]["status"], "error")
+      self.assertIn("write_file is not a valid tool", results[0]["content"])
       self.assertFalse(target.exists())
-      self.assertEqual((await client.post(path + "/cancel")).status_code, 200)
 
   async def test_duplicate_or_malformed_selections_do_not_change_configuration(self):
     reference = {"catalog": "runtime", "id": "add", "name": "add"}

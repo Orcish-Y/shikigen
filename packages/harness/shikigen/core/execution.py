@@ -24,7 +24,6 @@ class ExecutionPause:
 
   checkpoint: dict
   interrupts: tuple[dict, ...] = ()
-  graph_signature: str | None = None
 
 
 @dataclass(frozen=True, slots=True)

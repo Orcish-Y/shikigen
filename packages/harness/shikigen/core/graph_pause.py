@@ -1,11 +1,9 @@
 """从执行日志锁定根 checkpoint，并展开其中的全部待响应 Interrupt。"""
 
-import hashlib
-import json
 from collections.abc import Mapping
 from typing import Any
 
-from langchain_core.messages import AIMessage
+from langchain_core.messages import AIMessage, ToolCall
 from langgraph.types import Interrupt
 
 from shikigen.contracts.agents import AgentUnavailable
@@ -17,18 +15,16 @@ class InvalidCheckpoint(ValueError):
   """已读取的 checkpoint 不满足暂停结构或坐标约束。"""
 
 
-def graph_signature(agent) -> str | None:
-  """保存节点与连线的结构摘要，不保留 Graph 或智能体配置。"""
-  if not callable(getattr(agent, "get_graph", None)):
-    return None
-  graph = agent.get_graph()
-  structure = {
-    "nodes": sorted(graph.nodes),
-    "edges": sorted(
-      (edge.source, edge.target, edge.conditional) for edge in graph.edges
+def _latest_tool_calls(messages) -> list[ToolCall]:
+  """与审批中间件一致，只读取最后一条 AI 消息里的调用。"""
+  return next(
+    (
+      message.tool_calls
+      for message in reversed(messages)
+      if isinstance(message, AIMessage)
     ),
-  }
-  return hashlib.sha256(json.dumps(structure, sort_keys=True).encode()).hexdigest()
+    [],
+  )
 
 
 class GraphPauseCollector:
@@ -67,9 +63,8 @@ class GraphPauseCollector:
     snapshot = await agent.aget_state(self.checkpoint, subgraphs=True)
     if self.coordinate(snapshot.config) != self.checkpoint:
       raise InvalidCheckpoint("Graph returned a different checkpoint")
-    graph_nodes = (
-      agent.get_graph().nodes if callable(getattr(agent, "get_graph", None)) else None
-    )
+    graph = agent.get_graph() if callable(getattr(agent, "get_graph", None)) else None
+    graph_nodes = graph.nodes if graph is not None else None
     if graph_nodes is not None and any(
       task.name not in graph_nodes for task in snapshot.tasks
     ):
@@ -101,42 +96,50 @@ class GraphPauseCollector:
             actions = (
               value.get("action_requests", []) if isinstance(value, dict) else []
             )
-            calls = {
-              call["id"]: call
-              for message in state.values.get("messages", [])
-              if isinstance(message, AIMessage)
-              for call in message.tool_calls
-            }
-            for action in actions if isinstance(actions, list) else []:
-              if not isinstance(action, dict) or "tool_reference" not in action:
-                continue
-              if "execution" in action:
-                child_namespace = await self._validate_delegated_action(
-                  agent, state, item, action
+            if isinstance(actions, list) and actions:
+              if (
+                task.name.endswith(".after_model")
+                and graph_nodes is not None
+                and "tools" not in graph_nodes
+              ):
+                raise AgentUnavailable("审批后需要的工具节点已不可用")
+              if not all(isinstance(action, dict) for action in actions):
+                raise InvalidCheckpoint("Invalid approval action")
+              execution = actions[0].get("execution")
+              if any(action.get("execution") != execution for action in actions):
+                raise InvalidCheckpoint("Approval spans multiple executions")
+              calls = _latest_tool_calls(state.values.get("messages", []))
+              if execution is not None:
+                child_namespace, calls = await self._read_delegated_calls(
+                  agent, state, item, execution, calls
                 )
                 pending[item.id]["namespace"] = child_namespace
-                continue
-              call = calls.get(action.get("tool_call_id"))
-              if call is None or any(
-                call[key] != action.get(key) for key in ("name", "args")
-              ):
-                raise InvalidCheckpoint("Approval action does not match its tool call")
+              # 仅核对原调用，当前策略由恢复执行的审批中间件处理。
+              calls_by_id = {call["id"]: call for call in calls}
+              if len(calls_by_id) != len(calls):
+                raise InvalidCheckpoint("Duplicate tool call ID in approval")
+              for action in actions:
+                call = calls_by_id.pop(action.get("tool_call_id"), None)
+                if call is None or any(
+                  call[key] != action.get(key) for key in ("name", "args")
+                ):
+                  raise InvalidCheckpoint("Approval does not match its tool call")
             found.add(item.id)
       return found
 
     await collect_interrupts(snapshot)
     if pending:
-      return ExecutionPause(
-        self.checkpoint, tuple(pending.values()), graph_signature(agent)
-      )
+      return ExecutionPause(self.checkpoint, tuple(pending.values()))
     if snapshot.next or snapshot.interrupts:
       raise InvalidCheckpoint("Paused checkpoint has no complete pending Interrupts")
     return None
 
-  async def _validate_delegated_action(self, agent, state, interrupt, action) -> str:
+  async def _read_delegated_calls(
+    self, agent, state, interrupt, execution, calls
+  ) -> tuple[str, list[ToolCall]]:
     """按持久父调用和精确子坐标核对工具间接子图，不猜测类型或最新状态。"""
     try:
-      scope = DelegatedApproval.model_validate(action["execution"])
+      scope = DelegatedApproval.model_validate(execution)
     except ValueError as error:
       raise InvalidCheckpoint("Invalid delegated approval identity") from error
     parent_coordinate = scope.parent_checkpoint.model_dump(mode="json")
@@ -146,23 +149,7 @@ class GraphPauseCollector:
     namespace = coordinate["configurable"]["checkpoint_ns"]
     if not namespace or namespace == parent_coordinate["configurable"]["checkpoint_ns"]:
       raise InvalidCheckpoint("Delegation requires a distinct child checkpoint")
-    parent_message = next(
-      (
-        message
-        for message in reversed(state.values.get("messages", []))
-        if isinstance(message, AIMessage)
-      ),
-      None,
-    )
-    parent_calls = (
-      [
-        call
-        for call in parent_message.tool_calls
-        if call["id"] == scope.path[-1].tool_call_id
-      ]
-      if parent_message is not None
-      else []
-    )
+    parent_calls = [call for call in calls if call["id"] == scope.path[-1].tool_call_id]
     if (
       len(parent_calls) != 1
       or parent_calls[0]["name"] != "task"
@@ -194,15 +181,5 @@ class GraphPauseCollector:
     ]
     if len(child_interrupts) != 1:
       raise InvalidCheckpoint("Child Interrupt does not match its persisted checkpoint")
-    calls = [
-      call
-      for message in child_checkpoint.checkpoint["channel_values"].get("messages", [])
-      if isinstance(message, AIMessage)
-      for call in message.tool_calls
-      if call["id"] == action.get("tool_call_id")
-    ]
-    if len(calls) != 1 or any(
-      calls[0][key] != action.get(key) for key in ("name", "args")
-    ):
-      raise InvalidCheckpoint("Child approval does not match its original tool call")
-    return namespace
+    messages = child_checkpoint.checkpoint["channel_values"].get("messages", [])
+    return namespace, _latest_tool_calls(messages)

@@ -184,7 +184,6 @@ class RunTransitions:
         {
           "checkpoint": outcome.pause.checkpoint,
           "interrupts": list(outcome.pause.interrupts),
-          "graph_signature": outcome.pause.graph_signature,
         }
       )
       if approval.checkpoint.configurable.thread_id != thread_id:
@@ -282,7 +281,7 @@ class RunTransitions:
         "approval_required",
         "approval",
         key,
-        approval.model_dump(mode="json"),
+        approval.model_dump(mode="json", exclude_none=True),
       )
       required = await transaction.events.event_by_key(thread_id, run_id, key)
       assert required is not None

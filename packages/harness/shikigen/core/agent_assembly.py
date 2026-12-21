@@ -3,8 +3,6 @@
 from dataclasses import dataclass, field
 from typing import Any
 
-from langchain_core.utils.function_calling import convert_to_openai_tool
-
 from shikigen.app_config import SubagentsConfig
 from shikigen.contracts.agents import AgentConfigurationUnavailable, AgentUnavailable
 from shikigen.contracts.tool_catalog import ToolReference
@@ -61,7 +59,6 @@ async def _assemble_tools(
     )
     tool_bindings[tool.name] = {
       "tool_reference": {"catalog": reference.catalog, "id": reference.id},
-      "input_schema": convert_to_openai_tool(tool)["function"]["parameters"],
     }
   return tool_registry, tool_bindings
 

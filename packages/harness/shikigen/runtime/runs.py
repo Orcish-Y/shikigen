@@ -28,7 +28,6 @@ from shikigen.contracts.runs import (
   RunStatus,
   StorageConflict,
 )
-from shikigen.core.approval import validate_responses
 from shikigen.core.execution import (
   ExecutionRegistry,
   RunExecution,
@@ -201,12 +200,11 @@ class RunService:
       if previous is not None:
         await self.wait_run(previous)
       async with self._agent_service.coordinate_execution():
-        agent, required = await self.recovery.prepare_resume(
+        agent = await self.recovery.prepare_resume(
           run,
           run_configuration=run_configuration,
           expected_checkpoint_id=expected_checkpoint_id,
         )
-        validate_responses(required, submission)
         accepted = await self._transitions.accept_approval_decisions(
           thread_id=thread_id, run_id=run_id, submission=submission
         )

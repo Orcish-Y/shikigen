@@ -27,12 +27,10 @@ from shikigen.contracts.runs import (
   RunSnapshot,
   RunStatus,
 )
-from shikigen.core.approval import validate_tool_bindings
 from shikigen.core.execution import ExecutionRegistry
 from shikigen.core.graph_pause import (
   GraphPauseCollector,
   InvalidCheckpoint,
-  graph_signature,
 )
 from shikigen.persistence import ChatStore
 from shikigen.persistence.database import temporary_storage_error
@@ -167,7 +165,7 @@ class RunRecoveryCoordinator:
     purpose: Literal["configuration", "continuation"] = "continuation",
     run_configuration: AgentRunConfiguration | None = None,
     expected_checkpoint_id: str | None = None,
-  ) -> tuple[Any, ApprovalRequired]:
+  ) -> Any:
     """一次读取、一次装配；共享启动检查与审批接收的兼容性规则。"""
     required = None
     try:
@@ -186,17 +184,7 @@ class RunRecoveryCoordinator:
         )
         run_configuration = AgentRunConfiguration.from_configuration(configuration)
       assembly = await self._agent_service.create_run_agent(run_configuration)
-      validate_tool_bindings(
-        required,
-        assembly.tool_bindings,
-        assembly.subagent_tools,
-      )
       agent = assembly.agent
-      if (
-        required.graph_signature is not None
-        and required.graph_signature != graph_signature(agent)
-      ):
-        raise AgentUnavailable("checkpoint 对应的执行图结构已变化")
       collector = GraphPauseCollector(run["thread_id"])
       collector.checkpoint = required.checkpoint.model_dump(mode="json")
       pause = await collector.read_pause(agent)
@@ -205,7 +193,7 @@ class RunRecoveryCoordinator:
         != {entry.id: entry.model_dump(mode="json") for entry in required.interrupts}
       ):
         raise InvalidCheckpoint("Persisted approval does not match its checkpoint")
-      return agent, required
+      return agent
     except (AgentDisabled, AgentConfigurationUnavailable):
       raise
     except (AgentUnavailable, AgentNotFound) as error:

@@ -18,6 +18,7 @@ from runtime_fixtures import ToolModel, assemble_test_runtime, make_tool_binding
 from shikigen.app_config import AppConfig, McpConfig, ModelConfig
 from shikigen.contracts.events import ApprovalSubmission
 from shikigen.contracts.runs import (
+  ApprovalConfigurationConflict,
   ApprovalConflict,
   InvalidApprovalResponse,
   InvalidRunState,
@@ -142,6 +143,12 @@ class ApprovalResumeTests(unittest.IsolatedAsyncioTestCase):
       )
       self.assertEqual(calls.call_count, 1)
       self.assertIsInstance(calls.call_args.args[0], Command)
+      decisions = next(iter(calls.call_args.args[0].resume.values()))["decisions"]
+      self.assertEqual(
+        [decision["tool_call_id"] for decision in decisions],
+        ["write-1", "bash-1", "bash-repeat"],
+      )
+      self.assertNotIn("tool_call_id", next(iter(responses.values()))["decisions"][0])
       self.assertEqual(
         calls.call_args.kwargs["config"]["configurable"],
         first_pending["checkpoint"]["configurable"],
@@ -185,6 +192,29 @@ class ApprovalResumeTests(unittest.IsolatedAsyncioTestCase):
         outcome=ExecutionOutcome(ExecutionReason.COMPLETED),
       )
 
+  async def test_missing_pending_node_prevents_tool_execution(self):
+    await self.check_missing_node("ToolIdentityApprovalMiddleware.after_model")
+
+  async def test_missing_tool_node_prevents_approval(self):
+    await self.check_missing_node("tools")
+
+  async def check_missing_node(self, node_name):
+    responses = await self.responses()
+    graph = self.agent.get_graph()
+    graph.nodes.pop(node_name)
+    with (
+      patch.object(self.agent, "get_graph", return_value=graph),
+      self.assertRaises(ApprovalConfigurationConflict),
+    ):
+      await self.runtime.runs.resume_run(self.thread, self.run_id, responses)
+    self.assertEqual(self.calls, [])
+    run = await self.store.get_run(self.run_id, self.thread)
+    assert run is not None
+    self.assertEqual(run["error_code"], "configuration_incompatible")
+    self.assertFalse(
+      any(e["event_type"] == "approval_resolved" for e in await self.facts())
+    )
+
   async def test_invalid_responses_leave_pending_unchanged(self):
     before = await self.facts()
     responses = await self.responses()
@@ -196,6 +226,7 @@ class ApprovalResumeTests(unittest.IsolatedAsyncioTestCase):
     for decision in (
       {"type": "edit"},
       {"type": "respond"},
+      {"type": "approve", "tool_call_id": "forged"},
       {"type": "approve", "message": "extra"},
     ):
       with self.assertRaises(ValidationError):

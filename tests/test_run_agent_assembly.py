@@ -5,7 +5,6 @@ from functools import partial
 from unittest.mock import AsyncMock, patch, sentinel
 
 from langchain_core.tools import tool
-from langchain_core.utils.function_calling import convert_to_openai_tool
 from shikigen.app_config import (
   AppConfig,
   McpConfig,
@@ -102,7 +101,6 @@ class RunAgentAssemblyTests(unittest.IsolatedAsyncioTestCase):
       {
         "write_file": {
           "tool_reference": {"catalog": "runtime", "id": "write_file"},
-          "input_schema": convert_to_openai_tool(write_file)["function"]["parameters"],
         }
       },
     )

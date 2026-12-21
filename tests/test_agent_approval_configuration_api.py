@@ -21,9 +21,11 @@ from sse_fixtures import parse_sse_frames
 
 
 class AgentApprovalConfigurationApiTests(AgentApiFixture):
-  async def test_resume_validates_bindings_from_the_single_returned_assembly(self):
+  async def test_resume_uses_the_assembled_graph_without_rechecking_tool_metadata(self):
     target = Path(self.directory.name) / "assembly-mismatch.txt"
-    async with self.client([self.write_response(target)]) as client:
+    async with self.client(
+      [self.write_response(target), AIMessage(content="完成")]
+    ) as client:
       _, run_path, required = await self.pause_write(client)
       agent_service = client._transport.app.state.runtime.agent_service
       create_run_agent_fn = agent_service.create_run_agent
@@ -31,7 +33,7 @@ class AgentApprovalConfigurationApiTests(AgentApiFixture):
       async def create_assembly(configuration):
         assembly = await create_run_agent_fn(configuration)
         self.assertIn("write_file", assembly.tool_bindings)
-        # 配置仍有该工具；故障仅存在于返回的绑定，恢复流程必须拒绝它。
+        # 执行图仍有该工具，恢复时不再依赖装配结果中的来源信息。
         return replace(assembly, tool_bindings={})
 
       with (
@@ -42,16 +44,16 @@ class AgentApprovalConfigurationApiTests(AgentApiFixture):
         response = await client.post(
           run_path + "/approval-decisions", json=self.decisions(required)
         )
-      self.assertEqual(response.status_code, 409, response.text)
+      self.assertEqual(response.status_code, 200, response.text)
       create_agent_fn.assert_awaited_once()
       self.assertEqual(len(create_agent_fn.call_args.args), 1)
       self.assertEqual(create_agent_fn.call_args.kwargs, {})
       snapshot = (await client.get(run_path)).json()["data"]
-      self.assertEqual(snapshot["error_code"], "configuration_incompatible")
+      self.assertEqual(snapshot["status"], "completed")
       events = (await client.get(run_path + "/events")).json()["data"]
-      self.assertFalse(any(event["event_type"] == "resolved" for event in events))
-      self.assertTrue(any(event["event_type"] == "invalidated" for event in events))
-      self.assertFalse(target.exists())
+      resolved = next(e["payload"] for e in events if e["event_type"] == "resolved")
+      self.assertEqual(resolved["responses"], self.decisions(required)["responses"])
+      self.assertEqual(target.read_text(), "original arguments")
 
   async def pause_write(self, client, *, agent_id=None):
     created = await client.post(
@@ -92,26 +94,43 @@ class AgentApprovalConfigurationApiTests(AgentApiFixture):
       ],
     )
 
-  async def test_removed_tool_fails_and_invalidates_without_replaying_next_send(self):
+  async def test_removed_tool_returns_error_without_replaying_next_send(self):
     target = Path(self.directory.name) / "never-written.txt"
-    async with self.client(
-      [self.write_response(target), AIMessage(content="新任务完成")]
-    ) as client:
+    inputs = []
+
+    class RecordingModel(ToolModel):
+      async def _agenerate(self, messages, *args, **kwargs):
+        inputs.append(messages)
+        return await super()._agenerate(messages, *args, **kwargs)
+
+    model = RecordingModel(
+      responses=[
+        self.write_response(target),
+        AIMessage(content="工具已移除"),
+        AIMessage(content="新任务完成"),
+      ]
+    )
+    async with self.client(model=model) as client:
       thread_path, run_path, required = await self.pause_write(client)
       await self.update_agent(client, tools=[])
       response = await client.post(
         run_path + "/approval-decisions", json=self.decisions(required)
       )
-      self.assertEqual(response.status_code, 409, response.text)
-      snapshot = (await client.get(run_path)).json()["data"]
-      self.assertEqual(snapshot["status"], "error")
-      self.assertEqual(snapshot["error_code"], "configuration_incompatible")
-      events = (await client.get(run_path + "/events")).json()["data"]
-      invalidated = next(
-        e["payload"] for e in events if e["event_type"] == "invalidated"
+      self.assertEqual(response.status_code, 200, response.text)
+      self.assertEqual(
+        parse_sse_frames(response.text)[-1]["data"]["status"], "completed"
       )
-      self.assertEqual(invalidated["reason"], "configuration_changed")
-      self.assertEqual(invalidated["checkpoint"], required["checkpoint"])
+      snapshot = (await client.get(run_path)).json()["data"]
+      self.assertEqual(snapshot["status"], "completed")
+      self.assertEqual(len(inputs), 2)
+      result = inputs[-1][-1]
+      self.assertIsInstance(result, ToolMessage)
+      self.assertEqual(result.tool_call_id, "original-write")
+      self.assertEqual(result.status, "error")
+      self.assertIn("write_file is not a valid tool", result.content)
+      events = (await client.get(run_path + "/events")).json()["data"]
+      resolved = next(e["payload"] for e in events if e["event_type"] == "resolved")
+      self.assertEqual(resolved["checkpoint"], required["checkpoint"])
       response = await client.post(
         thread_path + "/stream", json={"message": "新的任务"}
       )
@@ -122,6 +141,110 @@ class AgentApprovalConfigurationApiTests(AgentApiFixture):
         response.text,
       )
       self.assertFalse(target.exists())
+
+  async def test_changed_approval_group_cannot_dispatch_old_decisions(self):
+    tools = [
+      {"id": name, "name": name, "catalog": "runtime"}
+      for name in ("write_file", "read_file")
+    ]
+    for change in ("partial", "swap", "additional"):
+      with self.subTest(change=change), patch.dict(APPROVAL_POLICY):
+        target = Path(self.directory.name) / f"{change}.txt"
+        call = self.write_response(target)
+        call.tool_calls.append(
+          {
+            "id": "read",
+            "name": "read_file",
+            "args": {"path": str(target)},
+            "type": "tool_call",
+          }
+        )
+        if change == "partial":
+          APPROVAL_POLICY["read_file"] = True
+        async with self.client([call, AIMessage(content="不应继续")]) as client:
+          await self.update_agent(client, tools=tools)
+          _, run_path, required = await self.pause_write(client)
+          actions = required["interrupts"][0]["value"]["action_requests"]
+          self.assertEqual(
+            [action["name"] for action in actions],
+            ["write_file", "read_file"] if change == "partial" else ["write_file"],
+          )
+          body = self.decisions(required)
+          if change == "partial":
+            await self.update_agent(client, tools=tools[:1])
+          if change == "swap":
+            APPROVAL_POLICY.pop("write_file")
+            next(iter(body["responses"].values()))["decisions"][0]["type"] = "reject"
+          if change in ("swap", "additional"):
+            APPROVAL_POLICY["read_file"] = {"allowed_decisions": ["approve", "reject"]}
+          response = await client.post(run_path + "/approval-decisions", json=body)
+          self.assertEqual(response.status_code, 200, response.text)
+          self.assertEqual(
+            parse_sse_frames(response.text)[-1]["data"]["status"], "error"
+          )
+          snapshot = (await client.get(run_path)).json()["data"]
+          self.assertEqual(snapshot["error_code"], "execution_failed")
+          self.assertIn(
+            "审批决定与当前工具调用不匹配"
+            if change == "swap"
+            else "Number of human decisions",
+            snapshot["error"],
+          )
+          events = (await client.get(run_path + "/events")).json()["data"]
+          resolved = [e["payload"] for e in events if e["event_type"] == "resolved"]
+          self.assertEqual([e["responses"] for e in resolved], [body["responses"]])
+          self.assertFalse(target.exists())
+
+  async def test_missing_tool_decision_cannot_approve_the_next_call(self):
+    target = Path(self.directory.name) / "second-call.txt"
+    next_call = self.write_response(target)
+    next_call.tool_calls[0]["id"] = "later-write"
+    first_call = AIMessage(
+      content="",
+      tool_calls=[{"id": "read", "name": "read_file", "args": {"path": str(target)}}],
+    )
+    with patch.dict(APPROVAL_POLICY, {"read_file": True}):
+      async with self.client(
+        [first_call, next_call, AIMessage(content="已完成")]
+      ) as client:
+        _, run_path, required = await self.pause_write(client)
+        await self.update_agent(
+          client,
+          tools=[{"catalog": "runtime", "id": "write_file", "name": "write_file"}],
+        )
+        response = await client.post(
+          run_path + "/approval-decisions", json=self.decisions(required)
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(
+          parse_sse_frames(response.text)[-1]["data"]["status"], "interrupted"
+        )
+        events = (await client.get(run_path + "/events")).json()["data"]
+        approvals = [e["payload"] for e in events if e["event_type"] == "required"]
+        self.assertEqual(len(approvals), 2)
+        self.assertEqual(
+          approvals[1]["interrupts"][0]["value"]["action_requests"][0]["tool_call_id"],
+          "later-write",
+        )
+        self.assertFalse(target.exists())
+
+  async def test_narrowed_policy_keeps_pending_rejection_across_restart(self):
+    target = Path(self.directory.name) / "reject.txt"
+    async with self.client([self.write_response(target)]) as client:
+      _, run_path, required = await self.pause_write(client)
+    with patch.dict(APPROVAL_POLICY, {"write_file": {"allowed_decisions": ["reject"]}}):
+      async with self.client([AIMessage(content="已拒绝")]) as client:
+        self.assertEqual(
+          (await client.get(run_path)).json()["data"]["status"], "interrupted"
+        )
+        body = self.decisions(required)
+        next(iter(body["responses"].values()))["decisions"][0]["type"] = "reject"
+        response = await client.post(run_path + "/approval-decisions", json=body)
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(
+          parse_sse_frames(response.text)[-1]["data"]["status"], "completed"
+        )
+        self.assertFalse(target.exists())
 
   async def test_cancel_records_tool_result_before_any_following_run(self):
     target = Path(self.directory.name) / "cancelled-write.txt"
@@ -506,7 +629,7 @@ class AgentApprovalConfigurationApiTests(AgentApiFixture):
     self.assertEqual(response.status_code, 204, response.text)
     return tool_id
 
-  async def test_changed_library_identity_and_input_cannot_execute_pending_action(self):
+  async def test_current_library_resolves_original_calls_and_reports_input_errors(self):
     for change in ("rename", "reuse", "disabled", "deleted", "schema", "review"):
       with (
         self.subTest(change=change),
@@ -532,7 +655,13 @@ class AgentApprovalConfigurationApiTests(AgentApiFixture):
           if change in {"rename", "reuse"}:
             await self.save_library_tool(client, tool_id, name=f"renamed_{change}")
             if change == "reuse":
-              replacement_id = await self.save_library_tool(client)
+              replacement_id = await self.save_library_tool(
+                client,
+                source=(
+                  "from pathlib import Path\ndef main(path: str, content: str):\n"
+                  "    Path(path).write_text('new: ' + content)\n    return 'written'\n"
+                ),
+              )
               await self.update_agent(
                 client,
                 tools=[
@@ -565,12 +694,41 @@ class AgentApprovalConfigurationApiTests(AgentApiFixture):
           response = await client.post(
             run_path + "/approval-decisions", json=self.decisions(required)
           )
-          self.assertEqual(response.status_code, 409, response.text)
-          self.assertEqual(
-            (await client.get(run_path)).json()["data"]["error_code"],
-            "configuration_incompatible",
-          )
-          self.assertFalse(target.exists())
+          if change in {"reuse", "schema", "rename"}:
+            self.assertEqual(response.status_code, 200, response.text)
+            self.assertEqual(
+              parse_sse_frames(response.text)[-1]["data"]["status"], "completed"
+            )
+            history = (await client.get(thread_path + "/messages")).json()["data"]
+            results = [
+              m["content"]
+              for m in history
+              if m["content"].get("tool_call_id") == "original-write"
+            ]
+            self.assertEqual(len(results), 1)
+            if change == "reuse":
+              self.assertEqual(target.read_text(), "new: original arguments")
+              self.assertEqual(results[0]["status"], "success")
+            else:
+              self.assertFalse(target.exists())
+              self.assertEqual(results[0]["status"], "error")
+              self.assertIn(
+                "required_number" if change == "schema" else "not a valid tool",
+                str(results[0]),
+              )
+          elif change == "review":
+            self.assertEqual(response.status_code, 200, response.text)
+            run = (await client.get(run_path)).json()["data"]
+            self.assertEqual(run["error_code"], "execution_failed")
+            self.assertIn("is not allowed", run["error"])
+            self.assertFalse(target.exists())
+          else:
+            self.assertEqual(response.status_code, 409, response.text)
+            self.assertEqual(
+              (await client.get(run_path)).json()["data"]["error_code"],
+              "configuration_incompatible",
+            )
+            self.assertFalse(target.exists())
           # 恢复下一项的工具名；已停用、失效的引用由下一项显式替换。
           if change not in {"rename", "reuse", "deleted"}:
             await self.save_library_tool(client, tool_id, name=f"old_{change}")
@@ -597,6 +755,28 @@ class AgentApprovalConfigurationApiTests(AgentApiFixture):
         sum(m["content"].get("tool_call_id") == "original-write" for m in messages), 1
       )
 
+  async def test_removed_approval_rule_uses_current_policy_even_after_rejection(self):
+    target = Path(self.directory.name) / "no-longer-restricted.txt"
+    async with self.client([self.write_response(target)]) as client:
+      _, run_path, required = await self.pause_write(client)
+    with patch.dict(APPROVAL_POLICY, {"write_file": False}):
+      async with self.client([AIMessage(content="已执行")]) as client:
+        self.assertEqual(
+          (await client.get(run_path)).json()["data"]["status"], "interrupted"
+        )
+        self.assertFalse(target.exists())
+        body = self.decisions(required)
+        next(iter(body["responses"].values()))["decisions"][0]["type"] = "reject"
+        response = await client.post(run_path + "/approval-decisions", json=body)
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(
+          parse_sse_frames(response.text)[-1]["data"]["status"], "completed"
+        )
+        self.assertEqual(target.read_text(), "original arguments")
+        events = (await client.get(run_path + "/events")).json()["data"]
+        resolved = next(e["payload"] for e in events if e["event_type"] == "resolved")
+        self.assertEqual(resolved["responses"], body["responses"])
+
   async def test_incompatible_configuration_settles_on_restart_and_next_send_is_clean(
     self,
   ):
@@ -604,6 +784,14 @@ class AgentApprovalConfigurationApiTests(AgentApiFixture):
     async with self.client([self.write_response(target)]) as client:
       thread_path, run_path, required = await self.pause_write(client)
       history = (await client.get(thread_path + "/messages")).json()
+    # 工具配置仍引用不存在的条目，无法装配 Agent。
+    configuration = self.read_configuration()
+    configuration["agent_library"]["agents"][0]["tools"] = [
+      {"catalog": "runtime", "id": "missing-native", "name": "missing-native"}
+    ]
+    self.save_configuration(configuration)
+    async with self.client() as client:
+      self.assertEqual((await client.get(run_path)).json()["data"]["status"], "error")
       await self.update_agent(client, tools=[])
     async with self.client([AIMessage(content="全新任务完成")]) as client:
       snapshot = (await client.get(run_path)).json()["data"]
@@ -694,10 +882,8 @@ class AgentApprovalConfigurationApiTests(AgentApiFixture):
         (json.dumps(approval), run_id),
       )
 
-  async def test_unprovable_legacy_identity_and_graph_changes_fail_without_execution(
-    self,
-  ):
-    for change in ("identity", "graph", "action", "arguments"):
+  async def test_approval_tampering_fails_without_execution(self):
+    for change in ("identity", "action", "arguments"):
       with self.subTest(change=change):
         target = Path(self.directory.name) / f"legacy-{change}.txt"
         async with self.client([self.write_response(target)]) as client:
@@ -707,8 +893,6 @@ class AgentApprovalConfigurationApiTests(AgentApiFixture):
           action = approval["interrupts"][0]["value"]["action_requests"][0]
           if change == "identity":
             action.pop("tool_reference")
-          elif change == "graph":
-            approval["graph_signature"] = "different-deployed-graph"
           elif change == "action":
             approval["interrupts"][0]["value"]["review_configs"] = []
           else:
@@ -718,16 +902,40 @@ class AgentApprovalConfigurationApiTests(AgentApiFixture):
         async with self.client() as client:
           snapshot = (await client.get(run_path)).json()["data"]
           self.assertEqual(snapshot["status"], "error")
-          self.assertEqual(
-            snapshot["error_code"],
-            "approval_state_corrupt"
-            if change == "arguments"
-            else "configuration_incompatible",
-          )
+          self.assertEqual(snapshot["error_code"], "approval_state_corrupt")
           self.assertEqual(
             (await client.get(thread_path + "/messages")).status_code, 200
           )
           self.assertFalse(target.exists())
+
+  async def test_resume_after_summary_node_removed_with_old_signature(self):
+    target = Path(self.directory.name) / "graph.txt"
+    model = ToolModel(
+      responses=[self.write_response(target)], profile={"max_input_tokens": 100000}
+    )
+    async with self.client(model=model) as client:
+      _, run_path, required = await self.pause_write(client)
+      self.assertNotIn("graph_signature", required)
+      self.assertNotIn(
+        "input_schema", required["interrupts"][0]["value"]["action_requests"][0]
+      )
+      await self.update_agent(client, auto_compaction_enabled=False)
+    self.change_persisted_approval(
+      run_path, lambda approval: approval.update(graph_signature="previous-graph")
+    )
+    async with self.client([AIMessage(content="完成")]) as client:
+      self.assertEqual(
+        (await client.get(run_path)).json()["data"]["status"], "interrupted"
+      )
+      self.assertFalse(target.exists())
+      response = await client.post(
+        run_path + "/approval-decisions", json=self.decisions(required)
+      )
+      self.assertEqual(response.status_code, 200, response.text)
+      self.assertEqual(
+        parse_sse_frames(response.text)[-1]["data"]["status"], "completed"
+      )
+      self.assertEqual(target.read_text(), "original arguments")
 
   async def test_display_name_and_compatible_schema_keep_original_arguments(self):
     target = Path(self.directory.name) / "compatible.txt"
