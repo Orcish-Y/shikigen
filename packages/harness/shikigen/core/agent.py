@@ -22,7 +22,7 @@ from shikigen.core.tool_assembly import (
 from shikigen.core.tool_registry import ToolRegistry
 from shikigen.middleware.logging_middleware import LoggingMiddleware
 from shikigen.middleware.summarization_middleware import (
-  LeadSummarizationMiddleware,
+  ContextCompactionMiddleware,
 )
 from shikigen.middleware.tool_error_handling_middleware import (
   ToolErrorHandlingMiddleware,
@@ -135,6 +135,7 @@ async def _create_lead_graph(
       build_task_tool(
         model,
         task_tool_registry,
+        options={"auto_compaction_enabled": auto_compaction_enabled},
         subagents=config.subagents,
         **({"subagent_tools": subagent_tools} if subagent_tools is not None else {}),
         **(
@@ -151,10 +152,8 @@ async def _create_lead_graph(
     LoggingMiddleware(),
   ]
   prompt = system_prompt if system_prompt and system_prompt.strip() else None
-  summary_middleware = (
-    LeadSummarizationMiddleware.create_for_model(model, prompt, tools)
-    if auto_compaction_enabled
-    else None
+  summary_middleware = ContextCompactionMiddleware.create_for_model(
+    model, prompt, tools, enabled=auto_compaction_enabled
   )
   if summary_middleware is not None:
     agent_middlewares.append(summary_middleware)

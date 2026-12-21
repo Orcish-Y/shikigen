@@ -8,6 +8,7 @@ from unittest.mock import AsyncMock, patch
 from langchain.agents import create_agent
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
 from langchain_core.messages.utils import count_tokens_approximately
+from langchain_core.outputs import ChatGeneration, ChatResult
 from langchain_core.tools import tool
 from langchain_deepseek import ChatDeepSeek
 from langgraph.checkpoint.memory import InMemorySaver
@@ -33,6 +34,100 @@ def build_history():
 
 
 class CompactionGraphTests(unittest.IsolatedAsyncioTestCase):
+  async def test_parallel_children_and_parent_compact_only_their_own_messages(self):
+    child_inputs = []
+
+    @tool
+    async def read_file(path: str) -> str:
+      """Read one task-specific result."""
+      return path * 400 if path.endswith("large") else path
+
+    class ChildModel(ToolModel):
+      def _generate(self, messages, stop=None, run_manager=None, **kwargs):
+        child_inputs.append(messages)
+        if len(messages) == 1:
+          label = "left" if "left-large" in messages[0].text else "right"
+          reply = AIMessage(content=f"private-{label}")
+        elif is_summary_message(messages[1]):
+          reply = AIMessage(content=messages[2].text + "-done " + "x" * 1900)
+        else:
+          label = messages[1].text
+          paths = (
+            [f"{label}-large"]
+            if len(messages) == 2
+            else [f"{label}-{i}" for i in range(19)]
+          )
+          reply = AIMessage(
+            content="",
+            tool_calls=[
+              {"id": path, "name": "read_file", "args": {"path": path}}
+              for path in paths
+            ],
+          )
+        return ChatResult(generations=[ChatGeneration(message=reply)])
+
+    for second_type in ("general", "bash"):
+      with self.subTest(second_type=second_type):
+        child_inputs.clear()
+        calls = [
+          {
+            "id": label,
+            "name": "task",
+            "args": {"description": label, "agent_type": agent_type},
+          }
+          for label, agent_type in (("left", "general"), ("right", second_type))
+        ]
+        parent = ToolModel(
+          profile={"max_input_tokens": 2400},
+          responses=[
+            AIMessage(content="", tool_calls=calls),
+            AIMessage(content="parent summary"),
+            AIMessage(content="done"),
+          ],
+        )
+        child = ChildModel(responses=[], profile={"max_input_tokens": 1900})
+        config = AppConfig(model=ModelConfig(), mcp=McpConfig())
+        config.subagents.general.model_name = config.subagents.bash.model_name = "child"
+        saver = InMemorySaver()
+        with patch("shikigen.core.agent.create_chat_model", return_value=child):
+          assembly = await create_lead_agent(
+            parent,
+            ToolRegistry(),
+            task_tool_registry=ToolRegistry().register(read_file),
+            config=config,
+            checkpointer=saver,
+          )
+          history = build_history()
+          history[0] = HumanMessage("prior " * 870)
+          append_event = AsyncMock()
+          result = await assembly.agent.ainvoke(
+            {"messages": history},
+            config={"configurable": {"thread_id": "thread"}},
+            context=AgentRunContext("thread", "run", append_event=append_event),
+          )
+        self.assertEqual(result["messages"][-1].text, "done")
+        self.assertIn("parent summary", result["messages"][0].text)
+        self.assertNotIn("private-", str(result["messages"]))
+        self.assertEqual(append_event.await_count, 2)
+        self.assertEqual(len(child_inputs), 8)
+        snapshots = {}
+        async for snapshot in saver.alist(None):
+          namespace = snapshot.config["configurable"]["checkpoint_ns"]
+          messages = snapshot.checkpoint["channel_values"].get("messages", [])
+          if namespace and messages and is_summary_message(messages[0]):
+            snapshots[namespace] = messages
+        self.assertEqual(len(snapshots), 2)
+        self.assertCountEqual(
+          [batch[1].text for batch in snapshots.values()], ["left", "right"]
+        )
+        for batch in snapshots.values():
+          label = batch[1].text
+          self.assertIn(f"private-{label}", batch[0].text)
+          self.assertEqual(
+            [m.text for m in batch[3:22]], [f"{label}-{i}" for i in range(19)]
+          )
+          self.assertNotIn("right" if label == "left" else "left", str(batch))
+
   async def build_graph(
     self,
     input_token_limit,
@@ -97,7 +192,7 @@ class CompactionGraphTests(unittest.IsolatedAsyncioTestCase):
           delegation_enabled=True,
         )
         self.assertEqual(
-          "LeadSummarizationMiddleware.before_model" in graph.get_graph().nodes,
+          "ContextCompactionMiddleware.before_model" in graph.get_graph().nodes,
           auto_compaction_enabled and input_token_limit is not None,
         )
         result = await graph.ainvoke({"messages": messages})
@@ -464,7 +559,7 @@ class CompactionGraphTests(unittest.IsolatedAsyncioTestCase):
 
     with (
       patch(
-        f"{module}.LeadSummarizationMiddleware._acreate_summary", wait_for_cancellation
+        f"{module}.ContextCompactionMiddleware._acreate_summary", wait_for_cancellation
       ),
       self.assertLogs(module, level="ERROR") as logs,
     ):

@@ -1,6 +1,6 @@
 # 上下文压缩首版开发方案
 
-2026-12-15 更新。最新 checkpoint 保存模型接下来使用的摘要和近期原文，业务数据库保存完整聊天历史和工具记录。主 Agent 和固定子智能体支持自动压缩，用户也可以在聊天页手动压缩空闲会话。决策来源见[首版决策地图](map.md)和[官方摘要中间件接入决议](tickets/003-official-summarization.resolution.md)。
+2026-12-21 更新。最新 checkpoint 保存模型接下来使用的摘要和近期原文，业务数据库保存完整聊天历史和工具记录。主 Agent 和固定子智能体支持自动压缩，用户也可以在聊天页手动压缩空闲会话。决策来源见[首版决策地图](map.md)和[官方摘要中间件接入决议](tickets/003-official-summarization.resolution.md)。
 
 ## 旧计划评审
 
@@ -9,7 +9,7 @@
 
 ## 触发和保留频次
 
-创建 Agent 时读取运行配置。自动压缩开启且模型容量已知时，装配继承自 `SummarizationMiddleware` 的中间件。主 Agent 与固定子智能体分别使用自己的执行模型、系统指令和实际工具列表。自动压缩沿用当前 Run 对会话的占用。 [主图装配](../../../packages/harness/shikigen/core/agent.py#L140) · [子图装配](../../../packages/harness/shikigen/core/subagents.py#L129)
+创建 Agent 时读取运行配置。自动压缩开启且模型容量已知时，装配继承自 `SummarizationMiddleware` 的中间件。主 Agent 与固定子智能体分别使用自己的执行模型、系统指令和实际工具列表。自动压缩沿用当前 Run 对会话的占用。 [主图装配](../../../packages/harness/shikigen/core/agent.py#L155) · [子图装配](../../../packages/harness/shikigen/core/subagents.py#L150)
 
 ```mermaid
 flowchart TD
@@ -46,14 +46,14 @@ flowchart TD
 
 - 摘要模型复用当前执行模型，使用官方默认 `summary_prompt` 和 `summarizer`，设置 `trim_tokens_to_summarize=None` 关闭预先裁剪。每次对话模型调用前最多发起一次压缩流程，允许官方在流程内重试，外层限制总等待时间。官方遇到上下文超限时仍可能删去输入中段后重试，验收时检查长输入下关键事实是否保留。 [官方参数与重试说明](https://reference.langchain.com/python/langchain/agents/middleware/summarization/SummarizationMiddleware)
 - 重新估算压缩后的完整请求。摘要有效且请求缩小时，采用官方返回的消息替换操作，最新 `messages` 包含一条摘要和保留的原文。后续运行直接从这份列表继续，下一次压缩把已有摘要和较早的原文一起总结。原始业务消息继续保存在聊天历史中。
-- 执行循环通过 `AgentRunContext.append_event` 提供通用事件写入接口。中间件为每次压缩创建独立的记录器，在返回消息更新前记录结果。LangGraph 沿用默认的异步保存方式，对话模型可直接使用更新后的图消息。保存失败由运行错误流程处理，保留已记录的摘要生成结果。对话模型随后失败或运行取消时，已经保存的压缩结果仍可复用。 [执行循环](../../../packages/harness/shikigen/core/loop.py#L115) · [终态收尾](../../../packages/harness/shikigen/checkpoint/finalization.py#L58)
-- 主图只处理自己可见的消息。每次委派使用独立的子图 checkpoint，父图只看到委派请求及返回结果。审批继续沿用现有图签名校验。升级前遗留的待审批运行、等待审批时切换开关引起的签名变化，由项目作者后续处理。 [审批恢复](../../../packages/harness/shikigen/runtime/recovery.py#L163)
+- 执行循环通过 `AgentRunContext.append_event` 提供通用事件写入接口。中间件为每次压缩创建独立的记录器，主图在返回消息更新前记录结果。LangGraph 沿用默认的异步保存方式，对话模型可直接使用更新后的图消息。保存失败由运行错误流程处理，保留已记录的摘要生成结果。对话模型随后失败或运行取消时，已经保存的压缩结果仍可复用。 [执行循环](../../../packages/harness/shikigen/core/loop.py#L115) · [终态收尾](../../../packages/harness/shikigen/checkpoint/finalization.py#L58)
+- 主图只处理自己可见的消息。每次委派使用独立的子图 checkpoint，父图只看到委派请求及返回结果。审批恢复时按当前配置装配执行图，已保存的摘要仍可复用。核对原中断和直接委派来源，仍需审批时核对工具调用 ID。 [审批恢复](../approval-recovery/simplification-plan.md)
 - 主 Agent 首先只压缩以往轮次，保留整个当前 Run。支持同轮压缩时，再调整运行结算和下一次发送前的校验。允许成功压缩移除已提交的早期工具组，继续核对保留消息的身份和内容、终态标记及待执行任务。手动压缩后的根快照也要通过该校验。 [结算校验](../../../packages/harness/shikigen/runtime/run_consistency.py#L46) · [下一次发送](../../../packages/harness/shikigen/runtime/runs.py#L117)
 
 ## 配置和观察
 
 - 智能体编辑页保存「自动压缩」开关，新建及缺字段的旧配置默认开启。固定子智能体继承开关。关闭后，后续执行图跳过摘要中间件，已有摘要仍随 checkpoint 加载。容量未知时跳过该模型的自动压缩。 [设置决议](tickets/002-auto-compaction-setting.resolution.md)
-- 自动压缩沿用 `run_events` 的追加机制，新增 `compaction` 分类。一次流程共用一个 `compaction_id`，每条事件有独立的 `event_key`。开始与结果分开写入，内部重试归入同一流程。记录估算量、结果或必要的错误原因。摘要正文仅保存在 checkpoint 中。
+- 只有主图会向 `run_events` 追加 `compaction` 事件。子图的摘要调用只计入 Run 用量。一次流程共用一个 `compaction_id`，每条事件有独立的 `event_key`。开始与结果分开写入，内部重试归入同一流程。记录估算量、结果或必要的错误原因。摘要正文仅保存在 checkpoint 中。
 - 运行事件查询、SSE、前端协议解析和运行详情共同支持新分类。重放时按事件顺序还原，压缩事件与聊天消息分开展示。 [持久事件](../../../packages/harness/shikigen/contracts/events.py#L93) · [事件转换](../../../app/run_contract.py#L118) · [前端校验](../../../frontend/src/run-protocol.ts#L80) · [运行事件面板](../../../frontend/src/components/RunEvents.tsx)
 - 沿用官方内部调用的流过滤。官方还会把摘要包装成 `HumanMessage`，在 `GraphEventAdapter.messages` 转换为业务消息之前，根据 `additional_kwargs` 中的 `lc_source="summarization"` 跳过它。过滤需覆盖首次生成、后续加载、重启和关闭开关后的运行。`TokenTracker` 按实际调用统计供应商报告的用量，避免重复入账。 [消息转换](../../../packages/harness/shikigen/core/graph_events.py#L73) · [用量回调](../../../packages/harness/shikigen/callback_handler/token_tracker.py)
 
@@ -81,7 +81,7 @@ flowchart TD
 | 01 主 Agent 自动压缩长会话 | 可直接开始 | 旧轮次压缩、异步保存、运行事件查询与展示、聊天过滤、失败回退和用量统计贯通。 |
 | 02 同一轮长工具链压缩后继续执行 | 主 Agent 自动压缩 | 同轮压缩、连续摘要、工具配对、结算校验、同配置审批恢复、取消和重启通过。用真实 DeepSeek 思考模式验证中文和大工具结果。 |
 | 03 在智能体编辑页控制自动压缩 | 主 Agent 自动压缩 | 验证新旧配置默认值、保存重读、动态装配和关闭后复用已保存摘要。 |
-| 04 固定子智能体独立压缩并恢复委派 | 长工具链、智能体设置 | 验证小窗口先触发、并行委派隔离、子图恢复及所属 Run 的事件与用量。 |
+| 04 固定子智能体独立压缩并恢复委派 | 长工具链、智能体设置 | [验证小窗口先触发、并行委派隔离和审批恢复](subagent-auto-compaction-design.md)。子图不写压缩事件，用量计入所属 Run。 |
 | 05 在聊天页手动压缩空闲会话 | 长工具链 | 验证锁内登记和复核、同会话冲突、跨会话并行、失败重试、手动压缩后立即发送和草稿保留。 |
 
 本地 PRD 和五张开发票在 `.scratch/context-compaction/`。优先通过 HTTP、SSE、文件型 SQLite 和可记录请求的模型替身验收，再做相关前端协议和 DOM 测试。Runtime 与持久化改动按[仓库验证约定](../../../AGENTS.md)进行高风险验证。

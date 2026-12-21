@@ -23,6 +23,7 @@ assignee: codex
 - [确定长工具链的原文保留边界](tickets/001-active-turn-retention.resolution.md) · 同一轮内允许压缩较早的完整工具组，保护当前任务和下一步所需的工具结果。保留数量以最新决议为准。
 - [确定自动压缩的默认开启方式](tickets/002-auto-compaction-setting.resolution.md) · 新旧智能体默认开启，固定子智能体继承设置，手动压缩独立判断会话和智能体是否可用。
 - [确定官方摘要中间件的接入方式](tickets/003-official-summarization.resolution.md) · 动态装配，按最近 20 条消息保留原文，摘要有效且请求缩小时记录压缩成功。对话模型使用更新后的图消息，checkpoint 沿用图的默认保存方式。
+- [固定子智能体独立压缩并恢复委派](subagent-auto-compaction-design.md) · 每次委派独立保存摘要，子图不写压缩事件。审批恢复使用当前配置，已有摘要仍可用。
 
 ## Not yet specified
 
@@ -30,6 +31,6 @@ assignee: codex
 
 ## Out of scope
 
-- 升级前遗留的待审批运行和等待审批时切换开关导致的图签名兼容问题，由项目作者后续处理。
+- 升级前遗留的待审批运行不做专门迁移。
 - 全量依赖升级、MCP 迁移、模型路由改造、跨进程协调和后台任务队列。
 - 单个工具结果的全局截断策略，以及单独手动压缩固定子智能体的上下文。

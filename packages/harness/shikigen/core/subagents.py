@@ -1,22 +1,23 @@
 import logging
 from collections.abc import Callable
 from dataclasses import replace
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal, TypedDict
 
 from langchain.agents import create_agent
+from langchain.agents.middleware import AgentMiddleware
+from langchain.chat_models import BaseChatModel, init_chat_model
 from langchain.messages import HumanMessage
 from langchain.tools import ToolRuntime, tool
-from langchain_core.language_models import BaseChatModel
 from langchain_core.tools import BaseTool, InjectedToolArg
 from langgraph.errors import GraphBubbleUp
 
 from shikigen.app_config import SubagentConfig, SubagentsConfig
-from shikigen.contracts.events import DelegationCall
 from shikigen.core.approval import build_approval_middleware, read_execution_checkpoint
 from shikigen.core.context import AgentRunContext, DelegationOrigin
 from shikigen.core.execution import SubagentExecutionError
 from shikigen.core.subagent_capabilities import SubagentTools
 from shikigen.core.tool_registry import ToolRegistry
+from shikigen.middleware.summarization_middleware import ContextCompactionMiddleware
 from shikigen.middleware.tool_error_handling_middleware import (
   ToolErrorHandlingMiddleware,
 )
@@ -84,14 +85,20 @@ GENERAL_AGENT_PROMPT = """\
 """
 
 
+class TaskToolOptions(TypedDict, total=False):
+  auto_compaction_enabled: bool
+
+
 def build_task_tool(
   model,
   tool_registry: ToolRegistry,
   *,
+  options: TaskToolOptions | None = None,
   subagents: SubagentsConfig | None = None,
   subagent_tools: dict[str, SubagentTools] | None = None,
   create_subagent_model: Callable[[str], str | BaseChatModel] | None = None,
 ):
+  auto_compaction_enabled = (options or {}).get("auto_compaction_enabled", True)
   config = subagents if subagents is not None else SubagentsConfig()
   if subagent_tools is None:
     tools_by_type = {
@@ -104,7 +111,9 @@ def build_task_tool(
       for agent_type, capability in subagent_tools.items()
     }
 
-  def _create_subagent(agent_type: Literal["general", "bash"], delegation=None):
+  def _create_subagent(
+    agent_type: Literal["general", "bash"], delegation: DelegationOrigin | None
+  ):
     if (
       subagent_tools is not None
       and (error := subagent_tools[agent_type].availability_error) is not None
@@ -126,20 +135,29 @@ def build_task_tool(
     bindings = (
       subagent_tools[agent_type].tool_bindings if subagent_tools is not None else None
     )
+    subagent_model = (
+      create_subagent_model(agent_type) if create_subagent_model is not None else model
+    )
+    if isinstance(subagent_model, str):
+      subagent_model = init_chat_model(subagent_model)
+    middlewares: list[AgentMiddleware[Any, AgentRunContext]] = [
+      build_approval_middleware(
+        [tool.name for tool in tools], tool_bindings=bindings, delegation=delegation
+      ),
+      ToolErrorHandlingMiddleware(),
+      ToolExitMiddleware(),
+    ]
+    summary_middleware = ContextCompactionMiddleware.create_for_model(
+      subagent_model, prompt, tools, enabled=auto_compaction_enabled
+    )
+    if summary_middleware is not None:
+      middlewares.append(summary_middleware)
     return create_agent(
-      model=create_subagent_model(agent_type)
-      if create_subagent_model is not None
-      else model,
+      model=subagent_model,
       tools=tools,
       system_prompt=prompt,
       context_schema=AgentRunContext,
-      middleware=[
-        build_approval_middleware(
-          [tool.name for tool in tools], tool_bindings=bindings, delegation=delegation
-        ),
-        ToolErrorHandlingMiddleware(),
-        ToolExitMiddleware(),
-      ],
+      middleware=middlewares,
     )
 
   @tool
@@ -160,16 +178,17 @@ def build_task_tool(
     if runtime is not None and isinstance(context, AgentRunContext):
       if not runtime.tool_call_id:
         raise ValueError("Delegation requires its original tool-call identity")
-      path = (
-        *context.delegation_path,
-        DelegationCall(tool_call_id=runtime.tool_call_id, agent_type=agent_type),
-      )
       if (
         runtime.execution_info is not None
         and runtime.execution_info.thread_id is not None
       ):
-        delegation = DelegationOrigin(path, read_execution_checkpoint(runtime))
-      context = replace(context, delegation_path=path)
+        delegation = DelegationOrigin(
+          tool_call_id=runtime.tool_call_id,
+          agent_type=agent_type,
+          parent_checkpoint=read_execution_checkpoint(runtime),
+        )
+      # 子图共享 Run 身份和模型用量统计，只向主图返回任务结果。
+      context = replace(context, append_event=None)
     try:
       sub_agent = _create_subagent(agent_type, delegation)
       result = await sub_agent.ainvoke(

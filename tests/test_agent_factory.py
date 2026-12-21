@@ -100,7 +100,9 @@ class AgentFactoryTests(unittest.IsolatedAsyncioTestCase):
       [t.name for t in make_agent.call_args.kwargs["tools"]],
       ["read_file", "add", "task"],
     )
-    make_task.assert_called_once_with(model, registry, subagents=subagents)
+    make_task.assert_called_once_with(
+      model, registry, subagents=subagents, options={"auto_compaction_enabled": True}
+    )
 
   async def test_injected_empty_registry_and_model_skip_loading(self):
     model = FakeMessagesListChatModel(responses=[AIMessage(content="done")])

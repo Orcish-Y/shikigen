@@ -3,16 +3,19 @@ from __future__ import annotations
 import unittest
 from tempfile import TemporaryDirectory
 from typing import Any, TypedDict
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 from langchain.agents import create_agent
 from langchain.messages import AIMessage, HumanMessage
+from langchain.tools import ToolRuntime, tool
 from langchain_core.language_models.fake_chat_models import FakeMessagesListChatModel
 from langgraph.checkpoint.memory import InMemorySaver
 from pydantic import Field
 from shikigen import create_lead_agent
 from shikigen.app_config import AppConfig, McpConfig, ModelConfig
 from shikigen.checkpoint.json_checkpointer import JsonCheckpointer
+from shikigen.core.context import AgentRunContext
+from shikigen.core.execution import SubagentExecutionError
 from shikigen.core.subagents import build_task_tool
 from shikigen.core.tool_assembly import create_builtin_registry
 from shikigen.core.tool_registry import ToolRegistry
@@ -40,6 +43,92 @@ class ToolAwareFakeChatModel(FakeMessagesListChatModel):
 class TaskToolTests(unittest.IsolatedAsyncioTestCase):
   def setUp(self):
     self.app_config = AppConfig(model=ModelConfig(), mcp=McpConfig())
+
+  async def test_child_budget_uses_its_own_model_and_defaults_to_enabled(self):
+    parent = ToolAwareFakeChatModel(responses=[])
+    for agent_type in ("general", "bash"):
+      for options, limit, should_block in (
+        (None, 80, True),
+        ({}, 80, True),
+        ({"auto_compaction_enabled": False}, 80, False),
+        ({"auto_compaction_enabled": True}, None, False),
+      ):
+        with self.subTest(agent_type=agent_type, options=options, limit=limit):
+          child = ToolAwareFakeChatModel(
+            responses=[AIMessage(content="done")],
+            profile={"max_input_tokens": limit} if limit else None,
+          )
+          task = build_task_tool(
+            parent,
+            create_builtin_registry(),
+            create_subagent_model=lambda _, model=child: model,
+            **({"options": options} if options is not None else {}),
+          )
+          request = {"description": "inspect", "agent_type": agent_type}
+          if should_block:
+            # 任务原文很短，子图系统指令和工具定义已经超过输入上限。
+            with self.assertRaisesRegex(SubagentExecutionError, "上下文超限"):
+              await task.ainvoke(request)
+          else:
+            self.assertEqual(await task.ainvoke(request), "done")
+
+  async def test_single_oversized_child_tool_result_stops_before_next_model_call(self):
+    @tool
+    async def lookup() -> str:
+      """Return a result that cannot be split."""
+      return "x" * 5000
+
+    child = ToolAwareFakeChatModel(
+      profile={"max_input_tokens": 1000},
+      responses=[
+        AIMessage(content="", tool_calls=[{"id": "one", "name": "lookup", "args": {}}]),
+        AIMessage(content="unexpected"),
+      ],
+    )
+    task = build_task_tool(child, ToolRegistry().register(lookup))
+    with self.assertRaisesRegex(SubagentExecutionError, "上下文超限"):
+      await task.ainvoke({"description": "inspect"})
+    self.assertEqual(child.i, 1)
+
+  async def test_parallel_tasks_keep_run_identity_without_parent_event_writer(self):
+    child_contexts = []
+
+    @tool(return_direct=True)
+    async def inspect_context(runtime: ToolRuntime[AgentRunContext]) -> str:
+      """检查本次委派的运行上下文。"""
+      child_contexts.append(runtime.context)
+      return "inspected"
+
+    child = ToolAwareFakeChatModel(
+      responses=[
+        AIMessage(
+          content="",
+          tool_calls=[{"id": "inspect", "name": "inspect_context", "args": {}}],
+        )
+      ]
+    )
+    parent = ToolAwareFakeChatModel(
+      responses=[
+        AIMessage(
+          content="",
+          tool_calls=[
+            {"id": key, "name": "task", "args": {"description": key}}
+            for key in ("left", "right")
+          ],
+        ),
+        AIMessage(content="done"),
+      ]
+    )
+    graph = create_agent(
+      parent,
+      tools=[build_task_tool(child, ToolRegistry().register(inspect_context))],
+      context_schema=AgentRunContext,
+    )
+    append_event = AsyncMock()
+    context = AgentRunContext("thread", "run", append_event=append_event)
+    await graph.ainvoke({"messages": [HumanMessage("delegate")]}, context=context)
+    self.assertEqual(child_contexts, [AgentRunContext("thread", "run")] * 2)
+    self.assertIs(context.append_event, append_event)
 
   async def test_delegation_uses_configured_child_tools(self) -> None:
     for mode in ("omitted", "none", "filtered", "empty"):

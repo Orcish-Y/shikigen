@@ -1,4 +1,4 @@
-"""主 Agent 的自动压缩只替换图消息，保留当前用户请求和近期完整工具组。"""
+"""自动压缩当前图的消息，保留用户请求或委派任务原文和近期完整工具组。"""
 
 import asyncio
 import logging
@@ -34,12 +34,19 @@ from shikigen.middleware.compaction import CompactionRecorder
 SUMMARY_TIMEOUT_SECONDS = 120
 
 
-class LeadSummarizationMiddleware(SummarizationMiddleware[Any, AgentRunContext]):
+class ContextCompactionMiddleware(SummarizationMiddleware[Any, AgentRunContext]):
   @classmethod
   def create_for_model(
-    cls, model: BaseChatModel, system_prompt: str | None, tools: list[BaseTool]
+    cls,
+    model: BaseChatModel,
+    system_prompt: str | None,
+    tools: list[BaseTool],
+    *,
+    enabled: bool,
   ) -> Self | None:
     """装配时解析一次输入上限，无法确定时跳过自动压缩。"""
+    if not enabled:
+      return None
     input_token_limit = resolve_model_input_token_limit(model)
     if input_token_limit is None:
       return None

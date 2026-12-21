@@ -11,6 +11,7 @@ from shikigen.contracts.events import (
   ApprovalSubmission,
   CheckpointConfig,
   DelegatedApproval,
+  DelegationCall,
 )
 from shikigen.contracts.runs import (
   ApprovalConflict,
@@ -79,7 +80,12 @@ class ToolIdentityApprovalMiddleware(
     )
     if self._delegation is not None:
       scope = DelegatedApproval(
-        path=list(self._delegation.path),
+        path=[
+          DelegationCall(
+            tool_call_id=self._delegation.tool_call_id,
+            agent_type=self._delegation.agent_type,
+          )
+        ],
         parent_checkpoint=CheckpointConfig.model_validate(
           self._delegation.parent_checkpoint
         ),
@@ -87,7 +93,7 @@ class ToolIdentityApprovalMiddleware(
       )
       cast(dict[str, Any], action)["execution"] = scope.model_dump(mode="json")
       action["description"] = (
-        f"子智能体 {scope.path[-1].agent_type} · {action['description']}"
+        f"子智能体 {self._delegation.agent_type} · {action['description']}"
       )
     return action, review
 
