@@ -3,6 +3,8 @@ import {BackendRequestError,type BackendSession,type AgentTestIdentity,type RunF
 import {buildApprovalResponses,createApprovalDraft,createApprovalIdentity,parseApproval,updateApprovalChoice,type ApprovalChoice,type ApprovalDraft} from './approval-decisions';
 import {RunProjection,terminalRun} from './run-projection';
 import {RunStream} from './run-stream';
+import {compactCommandNotice, type CompactionView} from './manual-compaction';
+import {observationFailure} from './observation-recovery';
 
 export type AgentTestClient=Pick<BackendSession,'createAgentTest'|'sendAgentTest'|'submitAgentTestApproval'|'cancelAgentTest'|'closeAgentTest'|'closeRemainingAgentTests'>;
 
@@ -25,11 +27,18 @@ export class AgentTestController {
   private closeTask:Promise<void>|null=null;
   private inputVersion=0;
   private snapshot={...this.projection.snapshot(),input:'',sending:false,closing:false,cancelling:false,
+    notice:null as string|null,sendFailure:null as CompactionView['sendFailure'],
     isCloseFailed:false,isApproving:false,isResultUnknown:false,approvalDraft:null as ApprovalDraft|null,acceptedApprovalIdentity:null as string|null,
     error:null as string|null,lastDraft:null as string|null,acceptedSendId:null as string|null};
   constructor(private session:Partial<AgentTestClient>){}
   subscribe=(listener:()=>void)=>{this.listeners.add(listener);return()=>{this.listeners.delete(listener);};};
   getSnapshot=()=>this.snapshot;
+  getCompactionView=():CompactionView=>{
+    const isStreaming=Boolean(this.streamController)&&!this.snapshot.sending;
+    const hasFailed=Boolean(this.snapshot.sendFailure);
+    return {...this.snapshot,verified:!hasFailed&&!isStreaming,
+      observation:hasFailed?'failed':isStreaming?'open':'closed'};
+  };
   private publish(update:Partial<typeof this.snapshot>={}) {
     const projection=this.projection.snapshot();
     const run=projection.run;
@@ -85,7 +94,8 @@ export class AgentTestController {
       || run.status==='interrupted'&&this.snapshot.approvalDraft?.runId===run.run_id);
     if(hasRunResult&&failure instanceof TypeError)return;
     const isResultUnknown=(isRequestSent||this.isCreationResultUnknown)&&!hasRunResult&&!isKnownRejection(failure);
-    this.publish({isResultUnknown,error:`${label}${isResultUnknown?'结果未确认':'失败'}：${String(failure)}`});
+    this.publish({isResultUnknown,error:`${label}${isResultUnknown?'结果未确认':'失败'}：${String(failure)}`,
+      ...(stream.runId&&stream.runId===run?.run_id?{sendFailure:observationFailure(failure)}:{})});
   }
   private endStream(controller:AbortController) {
     if(this.streamController!==controller)return;
@@ -94,14 +104,17 @@ export class AgentTestController {
     this.publish({sending:false,isApproving:false,cancelling:this.snapshot.cancelling&&!(run&&terminalRun(run))});
   }
 
-  send=async(draft:AgentConfigurationDraft)=>{
-    if(!this.canSend()||!this.snapshot.input.trim())return;
-    const sendRequest={message:this.snapshot.input,draft:structuredClone(draft)};
+  send=async(draft:AgentConfigurationDraft,command?:'/compact')=>{
+    const message=command??this.snapshot.input;
+    if(!this.canSend()||!message.trim())return;
+    const notice=compactCommandNotice(this.test?this.getCompactionView():null,message);
+    if(notice){this.publish({notice});return;}
+    const sendRequest={message,draft:structuredClone(draft)};
     const submittedVersion=this.inputVersion;
     const controller=this.streamController=new AbortController();
     const stream=new RunStream(this.projection);
     let isRequestSent=false;
-    this.publish({sending:true,error:null});
+    this.publish({sending:true,error:null,notice:null});
     try {
       if(!this.session.createAgentTest||!this.session.sendAgentTest)throw new Error('当前连接不支持草稿测试');
       if(!this.test){
@@ -116,8 +129,8 @@ export class AgentTestController {
       await this.session.sendAgentTest(test.test_session_id,test.thread_id,sendRequest,frame=>{
         if(controller.signal.aborted)return;
         this.receiveFrame(stream,frame,()=>({
-          sending:false,lastDraft:JSON.stringify(sendRequest.draft),acceptedSendId:stream.runId,acceptedApprovalIdentity:null,
-          ...(this.inputVersion===submittedVersion?{input:''}:{}),
+          sending:false,sendFailure:null,lastDraft:JSON.stringify(sendRequest.draft),acceptedSendId:stream.runId,acceptedApprovalIdentity:null,
+          ...(command===undefined&&this.inputVersion===submittedVersion?{input:''}:{}),
         }));
       },controller.signal);
       if(!controller.signal.aborted)this.requireRunResult(stream);
@@ -182,7 +195,7 @@ export class AgentTestController {
       this.isCreationResultUnknown=false;
       this.projection=new RunProjection();
       this.publish({input:'',sending:false,closing:false,isCloseFailed:false,cancelling:false,isApproving:false,isResultUnknown:false,
-        acceptedApprovalIdentity:null,lastDraft:null,acceptedSendId:null,error:null});
+        acceptedApprovalIdentity:null,lastDraft:null,acceptedSendId:null,error:null,notice:null,sendFailure:null});
     })().catch(failure=>{this.publish({closing:false,isCloseFailed:true,error:`结束测试失败：${String(failure)}`});throw failure;}).finally(()=>{this.closeTask=null;});
     return this.closeTask;
   };

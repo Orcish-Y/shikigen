@@ -279,11 +279,12 @@ class ServerTests(unittest.IsolatedAsyncioTestCase):
       agent=BlockingAgent(), tool_bindings={}
     )
     execution = await self.runtime.runs.start_run(thread, "first")
-    response = await self.client.post(
-      f"/api/threads/{thread}/stream", json={"message": "second"}
-    )
-    self.assertEqual(response.status_code, 409)
-    self.assertEqual(response.json(), {"detail": "Thread is busy with another run"})
+    for message in ("second", "/compact"):
+      response = await self.client.post(
+        f"/api/threads/{thread}/stream", json={"message": message}
+      )
+      self.assertEqual(response.status_code, 409)
+      self.assertEqual(response.json(), {"detail": "Thread is busy with another run"})
     self.assertFalse(execution.abort_event.is_set())
 
   async def test_storage_identity_conflicts_map_to_409(self):

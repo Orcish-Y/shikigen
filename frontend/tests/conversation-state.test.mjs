@@ -127,6 +127,96 @@ for(const useDefaultAgent of [false,true])test(`a late ${useDefaultAgent?'defaul
   }
 });
 
+test('没有会话时手输压缩命令保留草稿，普通消息仍可创建会话', async () => {
+  const requests=[];
+  const client=new BackendClient(async (url,init)=>{
+    if(init.method==='POST') requests.push(url);
+    return Response.json({data:[],next_cursor:null});
+  });
+  const store=new ConversationStore();
+  client.update(ready(1));
+  store.setSession(client.session);
+  try {
+    await until(()=>store.getSnapshot().listLoaded && store.canCreate());
+    store.updateDraft('/compact');
+    assert.equal(store.send('/compact'),false);
+    assert.equal(store.getSnapshot().newConversationDraft,'/compact');
+    assert.deepEqual(requests,[]);
+    assert.equal(store.send('/compactly'),true);
+    await until(()=>requests.length===1);
+  } finally {store.setSession(null);client.update(null);}
+});
+
+test('重开已继续对话的会话时，恢复旧命令结果且不影响当前发送', async () => {
+  const requests=[];
+  const client=new BackendClient(async (url,init)=>{
+    const path=new URL(url).pathname;
+    if(path==='/api/threads') return Response.json({data:[thread('t')],next_cursor:null});
+    if(path.endsWith('/messages')) return Response.json({data:[
+      {...message('t','/compact'),run_id:'old'},
+      {...message('t','继续'),id:2,seq:6,event_key:'human:next',content:{type:'human',message_id:'next',content:'继续'}},
+    ]});
+    if(path.endsWith('/runs/old/events')) return Response.json({data:[{
+      seq:3,created_at:'2026-10-04T00:00:00Z',category:'compaction',event_type:'completed',
+      payload:{compaction_id:'first',tokens_before:100,tokens_after:70},
+    }]});
+    if(init.method==='POST') {
+      requests.push(JSON.parse(init.body));
+      return new Response('busy',{status:409});
+    }
+    return Response.json({data:{id:'run-t',thread_id:'t',status:'completed'}});
+  });
+  const store=new ConversationStore(); selectConversationWhenListed(store,'t');
+  client.update(ready(1)); store.setSession(client.session);
+  try {
+    await until(()=>store.getSnapshot().views.t?.events.old && store.canSend());
+    assert.equal(store.getSnapshot().views.t.events.old[0].payload.compaction_id,'first');
+    assert.equal(store.getSnapshot().views.t.run.run_id,'run-t');
+    assert.equal(store.compactContext(),true);
+    await until(()=>requests.length===1);
+    assert.deepEqual(requests,[{message:'/compact'}]);
+  } finally {store.setSession(null);client.update(null);}
+});
+
+test('恢复会话时按最后一次手动压缩结果拦截，未采用时允许重试', async () => {
+  const requests=[];
+  const client = new BackendClient(async (url,init) => {
+    const path=new URL(url).pathname;
+    if(path==='/api/threads') return Response.json({data:[thread('a'),thread('b')],next_cursor:null});
+    const id=path.split('/')[3];
+    const run={thread_id:id,run_id:'run-'+id,status:'completed'};
+    if(init.method==='POST'){
+      requests.push([id,JSON.parse(init.body).message]);
+      return new Response('busy',{status:409});
+    }
+    if(path.endsWith('/messages')) return Response.json({data:[message(id,'/compact 原指引')]});
+    const result={seq:3,created_at:'2026-10-04T00:00:00Z',category:'compaction',
+      event_type:id==='a'?'completed':'unchanged',payload:{compaction_id:'c-'+id,tokens_before:100,tokens_after:50,
+      ...(id==='b'?{reason:'未缩小'}:{})}};
+    if(path.endsWith('/events')) return Response.json({data:[result]});
+    if(path.endsWith('/stream')) return new Response(
+      'event: metadata\ndata: '+JSON.stringify(run)+'\n\nevent: event\ndata: '+JSON.stringify(result)+'\n\n',
+      {headers:{'Content-Type':'text/event-stream'}});
+    return Response.json({data:{id:run.run_id,thread_id:id,status:'completed'}});
+  });
+  const store=new ConversationStore(); selectConversationWhenListed(store,'a');
+  client.update(ready(1));
+  store.setSession(client.session);
+  try {
+    await until(()=>store.getSnapshot().activeId==='a' && store.canSend());
+    store.updateDraft('原草稿');
+    assert.equal(store.send('/compact 新指引'),false);
+    assert.equal(store.compactContext(),false);
+    assert.equal(store.getSnapshot().drafts.a,'原草稿');
+    assert.deepEqual(requests,[]);
+    store.select('b');
+    await until(()=>store.getSnapshot().activeId==='b' && store.canSend());
+    assert.equal(store.compactContext(),true);
+    await until(()=>requests.length===1);
+    assert.deepEqual(requests,[['b','/compact']]);
+  } finally {store.setSession(null);client.update(null);}
+});
+
 test('opening a terminal conversation preserves complete facts, selection and drafts across a host lease change', async () => {
   const paths = [];
   const client = new BackendClient(async url => {

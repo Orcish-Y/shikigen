@@ -44,6 +44,13 @@ class TaskToolTests(unittest.IsolatedAsyncioTestCase):
   def setUp(self):
     self.app_config = AppConfig(model=ModelConfig(), mcp=McpConfig())
 
+  async def test_child_can_discuss_compact_in_an_assignment(self):
+    model = ToolAwareFakeChatModel(responses=[AIMessage(content="task result")])
+    task = build_task_tool(model, ToolRegistry())
+    self.assertEqual(
+      await task.ainvoke({"description": "解释 /compact 的用法"}), "task result"
+    )
+
   async def test_child_budget_uses_its_own_model_and_defaults_to_enabled(self):
     parent = ToolAwareFakeChatModel(responses=[])
     for agent_type in ("general", "bash"):

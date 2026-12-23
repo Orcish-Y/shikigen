@@ -31,6 +31,51 @@ function testApprovalFixture(){
   return {run,checkpoint,streamApproval};
 }
 
+test('智能体测试共用手动压缩入口、结果与重复检查，按钮保留输入',async()=>{
+  const requests=[];
+  const session={
+    createAgentTest:async()=>({test_session_id:'test',thread_id:'thread'}),
+    sendAgentTest:async(testId,threadId,request,receiveFrame)=>{
+      assert.equal(testId,'test');
+      requests.push(request.message);
+      const run={thread_id:threadId,run_id:'run-'+requests.length,status:'running'};
+      const seq=requests.length*3;
+      const created_at='2026-12-08T01:00:00Z';
+      receiveFrame({event:'metadata',data:run});
+      receiveFrame({event:'event',data:{seq,created_at,category:'message',event_type:'created',
+        payload:{message_id:'m'+seq,type:'human',content:request.message}}});
+      if(request.message==='/compact')receiveFrame({event:'event',data:{
+        seq:seq+1,created_at,category:'compaction',event_type:'completed',
+        payload:{compaction_id:'summary',tokens_before:900,tokens_after:400},
+      }});
+      receiveFrame({event:'metadata',data:{...run,status:'completed'}});
+    },
+    closeAgentTest:async()=>{},
+  };
+  render(React.createElement(AgentTestDrawer,{session,draft:{name:'草稿助手',tools:[],delegation_enabled:false},onBindClose:()=>{}}));
+  fireEvent.click(screen.getByRole('button',{name:'打开智能体测试'}));
+  const input=screen.getByRole('textbox',{name:'消息草稿'});
+  const send=screen.getByRole('button',{name:'发送'});
+  fireEvent.change(input,{target:{value:'/compact'}});
+  fireEvent.click(send);
+  await screen.findByText('暂无历史可压缩');
+  assert.deepEqual(requests,[]);
+  fireEvent.change(input,{target:{value:'第一轮'}});
+  fireEvent.click(send);
+  await screen.findByText('第一轮');
+  fireEvent.change(input,{target:{value:'下一轮草稿'}});
+  const button=screen.getByRole('button',{name:'压缩上下文'});
+  fireEvent.click(button);
+  await screen.findByText(/已压缩.*900.*400/);
+  assert.equal(input.value,'下一轮草稿');
+  fireEvent.click(button);
+  fireEvent.change(input,{target:{value:'/compact 改变重点'}});
+  fireEvent.click(send);
+  await screen.findByText('当前上下文已压缩');
+  assert.equal(input.value,'/compact 改变重点');
+  assert.deepEqual(requests,['第一轮','/compact']);
+});
+
 test('草稿工具审批复用聊天卡片并直接接收提交后的事件流',async()=>{
   const {run,checkpoint,streamApproval}=testApprovalFixture();
   const submissions=[];

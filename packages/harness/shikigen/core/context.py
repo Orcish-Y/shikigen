@@ -2,6 +2,8 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import Literal
 
+from shikigen.contracts.messages import ChatCommand
+
 
 @dataclass(frozen=True, slots=True)
 class DelegationOrigin:
@@ -12,8 +14,9 @@ class DelegationOrigin:
 
 @dataclass(frozen=True, slots=True)
 class AgentRunContext:
-  """本次执行的会话、运行身份和可选事件写入接口。"""
+  """本次执行的身份、事件写入接口和临时命令。"""
 
   thread_id: str
   run_id: str
   append_event: Callable[..., Awaitable[int]] | None = None
+  command: ChatCommand | None = None

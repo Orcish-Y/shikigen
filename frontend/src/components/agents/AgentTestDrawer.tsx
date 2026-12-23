@@ -97,10 +97,12 @@ export function AgentTestDrawer({session,draft,onBindClose,drawerRegionRef,shoul
       <p {...stylex.props(styles.note)}>使用当前草稿 · 仅在本次编辑期间保留</p>
       {hasDraftChanges&&<p {...stylex.props(styles.note)} role="status">草稿已修改，下一次发送使用新配置；当前上下文保留。</p>}
       <p {...stylex.props(styles.note)} role="status">{status}</p>
+      {state.notice&&<p {...stylex.props(styles.note)} role="status">{state.notice}</p>}
       {state.error&&<div {...stylex.props(styles.feedback)} role="alert">{state.error}</div>}
       {contentView?<div {...stylex.props(styles.details)}><Button ref={returnToConversationRef} onClick={()=>setContentView(null)}>返回测试对话</Button><ContentViewer view={contentView}/></div>:<div {...stylex.props(styles.body)}>
         <RunFailure run={run} onView={showContent}/>
         <Conversation ref={conversationRef} readingPositions={readingPositions} readingControlsXstyle={styles.readingControls} session={{id:run?.thread_id??'empty-test',title:draft.name,group:'日期待确认',summary:'',messages:state.messages.map(presentMessage),runStatuses:state.runStatuses}}
+          compactionView={controller.getCompactionView()}
           agentIdentity={{name:draft.name,icon:draft.icon??null}} onSuggestion={controller.updateInput} onView={showContent} visible={isOpen} acceptedSendId={state.acceptedSendId}
           toolPreferences={toolPreferences} canCancel={controller.canCancel()} onCancel={()=>void controller.cancel()}
           approvalStatus={run?.status==='interrupted'?'测试等待审批':null}
@@ -110,6 +112,7 @@ export function AgentTestDrawer({session,draft,onBindClose,drawerRegionRef,shoul
           emptyState={<div {...stylex.props(styles.note)}>向 {draft.name||'当前智能体'} 发送消息，测试当前草稿。</div>}/>
         {run&&<RunUsage isCompact run={run} snapshotRead={emptyConversation.snapshotRead} availability="尚未开始测试" onView={showContent}/>}
         <Composer inputId={`test-${composerId}`} backendReady isInputDisabled={!controller.canEditInput()} canSend={controller.canSend()} sending={state.sending} draft={state.input} onChange={controller.updateInput} onSend={()=>void controller.send(draft)}
+          onCompact={run?()=>void controller.send(draft,'/compact'):undefined}
           shortcut="Ctrl" runStatus={run?.status} canCancel={controller.canCancel()} onCancel={()=>void controller.cancel()} writePending={state.cancelling||state.isApproving}
           onApproval={()=>conversationRef.current?.locateApproval()}
           retentionHint="输入仅在本次编辑期间保留" inputPlaceholder={`向 ${draft.name||'当前智能体'} 发送测试消息…`}/>

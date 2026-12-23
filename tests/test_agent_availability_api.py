@@ -92,10 +92,11 @@ class AgentAvailabilityApiTests(AgentApiFixture):
         (await client.post("/api/threads", json={"agent_id": agent_id})).status_code,
         409,
       )
-      rejection_response = await client.post(
-        f"/api/threads/{thread_id}/stream", json={"message": "应拒绝"}
-      )
-      self.assertEqual(rejection_response.status_code, 409, rejection_response.text)
+      for message in ("应拒绝", "/compact"):
+        rejection_response = await client.post(
+          f"/api/threads/{thread_id}/stream", json={"message": message}
+        )
+        self.assertEqual(rejection_response.status_code, 409, rejection_response.text)
       self.assertEqual(
         (await client.get(f"/api/threads/{thread_id}/messages")).json(), history
       )

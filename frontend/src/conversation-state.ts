@@ -4,6 +4,7 @@ import { RunProtocolError } from './run-protocol.ts';
 import { MessageDrafts, type DraftStorage, type MessageDraft, type MessageSubmission } from './message-drafts.ts';
 import { ObservationRecovery, UnexpectedObservationEnd, observationFailure, retryAfterTime, waitUntil, type ObservationState, type ObservationFailure, type RecoveryUpdate } from './observation-recovery.ts';
 import { RunStream } from './run-stream.ts';
+import { compactCommandNotice, isCompactEntry, latestCompactRunId } from './manual-compaction.ts';
 import { collectApprovalRecords, createApprovalIdentity, buildApprovalResponses, parseApproval, updateApprovalChoice, type ApprovalChoice, type ApprovalDraft } from './approval-decisions.ts';
 import { ApprovalDrafts, type ApprovalBackup } from './approval-drafts.ts';
 import { RunEventHistoryReader, emptyEventRead, type EventRead, type EventTarget } from './run-event-history.ts';
@@ -471,7 +472,7 @@ export class ConversationStore {
   private activateConversation(threadId: string) {
     this.intent++;
     this.stopSelection();
-    this.publishState({ activeId: threadId });
+    this.publishState({ activeId: threadId, notice: null });
     this.inputs.select(threadId);
     this.publishInputs();
   }
@@ -566,6 +567,7 @@ export class ConversationStore {
 
   private canStartRun() {
     const view = this.state.views[this.state.activeId];
+    if (view && latestCompactRunId(view) && view.observation !== 'closed') return false;
     const thread = this.state.threads.find(thread => thread.id === this.state.activeId);
     const isAwaitingAgentIdentity = thread?.created_at === '' && thread.agent_id === null;
     return Boolean(!isAwaitingAgentIdentity && !thread?.agent_is_deleted && this.visible && this.session && !this.session.signal.aborted && view?.history === "ready"
@@ -587,7 +589,7 @@ export class ConversationStore {
   sendAsNewTask(submissionId: string): boolean {
     const record = this.inputs.submissions[this.state.activeId];
     if (record?.id !== submissionId || !this.canSendAsNewTask()) return false;
-    return this.startSend(record.text, record.version);
+    return this.startSend(record.text, record.version, record.shouldPreserveDraft);
   }
 
   confirmSend(seq: number, submissionId: string): boolean {
@@ -606,19 +608,36 @@ export class ConversationStore {
     const session = this.session;
     if (!session || !this.canSend() || !message.trim()) return false;
     if (!this.state.activeId) {
+      const notice = compactCommandNotice(null, message);
+      if (notice) {
+        this.publishState({notice});
+        return false;
+      }
       void this.create({text:message, version:this.inputs.newConversationDraft.version});
       return true;
     }
     return this.startSend(message);
   }
 
-  private startSend(message: string, version?: number): boolean {
+  compactContext = (): boolean => {
+    if (!this.state.activeId || !this.canSend()) return false;
+    return this.startSend('/compact', undefined, true);
+  };
+
+  private startSend(message: string, version?: number, shouldPreserveDraft = false): boolean {
     const session = this.session!;
     const threadId = this.state.activeId;
     if (!message.trim()) return false;
+    const view = this.state.views[threadId];
+    const notice = compactCommandNotice(view, message);
+    if (notice) {
+      this.publishState({notice});
+      return false;
+    }
     this.stopSelection();
     const controller = this.selection = new AbortController();
-    const submission = this.inputs.begin(threadId, message, this.state.views[threadId].run?.run_id ?? null, version);
+    const submission = this.inputs.begin(threadId, message, view.run?.run_id ?? null, version, shouldPreserveDraft);
+    this.publishState({notice:null});
     this.publishInputs();
     this.updateView(threadId, { sending: true, error: null, sendFailure:null });
     const receiveFrame = this.createFrameReceiver(session, controller, threadId);
@@ -985,6 +1004,7 @@ export class ConversationStore {
         if (!this.live(session, controller)) return;
         projection.metadata(snapshot);
       }
+      void this.restorePastCompactions(session, controller, threadId, messages);
       await this.restoreSelectedRun(session, controller, threadId);
       const run=this.state.views[threadId]?.run;
       if(shouldVerifyCancelledApproval && run?.status==='cancelled' && !this.isDetailsOpen && this.live(session,controller)) {
@@ -1002,6 +1022,26 @@ export class ConversationStore {
     }
   }
 
+  private async restorePastCompactions(
+    session: BackendSession, controller: AbortController, threadId: string, messages: ConversationMessage[],
+  ) {
+    const projection = this.projection(threadId);
+    for (const message of messages) {
+      if (!isCompactEntry(message) || message.run_id === projection.run?.run_id
+        || message.run_status !== 'completed' || this.state.views[threadId]?.events[message.run_id]) continue;
+      try {
+        const events = await session.getRunEvents(threadId, message.run_id, controller.signal);
+        if (!this.live(session, controller)) return;
+        // 旧命令只补齐自己的运行事件，不能覆盖最新 Run 的审批和观察状态。
+        projection.mergeEvents(message.run_id, events);
+        this.updateView(threadId, {events:projection.snapshot().events});
+      } catch {
+        if (!this.live(session, controller)) return;
+        // 结果暂时无法确认，保留历史命令并允许继续当前对话。
+      }
+    }
+  }
+
   private async restoreSelectedRun(session:BackendSession, controller:AbortController, threadId:string) {
     this.isEventReadPaused=false;
     const projection = this.projection(threadId);
@@ -1012,7 +1052,8 @@ export class ConversationStore {
     const retryAt=Math.max(0,...this.approvals.records.filter(record=>record.threadId===threadId&&record.draft.runId===run.run_id)
       .map(record=>record.submission?.retryAt??0));
     this.retryDeadlines.set(`${threadId}:${run.run_id}`,Math.max(this.retryDeadlines.get(`${threadId}:${run.run_id}`)??0,retryAt));
-    if (run.status === 'running' || run.status === 'interrupted') {
+    // 消息历史只有命令原文，手动压缩的采用结果需要从所属 Run 重放。
+    if (run.status === 'running' || run.status === 'interrupted' || latestCompactRunId(this.state.views[threadId])) {
       await this.observeRun(session, controller, threadId, run.run_id);
     } else {
       // 终态无需 SSE；完成本轮读取后不能沿用隐藏时的主动暂停状态。

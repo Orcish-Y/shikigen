@@ -17,6 +17,10 @@
 
 ## 新增调查
 
+- [`/compact` 从输入到摘要的调用路径](compact-command-routing.md)（2026-12-22）对照五个 Agent 的命令识别位置、消息接口、压缩任务及进度事件。
+
+- [主流 Agent 的 `/compact` 命令与摘要指引](compact-command-guidance.md)（2026-12-22）对照 Claude Code、OpenClaw、Hermes Agent、DeepSeek Harness 和 Codex CLI，区分摘要重点、原文保留和后续任务。
+
 - [主流 Agent 实例生命周期：缓存复用 vs 按次创建](agent-instance-lifecycle-and-caching.md)（2026-11-27）：对照 deer-flow、DeepSeek Harness、OpenClaw、Hermes 与 Shikigen，比较按次装配、Session 级常驻与按配置签名缓存三种模式，以及真正需要缓存的资源边界。
 
 - [子 Agent 聊天记录持久化](subagent-transcript-persistence.md)（2026-11-22）：对照 DeepSeek Harness、OpenClaw、Hermes 与 deer-flow，区分子会话 transcript、步骤事件投影、父会话结果和执行恢复；记录官方滚动资料的版本限制。

@@ -131,8 +131,10 @@ class Agent:
   def __init__(self):
     self.config = None
     self.context = None
+    self.graph_input = None
 
-  async def astream_events(self, *_args, **_kwargs):
+  async def astream_events(self, graph_input, **_kwargs):
+    self.graph_input = graph_input
     self.config = _kwargs.get("config")
     self.context = _kwargs.get("context")
     return EventStream()
@@ -159,6 +161,28 @@ class LateFailingAgent:
 
 
 class RunAgentLoopTests(unittest.IsolatedAsyncioTestCase):
+  async def test_chat_commands_are_scoped_to_the_invocation(self):
+    agent = Agent()
+    for text, args in [
+      (" /compact  重点保留 {审批} ", "重点保留 {审批}"),
+      ("/compact", ""),
+      ("/compactly", None),
+      ("解释一下 /compact", None),
+      ("/unknown", None),
+    ]:
+      with self.subTest(text=text):
+        message = HumanMessage(content=text)
+        await run_agent_loop(
+          agent, message, record=RunRecord(run_id=text, thread_id="t", stream=Stream())
+        )
+        if args is None:
+          self.assertEqual(agent.graph_input, {"messages": [message]})
+          self.assertIsNone(agent.context.command)
+        else:
+          self.assertEqual(agent.graph_input, {"messages": []})
+          self.assertEqual(agent.context.command.name, "compact")
+          self.assertEqual(agent.context.command.args, args)
+
   async def test_publishes_message_chunks_and_completion(self):
     stream = Stream()
     record = RunRecord(run_id="run-1", thread_id="thread-1", stream=stream)

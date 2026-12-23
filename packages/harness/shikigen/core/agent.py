@@ -146,17 +146,15 @@ async def _create_lead_graph(
       )
     )
 
+  prompt = system_prompt if system_prompt and system_prompt.strip() else None
   agent_middlewares: list[AgentMiddleware[Any, AgentRunContext]] = [
     *(middlewares or []),
     ToolErrorHandlingMiddleware(),
     LoggingMiddleware(),
+    ContextCompactionMiddleware(
+      model, prompt, tools, auto_enabled=auto_compaction_enabled
+    ),
   ]
-  prompt = system_prompt if system_prompt and system_prompt.strip() else None
-  summary_middleware = ContextCompactionMiddleware.create_for_model(
-    model, prompt, tools, enabled=auto_compaction_enabled
-  )
-  if summary_middleware is not None:
-    agent_middlewares.append(summary_middleware)
   agent = create_agent(
     model=model,
     tools=tools,

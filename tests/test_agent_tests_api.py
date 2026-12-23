@@ -776,6 +776,53 @@ class AgentTestsApiTests(AgentApiFixture):
       },
     }
 
+  async def test_compact_in_editor_uses_the_same_command_and_continues(self):
+    requests = []
+
+    class RecordingModel(ToolModel):
+      async def _agenerate(self, messages, **kwargs):
+        requests.append(messages)
+        return await super()._agenerate(messages, **kwargs)
+
+    model = RecordingModel(
+      responses=[
+        *(AIMessage(content=f"回答 {i}") for i in range(11)),
+        AIMessage(content="PRIVATE SUMMARY"),
+        AIMessage(content="继续回答"),
+      ]
+    )
+    async with self.client(model=model) as client:
+      path = await self.create_test(client)
+
+      async def send(message):
+        response = await self.send_test(
+          client, path, message=message, auto_compaction_enabled=False
+        )
+        self.assertEqual(self.stream_outcome(response)["status"], "completed")
+        return self.stream_frames(response)
+
+      await send("/compact")
+      self.assertEqual(requests, [])
+      for i in range(11):
+        await send("历史 " * 500 if i == 0 else f"问题 {i}")
+      frames = await send("/compact 保留审批依据")
+      self.assertEqual(len(requests), 12)
+      self.assertIn("保留审批依据", requests[-1][0].text)
+      self.assertNotIn("PRIVATE SUMMARY", str(frames))
+      self.assertEqual(
+        [
+          event["event_type"]
+          for kind, event in frames
+          if kind == "event" and event["category"] == "compaction"
+        ],
+        ["started", "completed"],
+      )
+      await send("继续")
+      self.assertEqual(len(requests), 13)
+      self.assertIn("PRIVATE SUMMARY", str(requests[-1]))
+      self.assertNotIn("/compact", str(requests[-1]))
+      self.assertNotIn("保留审批依据", str(requests[-1]))
+
   async def test_repeat_message_starts_new_run(self):
     async with self.client() as client:
       path = await self.create_test(client)

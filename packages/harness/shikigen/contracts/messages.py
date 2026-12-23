@@ -1,9 +1,26 @@
 """完整产品消息：框架转换、稳定身份与不可变内容的共同边界。"""
 
+from dataclasses import dataclass
 from typing import Annotated, Any, Literal
 
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from pydantic import BaseModel, ConfigDict, Field, JsonValue, TypeAdapter
+
+
+@dataclass(frozen=True, slots=True)
+class ChatCommand:
+  name: Literal["compact"]
+  args: str = ""
+
+
+def parse_chat_command(content: object) -> ChatCommand | None:
+  """只解析已支持的聊天命令，未知指令仍作为普通消息发送。"""
+  if not isinstance(content, str):
+    return None
+  parts = content.split(maxsplit=1)
+  if not parts or parts[0] != "/compact":
+    return None
+  return ChatCommand(name="compact", args=parts[1].rstrip() if len(parts) == 2 else "")
 
 
 def is_summary_message(message: object) -> bool:

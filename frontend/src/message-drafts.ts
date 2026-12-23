@@ -7,6 +7,7 @@ export interface DraftStorage {
 }
 export interface MessageDraft { text: string; version: number }
 export interface MessageSubmission {
+  shouldPreserveDraft?: boolean;
   id: string; text: string; version: number; previousRunId: string | null;
   status: 'pending' | 'unknown' | 'accepted'; runId: string | null;
   error: string | null; retryAt: number;
@@ -50,6 +51,7 @@ export class MessageDrafts {
           || !(value.runId === null || typeof value.runId === 'string' && value.runId)
           || value.status === 'accepted' && !value.runId) throw new Error('提交线索字段无效');
         return [entry[0], {id:value.id, text:value.text, version:value.version, previousRunId:value.previousRunId,
+          shouldPreserveDraft:value.shouldPreserveDraft === true,
           status:value.status === 'pending' ? 'unknown' : value.status, runId:value.runId,
           error:value.status === 'pending' ? '应用重开，旧请求的接受情况待核实。' : value.error, retryAt:value.retryAt,
           ...(value.failure && typeof value.failure.message === 'string' && typeof value.failure.recoverable === 'boolean'
@@ -91,8 +93,9 @@ export class MessageDrafts {
     this.save();
   }
 
-  begin(threadId: string, text: string, previousRunId: string | null, version = this.get(threadId).version) {
+  begin(threadId: string, text: string, previousRunId: string | null, version = this.get(threadId).version, shouldPreserveDraft = false) {
     const submission: MessageSubmission = {id:crypto.randomUUID(), text, version, previousRunId,
+      shouldPreserveDraft,
       status:'pending', runId:null, error:null, retryAt:0};
     this.submissions = {...this.submissions, [threadId]:submission};
     this.save();
@@ -133,6 +136,7 @@ export class MessageDrafts {
   }
 
   private clearSubmittedDraft(threadId: string, record: MessageSubmission) {
+    if (record.shouldPreserveDraft) return;
     const draft = this.get(threadId);
     if (draft.version === record.version && draft.text === record.text) this.update(threadId, '');
   }

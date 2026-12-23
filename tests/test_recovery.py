@@ -106,6 +106,25 @@ class RecoveryTests(unittest.IsolatedAsyncioTestCase):
     )
     return thread, thread
 
+  async def test_recovery_keeps_interrupted_compact_command_only_in_history(self):
+    thread = await self.runtime.threads.create_thread()
+    command = HumanMessage(id="command", content="/compact")
+    await RunTransitions(self.store).create_run(
+      thread_id=thread, run_id=thread, entry_message=command
+    )
+    config = {"configurable": {"thread_id": thread}}
+    await self.agent.aupdate_state(
+      config,
+      {"messages": [HumanMessage(id="original", content="原始请求")]},
+      as_node="approve",
+    )
+    result = await self.recovery.reconcile_run(thread, thread)
+    self.assertEqual(result["status"], "error")
+    snapshot = await self.agent.aget_state(config)
+    self.assertEqual([m.id for m in snapshot.values["messages"]], ["original"])
+    history = await self.store.list_messages_by_run(thread, thread)
+    self.assertEqual([event["content"]["content"] for event in history], ["/compact"])
+
   async def test_lost_idempotency_terminal_and_live_execution(self):
     thread, run_id = await self.lost()
     # 注册本地执行时扫描保持 running。

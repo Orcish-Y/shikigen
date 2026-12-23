@@ -103,6 +103,51 @@ class CompactionTests(unittest.IsolatedAsyncioTestCase):
     response.raise_for_status()
     return parse_sse_frames(response.text)
 
+  async def test_manual_run_keeps_command_only_in_history_and_restarts(self):
+    self.model.profile = None
+    self.responses.extend([make_reply("PRIVATE MANUAL"), make_reply("next")])
+    command = "/compact 重点保留 {审批}"
+    async with self.open_client() as client:
+      frames = await self.send_prompt(client, command)
+      self.assertEqual(frames[-1]["data"].get("status"), "completed", frames[-2:])
+      events = extract_compactions(frames)
+      self.assertEqual([e["event_type"] for e in events], ["started", "completed"])
+      self.assertNotIn("PRIVATE MANUAL", str(frames))
+      self.assertEqual(len(self.requests), 1)
+      self.assertIn("重点保留 {审批}", self.requests[0][0].text)
+      self.assertNotIn("/compact", self.requests[0][0].text)
+      path = f"/api/threads/{self.thread}"
+      history = (await client.get(path + "/messages")).json()["data"]
+      self.assertEqual(len(history), 23)
+      self.assertEqual(history[-1]["content"]["content"], command)
+      run_id = frames[-1]["data"]["run_id"]
+      run_path = path + "/runs/" + run_id
+      self.assertEqual((await client.get(run_path)).json()["data"]["usage"]["calls"], 1)
+      replay = parse_sse_frames((await client.get(run_path + "/stream")).text)
+      self.assertEqual(extract_compactions(replay), events)
+      async with make_checkpointer(self.config) as reader:
+        snapshot = await read_checkpoint(reader, self.thread)
+        self.assertEqual(snapshot.metadata["run_id"], run_id)
+        messages = snapshot.checkpoint["channel_values"]["messages"]
+        self.assertEqual(len(messages), 21)
+        self.assertEqual(messages[0].id, events[-1]["payload"]["compaction_id"])
+        self.assertTrue(is_summary_message(messages[0]))
+        # 包括入口快照和中间写入，不能等到收尾再删除命令。
+        config = {"configurable": {"thread_id": self.thread, "checkpoint_ns": ""}}
+        async for record in reader.alist(config):
+          self.assertNotIn("/compact", str(record.checkpoint["channel_values"]))
+          self.assertNotIn("/compact", str(record.pending_writes))
+          self.assertNotIn("command", record.checkpoint["channel_values"])
+    async with self.open_client() as client:
+      retry_frames = await self.send_prompt(client, "/compact")
+      self.assertNotEqual(retry_frames[-1]["data"]["run_id"], run_id)
+      self.assertEqual(extract_compactions(retry_frames)[0]["event_type"], "unchanged")
+      self.assertEqual(len(self.requests), 1)
+      await self.send_prompt(client, "next question")
+      self.assertIn("PRIVATE MANUAL", str(self.requests[-1]))
+      self.assertNotIn("/compact", str(self.requests[-1]))
+      self.assertNotIn("{审批}", str(self.requests[-1]))
+
   async def test_compressed_dialogue_is_persisted_and_hidden_from_history(self):
     self.responses.extend([make_reply("PRIVATE SUMMARY"), make_reply("done")])
     async with self.open_client() as client:
@@ -248,6 +293,50 @@ class CompactionTests(unittest.IsolatedAsyncioTestCase):
           self.assertEqual(run["usage"]["calls"], calls)
           self.assertEqual(run["usage"]["total_tokens"], 10 * calls)
 
+  async def test_manual_finalization_error_is_live_only_and_blocks_next_send(self):
+    self.model.profile = None
+    self.responses.append(make_reply("PRIVATE SUMMARY"))
+    async with self.open_client() as client:
+      with patch(
+        "shikigen.runtime.run_execution.finish_checkpoint",
+        side_effect=OSError("save failed"),
+      ):
+        frames = await self.send_prompt(client, "/compact")
+      self.assertEqual(frames[-1]["data"]["code"], "run_checkpoint_inconsistent")
+      run_id = frames[0]["data"]["run_id"]
+    async with self.open_client() as client:
+      response = await client.get(f"/api/threads/{self.thread}/runs/{run_id}/stream")
+      replay = parse_sse_frames(response.text)
+      self.assertEqual(replay[0]["data"]["status"], "completed")
+      self.assertEqual(extract_compactions(replay), extract_compactions(frames))
+      self.assertNotIn("error", [frame["event"] for frame in replay])
+      retry = await client.post(
+        f"/api/threads/{self.thread}/stream", json={"message": "继续"}
+      )
+      self.assertEqual(retry.status_code, 409)
+      self.assertEqual(len(self.requests), 1)
+
+  async def test_manual_summary_save_failure_does_not_report_success(self):
+    persist_checkpoint = AsyncSqliteSaver.aput
+
+    async def fail_summary_write(saver, config, checkpoint, *args, **kwargs):
+      messages = checkpoint["channel_values"].get("messages", [])
+      if messages and is_summary_message(messages[0]):
+        raise OSError("manual checkpoint failure")
+      return await persist_checkpoint(saver, config, checkpoint, *args, **kwargs)
+
+    self.model.profile = None
+    self.responses.extend([make_reply("PRIVATE SUMMARY"), make_reply("next")])
+    async with self.open_client() as client:
+      with patch.object(AsyncSqliteSaver, "aput", fail_summary_write):
+        frames = await self.send_prompt(client, "/compact")
+      self.assertEqual(extract_compactions(frames)[-1]["event_type"], "completed")
+      self.assertEqual(frames[-1]["data"]["status"], "error", frames[-2:])
+      await self.send_prompt(client, "继续")
+      self.assertIn(self.old_text, str(self.requests[-1]))
+      self.assertNotIn("/compact", str(self.requests[-1]))
+      self.assertNotIn("PRIVATE SUMMARY", str(self.requests[-1]))
+
   async def test_checkpoint_failure_after_generation_fails_run_but_not_summary(self):
     persist_checkpoint = AsyncSqliteSaver.aput
     ingest_message = RunEventIngestor.ingest_message
@@ -298,6 +387,49 @@ class CompactionTests(unittest.IsolatedAsyncioTestCase):
       )
       self.assertEqual(retry.status_code, 409)
       self.assertEqual(len(self.requests), 2)
+
+  async def test_manual_cancel_timeout_and_retry_preserve_original_context(self):
+    started = asyncio.Event()
+    self.model.profile = None
+    self.responses.extend(
+      [started, make_reply("other"), asyncio.Event(), make_reply("retry")]
+    )
+    async with self.open_client() as client:
+      execution = await self.runtime.runs.start_run(self.thread, "/compact")
+      await asyncio.wait_for(started.wait(), 10)
+      async with make_checkpointer(self.config) as reader:
+        snapshot = await read_checkpoint(reader, self.thread)
+        self.assertIsNotNone(snapshot)
+        self.assertNotIn("/compact", str(snapshot.checkpoint["channel_values"]))
+        self.assertNotIn("/compact", str(snapshot.pending_writes))
+      for text in ("normal", "/compact"):
+        response = await client.post(
+          f"/api/threads/{self.thread}/stream", json={"message": text}
+        )
+        self.assertEqual(response.status_code, 409)
+      other = (await client.post("/api/threads")).json()["thread_id"]
+      response = await client.post(
+        f"/api/threads/{other}/stream", json={"message": "other"}
+      )
+      self.assertEqual(
+        parse_sse_frames(response.text)[-1]["data"]["status"], "completed"
+      )
+      run = await self.runtime.runs.cancel_run(self.thread, execution.run_id)
+      self.assertEqual(run["status"], "cancelled")
+      with patch(
+        "shikigen.middleware.summarization_middleware.SUMMARY_TIMEOUT_SECONDS", 0.4
+      ):
+        frames = await self.send_prompt(client, "/compact 保留审批")
+      self.assertEqual(frames[-1]["data"]["status"], "error", frames[-2:])
+      self.assertEqual(
+        extract_compactions(frames)[-1]["payload"]["reason"], "摘要生成超时"
+      )
+    async with self.open_client() as client:
+      frames = await self.send_prompt(client, "next")
+      self.assertEqual(frames[-1]["data"]["status"], "completed")
+      self.assertIn(self.old_text, str(self.requests[-1]))
+      self.assertNotIn("/compact", str(self.requests[-1]))
+      self.assertEqual(len(self.requests), 4)
 
   async def test_cancel_during_summary_closes_one_attempt(self):
     summary_started = asyncio.Event()

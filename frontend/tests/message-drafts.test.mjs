@@ -149,6 +149,37 @@ test('旧 pending 在重开后是待核实；查询无消息仍保留，用户�
 });
 
 const encode = (event, data) => new TextEncoder().encode(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+test('按钮压缩等待确认时切换会话，迟到响应与重开都保留两边的新草稿', async () => {
+  const storage=memory();
+  let reply;
+  const first=setup(storage,async (url,init)=>{
+    if (init.method==='POST') {
+      assert.deepEqual(JSON.parse(init.body),{message:'/compact'});
+      return new Promise(resolve=>{reply=resolve;});
+    }
+    return new URL(url).pathname==='/api/threads'
+      ? Response.json({data:[thread('a'),thread('b')],next_cursor:null}) : Response.json({data:[]});
+  });
+  await until(()=>first.store.getSnapshot().activeId==='a' && first.store.canSend());
+  first.store.updateDraft('原草稿');
+  assert.equal(first.store.compactContext(),true);
+  await until(()=>reply);
+  first.store.updateDraft('修改后的草稿');
+  first.store.select('b');
+  first.store.updateDraft('另一个会话');
+  reply(new Response(encode('metadata',{thread_id:'a',run_id:'late',status:'running'}),
+    {headers:{'Content-Type':'text/event-stream'}}));
+  await until(()=>first.store.canSend());
+  first.close();
+  const second=setup(storage);
+  try {
+    await until(()=>second.store.getSnapshot().listLoaded);
+    assert.equal(second.store.getSnapshot().drafts.a,'修改后的草稿');
+    assert.equal(second.store.getSnapshot().drafts.b,'另一个会话');
+    assert.equal(second.store.getSnapshot().submissions.a.status,'unknown');
+  } finally {second.close();}
+});
+
 test('本次 POST metadata 才确认接受；原文发送，改写后同文的新版本不被清空', async () => {
   let stream, posts = 0;
   const {store, close} = setup(memory(), async (url, init) => {

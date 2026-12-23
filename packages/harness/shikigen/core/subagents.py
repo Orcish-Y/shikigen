@@ -146,12 +146,10 @@ def build_task_tool(
       ),
       ToolErrorHandlingMiddleware(),
       ToolExitMiddleware(),
+      ContextCompactionMiddleware(
+        subagent_model, prompt, tools, auto_enabled=auto_compaction_enabled
+      ),
     ]
-    summary_middleware = ContextCompactionMiddleware.create_for_model(
-      subagent_model, prompt, tools, enabled=auto_compaction_enabled
-    )
-    if summary_middleware is not None:
-      middlewares.append(summary_middleware)
     return create_agent(
       model=subagent_model,
       tools=tools,

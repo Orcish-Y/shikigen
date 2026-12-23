@@ -8,6 +8,7 @@ from langchain_core.messages import HumanMessage
 from langgraph.stream import CheckpointsTransformer
 from langgraph.types import Command
 
+from shikigen.contracts.messages import parse_chat_command
 from shikigen.contracts.stream import MessageData, ToolCallData
 from shikigen.core.context import AgentRunContext
 from shikigen.core.execution import (
@@ -99,12 +100,18 @@ async def execute_agent_loop(
       await asyncio.gather(consume_task, abort_task, return_exceptions=True)
 
   config: dict = {"configurable": {"thread_id": execution.thread_id}}
+  command = None
   if isinstance(new_message, Command):
+    graph_input = new_message
     config = pauses.coordinate(checkpoint)
     if config["configurable"]["checkpoint_ns"]:
       raise ValueError("Resume requires a root checkpoint")
-  elif checkpoint is not None:
-    raise ValueError("Only resume accepts an exact checkpoint")
+  else:
+    if checkpoint is not None:
+      raise ValueError("Only resume accepts an exact checkpoint")
+    command = parse_chat_command(new_message.content)
+    # 命令原文已保存在业务历史中，空列表保留图中原有的对话消息。
+    graph_input = {"messages": [] if command else [new_message]}
 
   config.setdefault("metadata", {})["run_id"] = execution.run_id
 
@@ -114,12 +121,13 @@ async def execute_agent_loop(
 
   try:
     async with await agent.astream_events(
-      new_message if isinstance(new_message, Command) else {"messages": [new_message]},
+      graph_input,
       config=config,
       context=AgentRunContext(
         thread_id=execution.thread_id,
         run_id=execution.run_id,
         append_event=append_event,
+        command=command,
       ),
       version="v3",
       transformers=[CheckpointsTransformer],

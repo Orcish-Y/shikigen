@@ -58,12 +58,13 @@ function StoreWorkspace({store}) {
       session:{id:snapshot.activeId, title:'测试会话', group:'今天', summary:'',
         messages:conversation.messages.map(presentMessage), runStatuses:conversation.runStatuses},
       onSuggestion:() => {}, onView:() => {}, readState:conversation.history,
-      acceptedSendId:conversation.acceptedSendId,
+      acceptedSendId:conversation.acceptedSendId, compactionView:conversation,
     }),
     React.createElement(Composer, {...baseProps, draft,
       hasConversation:Boolean(snapshot.activeId), canSend:store.canSend(), sending:conversation.sending,
       runStatus:conversation.run?.status, sendUnknown:snapshot.submissions[snapshot.activeId]?.status === 'unknown',
       onChange:nextDraft => store.updateDraft(nextDraft), onSend:() => store.send(draft),
+      onCompact:() => store.compactContext(),
       canCancel:store.canCancel(),
     }),
   );
@@ -80,6 +81,62 @@ async function startWorkspace(t, sendRequestFn) {
   const draft = screen.getByRole('textbox', {name:'消息草稿'});
   return {store, draft, user:userEvent.setup({document:browser.window.document, delay:null})};
 }
+
+test('手动压缩保留同名草稿，流结束后才确认成功，按钮与手输均拦截重复命令', async t => {
+  const requests = [];
+  let stream;
+  const {store, draft, user} = await startWorkspace(t, async (url, init) => {
+    if (init.method !== 'POST') return readResponse(url);
+    requests.push(JSON.parse(init.body));
+    return new Response(new ReadableStream({start:controller => {stream=controller;}}),
+      {headers:{'content-type':'text/event-stream'}});
+  });
+  await user.click(draft);
+  await user.paste('/compact');
+  const getCompactButton = () => screen.getByRole('button', {name:'压缩上下文'});
+  await user.click(getCompactButton());
+  assert.deepEqual(requests,[{message:'/compact'}]);
+  const run={thread_id:'a',run_id:'compact',status:'running'};
+  await act(async()=>{
+    stream.enqueue(encodeSseFrame('metadata',run));
+    stream.enqueue(encodeSseFrame('event',{seq:1,created_at:date,category:'message',event_type:'created',
+      payload:{type:'human',message_id:'command',content:'/compact'}}));
+    stream.enqueue(encodeSseFrame('event',{seq:2,created_at:date,category:'compaction',event_type:'completed',
+      payload:{compaction_id:'summary',tokens_before:100,tokens_after:50}}));
+    stream.enqueue(encodeSseFrame('metadata',{...run,status:'completed'}));
+  });
+  await waitForExpectation(()=>screen.queryByText(/摘要已生成/));
+  assert.equal(draft.value,'/compact');
+  assert.equal(getCompactButton().disabled,true);
+  await act(async()=>stream.close());
+  await waitForExpectation(()=>screen.queryByText(/已压缩.*100.*50/) && store.canSend());
+  await user.click(getCompactButton());
+  assert.match(store.getSnapshot().notice,/已压缩/);
+  await user.click(draft);
+  await user.paste(' 新指引');
+  await user.click(screen.getByRole('button',{name:'发送'}));
+  assert.equal(draft.value,'/compact 新指引');
+  assert.equal(requests.length,1);
+});
+
+test('手动压缩出现快照一致性错误时，即使有完成事件也不显示已保存', async t => {
+  let stream;
+  const {user}=await startWorkspace(t,async (url,init)=>init.method==='POST'
+    ? new Response(new ReadableStream({start:controller=>{stream=controller;}}),{headers:{'content-type':'text/event-stream'}})
+    : readResponse(url));
+  await user.click(screen.getByRole('button',{name:'压缩上下文'}));
+  await act(async()=>{
+    stream.enqueue(encodeSseFrame('metadata',{thread_id:'a',run_id:'failed-save',status:'completed'}));
+    stream.enqueue(encodeSseFrame('event',{seq:1,created_at:date,category:'message',event_type:'created',
+      payload:{type:'human',message_id:'command',content:'/compact'}}));
+    stream.enqueue(encodeSseFrame('event',{seq:2,created_at:date,category:'compaction',event_type:'completed',
+      payload:{compaction_id:'summary',tokens_before:100,tokens_after:50}}));
+    stream.enqueue(encodeSseFrame('error',{code:'run_checkpoint_inconsistent',message:'保存失败',recoverable:false}));
+    stream.close();
+  });
+  await waitForExpectation(()=>screen.queryByText('压缩结果保存异常'));
+  assert.equal(screen.queryByText(/已压缩.*100/),null);
+});
 
 test('真实输入原文只发送一次，pending 可编辑；接受不清新草稿，流式预览转为已保存消息', async t => {
   const requests = [];

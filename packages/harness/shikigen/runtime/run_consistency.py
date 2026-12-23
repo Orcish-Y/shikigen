@@ -10,13 +10,28 @@ from shikigen.contracts.messages import (
   is_summary_message,
   message_content,
   message_identity,
+  parse_chat_command,
 )
-from shikigen.contracts.runs import InvalidRunState, RunNotFound, RunStatus
+from shikigen.contracts.runs import (
+  CommittedEvent,
+  InvalidRunState,
+  RunNotFound,
+  RunStatus,
+)
 from shikigen.persistence import ChatStore
 
 
 class RunCheckpointMismatch(InvalidRunState):
   """Run 与 checkpoint 的结束标记、消息或待执行状态不匹配。"""
+
+
+def _find_compact_command_id(events: list[CommittedEvent]) -> str | None:
+  """从本次 Run 的入口事件识别手动压缩，核对命令是否与图消息隔离。"""
+  entry = next((e["content"] for e in events if e["category"] == "message"), None)
+  if not entry or entry["type"] != "human":
+    return None
+  command = parse_chat_command(entry["content"])
+  return entry["message_id"] if command and command.name == "compact" else None
 
 
 def _find_compacted_tool_keys(
@@ -113,6 +128,21 @@ async def validate_run_checkpoint_consistency(
     for event in events
     if event["event_type"] == "compaction_completed"
   }
+  command_id = _find_compact_command_id(events)
+  if command_id is not None:
+    if len(history_by_key) != 1 or any(m.id == command_id for m in messages):
+      raise RunCheckpointMismatch(f"Run {run_id} 的手动压缩命令或回复异常")
+    if (
+      run["status"] == "completed"
+      and completed_compaction_ids
+      and (
+        not messages
+        or not is_summary_message(messages[0])
+        or completed_compaction_ids != {messages[0].id}
+      )
+    ):
+      raise RunCheckpointMismatch(f"Run {run_id} 的手动摘要与 checkpoint 不一致")
+    return
   compacted_keys = _find_compacted_tool_keys(
     messages, history_by_key, completed_compaction_ids
   )

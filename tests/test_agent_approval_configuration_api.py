@@ -523,10 +523,9 @@ class AgentApprovalConfigurationApiTests(AgentApiFixture):
       thread_path, run_path, required = await self.pause_write(client)
       history = (await client.get(thread_path + "/messages")).json()
       events = (await client.get(run_path + "/events")).json()
-      response = await client.post(
-        thread_path + "/stream", json={"message": "尚不能开始的新任务"}
-      )
-      self.assertEqual(response.status_code, 409, response.text)
+      for message in ("尚不能开始的新任务", "/compact"):
+        response = await client.post(thread_path + "/stream", json={"message": message})
+        self.assertEqual(response.status_code, 409, response.text)
       self.assertEqual((await client.get(thread_path + "/messages")).json(), history)
       self.assertEqual((await client.get(run_path + "/events")).json(), events)
       self.assertFalse(target.exists())

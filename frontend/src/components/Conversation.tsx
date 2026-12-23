@@ -2,6 +2,7 @@ import { useImperativeHandle, useLayoutEffect, useRef, useState, type Ref, type 
 import * as stylex from '@stylexjs/stylex';
 import type {StyleXStyles} from '@stylexjs/stylex';
 import { composerEnter } from '../composer-keyboard';
+import { isCompactEntry, manualCompactionResult, type CompactionView } from '../manual-compaction';
 import type { RunStatus } from '../backend-client';
 import {
   ArrowUp,
@@ -24,6 +25,7 @@ import { Message, MessageContent } from '@/components/ai-elements/message';
 import {theme} from '../theme.stylex';
 
 const styles = stylex.create({
+  composerActions: {display:'flex', alignItems:'center', gap:8},
   readingControls: {
     position: 'absolute', right: 24, bottom: 4, zIndex: 2,
     display: 'flex', justifyContent: 'flex-end', alignItems: 'center', gap: 8,
@@ -44,6 +46,7 @@ export interface ConversationActions { rememberReadingPosition:() => void; locat
 
 export function Conversation({
   session,
+  compactionView,
   agentIdentity,
   emptyState,
   onSuggestion,
@@ -64,6 +67,7 @@ export function Conversation({
   ref,
 }: {
   session: Session;
+  compactionView?: CompactionView;
   agentIdentity?:{name:string;icon:string|null};
   emptyState?:ReactNode;
   onSuggestion: (text: string) => void;
@@ -145,6 +149,11 @@ export function Conversation({
                     {preview && message.role === "assistant" && (
                       <span className="badge">示例</span>
                     )}
+                    {compactionView && message.record && isCompactEntry(message.record) && (
+                      <span role="status" className="badge">
+                        {manualCompactionResult(compactionView, message.record.run_id).label}
+                      </span>
+                    )}
                     {message.preview && <span className="badge">{['cancelled','completed','error'].includes(session.runStatuses?.[message.record?.run_id ?? ''] ?? '')
                       ? '预览 · 尚未读取保存事实' : '生成中 · 尚未保存'}</span>}
                     {!message.preview && message.record?.content.type === 'ai'
@@ -207,6 +216,7 @@ export function Composer({
   canSend = false,
   sending = false,
   onSend,
+  onCompact,
   hasConversation = true,
   runStatus,
   onApproval,
@@ -232,6 +242,7 @@ export function Composer({
   canSend?: boolean;
   sending?: boolean;
   onSend: () => void;
+  onCompact?: () => void;
   hasConversation?: boolean;
   runStatus?: RunStatus;
   onApproval?: () => void;
@@ -287,19 +298,26 @@ export function Composer({
             <span className="status-dot" />
             {backendReady ? "后端已就绪" : "后端未连接"}{!isInputDisabled&&' · 可编辑草稿'}
           </span>
-          {runStatus === 'interrupted' ? <Button type="button" size="sm" className="primary-button" disabled={isInputDisabled||writePending} onClick={onApproval}>处理审批</Button>
-            : runStatus === 'running' ? <Button type="button" size="sm" className="primary-button" disabled={!canCancel} onClick={onCancel}>{writePending ? '确认取消中…' : '取消运行'}</Button>
-            : <Button
-            type="button"
-            size="sm"
-            className="primary-button"
-            disabled={!canSend || !draft.trim()}
-            aria-busy={sending}
-            onClick={onSend}
-          >
-            {sending ? "确认发送中…" : "发送"}
-            <ArrowUp size={16} />
-          </Button>}
+          <div {...stylex.props(styles.composerActions)}>
+            {onCompact && hasConversation && (
+              <Button type="button" variant="outline" size="sm" disabled={!canSend || isInputDisabled} onClick={onCompact}>
+                压缩上下文
+              </Button>
+            )}
+            {runStatus === 'interrupted' ? <Button type="button" size="sm" className="primary-button" disabled={isInputDisabled||writePending} onClick={onApproval}>处理审批</Button>
+              : runStatus === 'running' ? <Button type="button" size="sm" className="primary-button" disabled={!canCancel} onClick={onCancel}>{writePending ? '确认取消中…' : '取消运行'}</Button>
+              : <Button
+                type="button"
+                size="sm"
+                className="primary-button"
+                disabled={!canSend || !draft.trim()}
+                aria-busy={sending}
+                onClick={onSend}
+              >
+                {sending ? "确认发送中…" : "发送"}
+                <ArrowUp size={16} />
+              </Button>}
+          </div>
         </div>
       </div>
       <div className="composer-footer">

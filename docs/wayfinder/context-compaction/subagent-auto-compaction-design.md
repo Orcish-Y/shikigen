@@ -28,7 +28,7 @@
     └─ 将最终回答作为 task 的工具结果返回
 ```
 
-当前固定类型为 `general` 和 `bash`。即使主模型同时发起两次 `general` 委派，也会分别创建子图。委派类型决定能力和提示词，每次调用的身份决定任务归属。子图支持工具审批、取消和恢复，并根据开关和实际模型容量装配自动压缩中间件。
+当前固定类型为 `general` 和 `bash`。即使主模型同时发起两次 `general` 委派，也会分别创建子图。委派类型决定能力和提示词，每次调用的身份决定任务归属。子图支持工具审批、取消和恢复，始终装配摘要中间件，根据开关和实际模型容量决定是否自动压缩。
 
 ## 二、整体执行流程
 
@@ -38,7 +38,7 @@
 flowchart TD
     A[主模型发起 task 调用] --> B[按本次委派创建子图]
     B --> C[委派任务原文进入子图]
-    C --> D{已装配摘要中间件？}
+    C --> D{开启自动压缩且子模型容量已知？}
     D -->|否| H[调用子模型]
     D -->|是| E{达到 80% 且有安全切点？}
     E -->|否| G[检查最终输入容量]
@@ -60,7 +60,7 @@ flowchart TD
     N --> O[主图在下次模型调用前独立检查]
 ```
 
-图中“已装配”指创建这次执行的子图时确定的配置。工具返回后，下一次模型调用会再次经过已装配的中间件。审批恢复时会按当前配置重新装配执行图，具体顺序见第九节。
+图中展示普通委派的自动压缩流程。工具返回后，下一次模型调用会再次经过已装配的中间件。审批恢复时会按当前配置重新装配执行图，具体顺序见第九节。
 
 ## 三、复用摘要中间件
 
@@ -102,9 +102,9 @@ AgentConfiguration
   → AgentService.create_run_agent()
   → create_lead_agent()
   → _create_lead_graph()
-      ├─ 按开关装配主图
+      ├─ 将自动开关传给主图的摘要中间件
       └─ build_task_tool() 保存本次运行的选项
-           → _create_subagent() 按相同开关装配子图
+           → _create_subagent() 将相同开关传给子图的摘要中间件
 ```
 
 ### 4.2 通过配置字典传参
@@ -122,11 +122,11 @@ AgentConfiguration
 
 ## 五、独立计算子模型预算
 
-在 [\_create_subagent()](../../../packages/harness/shikigen/core/subagents.py#L114) 中先解析一次实际执行模型，得到 `subagent_model`。有模型覆盖时使用对应模型，否则沿用主模型。显式配置错误时沿用现有报错行为。将同一个已解析的模型实例传给中间件工厂和 `create_agent()`。
+在 [\_create_subagent()](../../../packages/harness/shikigen/core/subagents.py#L114) 中先解析一次实际执行模型，得到 `subagent_model`。有模型覆盖时使用对应模型，否则沿用主模型。显式配置错误时沿用现有报错行为。将同一个已解析的模型实例传给摘要中间件和 `create_agent()`。
 
-中间件工厂接收子模型、拼接了可用工具说明的完整子系统提示词，以及子图实际可调用的工具列表。由 [resolve_model_input_token_limit()](../../../packages/harness/shikigen/core/model.py#L23) 解析有效输入上限。保留原有字符串模型入口时，应先解析为实际模型对象，再读取模型能力。
+摘要中间件接收子模型、拼接了可用工具说明的完整子系统提示词，以及子图实际可调用的工具列表。由 [resolve_model_input_token_limit()](../../../packages/harness/shikigen/core/model.py#L23) 解析有效输入上限。保留原有字符串模型入口时，应先解析为实际模型对象，再读取模型能力。
 
-| 运行开关 | 主模型容量 | 子模型容量 | 主图装配 | 子图装配 |
+| 运行开关 | 主模型容量 | 子模型容量 | 主图启用自动压缩 | 子图启用自动压缩 |
 | --- | --- | --- | --- | --- |
 | 开启 | 已知 | 已知 | 是 | 是 |
 | 开启 | 未知 | 已知 | 否 | 是 |
@@ -299,7 +299,7 @@ AgentConfiguration
 | 提交拒绝决定 | 当前仍需审批且决定匹配时，返回拒绝反馈。若当前已无待审批动作，按第九节处理 |
 | checkpoint 保存失败 | 沿用运行错误处理，恢复只依赖已保存的状态 |
 
-关闭开关或模型容量未知时，整个中间件跳过装配，因此也不会执行其中的最终输入容量检查。沿用第三票的行为。
+关闭开关或模型容量未知时，中间件跳过自动压缩和最终输入容量检查，仍然识别手动命令。
 
 ## 十三、修改范围
 
@@ -307,7 +307,7 @@ AgentConfiguration
 | --- | --- |
 | [core/agent.py](../../../packages/harness/shikigen/core/agent.py) | 引用新类名，向委派工厂传入配置字典 |
 | [core/context.py](../../../packages/harness/shikigen/core/context.py) | 移除 `AgentRunContext.delegation_path`，将 `DelegationOrigin` 改为直接保存本次委派身份和父图快照坐标 |
-| [core/subagents.py](../../../packages/harness/shikigen/core/subagents.py) | 接收配置字典，按子模型预算装配中间件。构造直接委派来源，创建 `append_event=None` 的子图上下文 |
+| [core/subagents.py](../../../packages/harness/shikigen/core/subagents.py) | 接收配置字典，向中间件传入子模型和自动开关。构造直接委派来源，创建 `append_event=None` 的子图上下文 |
 | [core/approval.py](../../../packages/harness/shikigen/core/approval.py) | 生成审批记录时将直接委派来源转换为现有的单元素列表，保留父子快照和子工具身份 |
 | [middleware/summarization_middleware.py](../../../packages/harness/shikigen/middleware/summarization_middleware.py) | 重命名为 `ContextCompactionMiddleware`，沿用现有记录器调用方式 |
 | [主图压缩测试](../../../tests/test_compaction_graph.py) | 更新节点名及测试替换路径，保留主图事件回归 |
@@ -321,7 +321,7 @@ AgentConfiguration
 
 | 编号 | 场景 | 需要核对的结果 |
 | --- | --- | --- |
-| T01 | 默认配置、缺键、显式关闭 | 两类子图装配符合预期，模型可见的 task 参数保持不变 |
+| T01 | 默认配置、缺键、显式关闭 | 两类子图的自动压缩行为符合预期，模型可见的 task 参数保持不变 |
 | T02 | 主子模型容量分别已知或未知 | 各自独立判断，小窗口子模型可先压缩 |
 | T03 | 工具返回后跨线 | 下一次对话请求含摘要、任务原文和近期完整工具组 |
 | T04 | 重复压缩与单个超大结果 | 合并旧摘要，不丢任务原文，无安全切点时正确判断超限 |

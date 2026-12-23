@@ -15,11 +15,12 @@ from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.types import Command
 from runtime_fixtures import ToolModel
 from shikigen.app_config import AppConfig, McpConfig, ModelConfig
-from shikigen.contracts.messages import is_summary_message
+from shikigen.contracts.messages import ChatCommand, is_summary_message
 from shikigen.core.agent import create_lead_agent
 from shikigen.core.approval import build_approval_middleware
 from shikigen.core.context import AgentRunContext
 from shikigen.core.tool_registry import ToolRegistry
+from shikigen.middleware.summarization_middleware import ContextCompactionMiddleware
 
 
 def build_history():
@@ -33,7 +34,91 @@ def build_history():
   ] + [HumanMessage(content="current")]
 
 
+def compact_context(instructions: str = "") -> AgentRunContext:
+  return AgentRunContext("thread", "run", command=ChatCommand("compact", instructions))
+
+
 class CompactionGraphTests(unittest.IsolatedAsyncioTestCase):
+  async def test_only_manual_command_enters_compaction_below_threshold(self):
+    graph = await self.build_graph(10000, [AIMessage(content="chat")])
+    history = build_history()[:-1]
+    with patch.object(
+      ContextCompactionMiddleware, "_compact", return_value=None
+    ) as compact:
+      await graph.ainvoke({"messages": history})
+      compact.assert_not_awaited()
+      await graph.ainvoke({"messages": history}, context=compact_context())
+      compact.assert_awaited_once()
+      self.assertTrue(compact.await_args.kwargs["is_manual"])
+
+  async def test_empty_and_unchanged_manual_commands_never_produce_chat(self):
+    graph = await self.build_graph(None, [AIMessage(content="large " * 5000)])
+    empty = await graph.ainvoke({"messages": []}, context=compact_context())
+    self.assertEqual(empty["messages"], [])
+    history = build_history()[:-1]
+    unchanged = await graph.ainvoke({"messages": history}, context=compact_context())
+    self.assertEqual(unchanged["messages"], history)
+    for text in ["/compact", "/compactly", "解释一下 /compact"]:
+      graph = await self.build_graph(None, [AIMessage(content="chat")])
+      reply = await graph.ainvoke({"messages": [HumanMessage(content=text)]})
+      self.assertEqual([m.text for m in reply["messages"]], [text, "chat"])
+
+  async def test_nonpositive_input_budget_still_blocks_normal_chat(self):
+    class ReservedModel(ToolModel):
+      max_tokens: int = 8192
+
+    for window in (8192, 4096):
+      with self.subTest(window=window):
+        model = ReservedModel(
+          profile={"context_window": window},
+          responses=[AIMessage(content="unexpected")],
+        )
+        assembly = await create_lead_agent(
+          model,
+          ToolRegistry(),
+          config=AppConfig(model=ModelConfig(), mcp=McpConfig()),
+          delegation_enabled=False,
+        )
+        with self.assertRaisesRegex(ValueError, "上下文超限"):
+          await assembly.agent.ainvoke({"messages": [HumanMessage(content="hi")]})
+
+  async def test_manual_failure_never_falls_through_to_chat(self):
+    for reply, expected_error_pattern in [
+      (AIMessage(content=" "), "摘要为空"),
+      (
+        AIMessage(content="partial", response_metadata={"finish_reason": "length"}),
+        "摘要被截断",
+      ),
+    ]:
+      with self.subTest(expected_error_pattern=expected_error_pattern):
+        graph = await self.build_graph(None, [reply])
+        with self.assertRaisesRegex(ValueError, expected_error_pattern):
+          await graph.ainvoke(
+            {"messages": build_history()[:-1]}, context=compact_context()
+          )
+    graph = await self.build_graph(None, [])
+    with self.assertRaisesRegex(ValueError, "32768"):
+      await graph.ainvoke(
+        {"messages": build_history()}, context=compact_context("x" * 150000)
+      )
+
+  async def test_manual_command_summarizes_once_and_ends_without_chat(self):
+    for limit, enabled in [(None, True), (10000, False), (10000, True)]:
+      with self.subTest(limit=limit, enabled=enabled):
+        graph = await self.build_graph(
+          limit,
+          [AIMessage(content="summary"), AIMessage(content="unexpected")],
+          auto_compaction_enabled=enabled,
+        )
+        history = build_history()[:-1]
+        result = await graph.ainvoke(
+          {"messages": history}, context=compact_context("重点保留 {审批}")
+        )
+        messages = result["messages"]
+        self.assertTrue(is_summary_message(messages[0]))
+        self.assertIn("summary", messages[0].text)
+        self.assertEqual(messages[1:], history[-20:])
+
   async def test_parallel_children_and_parent_compact_only_their_own_messages(self):
     child_inputs = []
 
@@ -191,9 +276,8 @@ class CompactionGraphTests(unittest.IsolatedAsyncioTestCase):
           auto_compaction_enabled=auto_compaction_enabled,
           delegation_enabled=True,
         )
-        self.assertEqual(
-          "ContextCompactionMiddleware.before_model" in graph.get_graph().nodes,
-          auto_compaction_enabled and input_token_limit is not None,
+        self.assertIn(
+          "ContextCompactionMiddleware.before_model", graph.get_graph().nodes
         )
         result = await graph.ainvoke({"messages": messages})
         self.assertEqual(is_summary_message(result["messages"][0]), should_compact)

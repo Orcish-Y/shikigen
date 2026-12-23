@@ -1,6 +1,6 @@
 # 上下文压缩首版开发方案
 
-2026-12-21 更新。最新 checkpoint 保存模型接下来使用的摘要和近期原文，业务数据库保存完整聊天历史和工具记录。主 Agent 和固定子智能体支持自动压缩，用户也可以在聊天页手动压缩空闲会话。决策来源见[首版决策地图](map.md)和[官方摘要中间件接入决议](tickets/003-official-summarization.resolution.md)。
+2026-12-22 更新。最新 checkpoint 保存模型接下来使用的摘要和近期原文，业务数据库保存完整聊天历史和工具记录。主 Agent 和固定子智能体支持自动压缩，用户也可以在聊天页手动压缩空闲会话。决策来源见[首版决策地图](map.md)和[官方摘要中间件接入决议](tickets/003-official-summarization.resolution.md)。
 
 ## 旧计划评审
 
@@ -9,11 +9,14 @@
 
 ## 触发和保留频次
 
-创建 Agent 时读取运行配置。自动压缩开启且模型容量已知时，装配继承自 `SummarizationMiddleware` 的中间件。主 Agent 与固定子智能体分别使用自己的执行模型、系统指令和实际工具列表。自动压缩沿用当前 Run 对会话的占用。 [主图装配](../../../packages/harness/shikigen/core/agent.py#L155) · [子图装配](../../../packages/harness/shikigen/core/subagents.py#L150)
+第五票起，主图和固定子图始终装配继承自 `SummarizationMiddleware` 的中间件，手动命令由执行入口解析，`abefore_agent()` 读取本次执行上下文。只有开关开启且容量已知时才进行自动判断。主 Agent 与固定子智能体分别使用自己的执行模型、系统指令和实际工具列表。自动压缩沿用当前 Run 对会话的占用。 [主图装配](../../../packages/harness/shikigen/core/agent.py#L155) · [子图装配](../../../packages/harness/shikigen/core/subagents.py#L150)
 
 ```mermaid
 flowchart TD
-    A[加载会话并追加用户消息] --> B{已装配摘要中间件}
+    A[保存业务消息并解析聊天命令] --> R{本次执行是否手动压缩}
+    R -->|是| U[向图传入空消息列表并压缩已有历史]
+    U --> V[结束本次执行并结算 Run]
+    R -->|否| B{自动压缩开启且容量已知}
     B -->|否| G[调用对话模型]
     B -->|是| C{达到阈值且有安全切点}
     C -->|否| F{请求可发送}
@@ -52,27 +55,24 @@ flowchart TD
 
 ## 配置和观察
 
-- 智能体编辑页保存「自动压缩」开关，新建及缺字段的旧配置默认开启。固定子智能体继承开关。关闭后，后续执行图跳过摘要中间件，已有摘要仍随 checkpoint 加载。容量未知时跳过该模型的自动压缩。 [设置决议](tickets/002-auto-compaction-setting.resolution.md)
-- 只有主图会向 `run_events` 追加 `compaction` 事件。子图的摘要调用只计入 Run 用量。一次流程共用一个 `compaction_id`，每条事件有独立的 `event_key`。开始与结果分开写入，内部重试归入同一流程。记录估算量、结果或必要的错误原因。摘要正文仅保存在 checkpoint 中。
-- 运行事件查询、SSE、前端协议解析和运行详情共同支持新分类。重放时按事件顺序还原，压缩事件与聊天消息分开展示。 [持久事件](../../../packages/harness/shikigen/contracts/events.py#L93) · [事件转换](../../../app/run_contract.py#L118) · [前端校验](../../../frontend/src/run-protocol.ts#L80) · [运行事件面板](../../../frontend/src/components/RunEvents.tsx)
+- 智能体编辑页保存「自动压缩」开关，新建及缺字段的旧配置默认开启。固定子智能体继承开关。关闭后，主图和固定子图都跳过自动压缩，手动命令仍可用，已有摘要仍随 checkpoint 加载。容量未知时跳过该模型的自动压缩。 [设置决议](tickets/002-auto-compaction-setting.resolution.md)
+- 主图自动压缩和会话手动压缩都向 `run_events` 追加 `compaction` 事件，自动事件归当前对话 Run，手动事件归命令创建的新 Run。子图的摘要调用只计入 Run 用量。一次流程共用一个 `compaction_id`，每条事件有独立的 `event_key`。开始与结果分开写入，内部重试归入同一流程。记录估算量、结果或必要的错误原因。摘要正文仅保存在 checkpoint 中。
+- 运行事件查询、SSE、前端协议解析和运行详情展示主图自动和手动压缩。两者均按当前 Run 的事件顺序重放。 [持久事件](../../../packages/harness/shikigen/contracts/events.py#L93) · [事件转换](../../../app/run_contract.py#L118) · [前端校验](../../../frontend/src/run-protocol.ts#L80) · [运行事件面板](../../../frontend/src/components/RunEvents.tsx)
 - 沿用官方内部调用的流过滤。官方还会把摘要包装成 `HumanMessage`，在 `GraphEventAdapter.messages` 转换为业务消息之前，根据 `additional_kwargs` 中的 `lc_source="summarization"` 跳过它。过滤需覆盖首次生成、后续加载、重启和关闭开关后的运行。`TokenTracker` 按实际调用统计供应商报告的用量，避免重复入账。 [消息转换](../../../packages/harness/shikigen/core/graph_events.py#L73) · [用量回调](../../../packages/harness/shikigen/callback_handler/token_tracker.py)
 
 | 运行事件 | 写入时机 |
 | --- | --- |
 | `compaction_started` | 确定有可压缩的历史，即将调用摘要模型 |
-| `compaction_completed` | 摘要有效且完整请求缩小，在返回消息更新前记录 |
-| `compaction_unchanged` | 生成了有效摘要，但完整请求没有缩小，沿用原上下文 |
-| `compaction_failed` | 摘要生成失败、超时、结果无效或生成期间取消。生成失败时，若原请求仍可发送则继续 |
+| `compaction_completed` | 摘要有效且完整请求缩小。两种路径都在返回消息更新前记录，最终保存结果还要看 Run 收尾及一致性校验 |
+| `compaction_unchanged` | 生成的摘要没有缩小请求。手动压缩有历史但无安全切点时，可单独记录未变化原因 |
+| `compaction_failed` | 摘要生成失败、超时、结果无效或生成期间取消。手动失败时直接按错误或取消收尾。自动压缩生成失败时，若原请求仍可发送则继续 |
 
-## 手动入口和最小锁机制
+## 手动命令和 Run 生命周期
 
-聊天页通过 `POST /api/threads/{thread_id}/compact` 压缩空闲会话的根快照。手动入口复用消息保留、摘要生成和结果校验，允许低于自动阈值时运行。开关关闭或模型容量未知时仍可使用，未知容量采用保守输入预算和时限。会话所属智能体已停用时拒绝请求，历史仍可阅读。 [会话路由](../../../app/routes/thread.py)
-
-1. 在现有会话锁内核对空闲和结算状态，登记操作并记录源根 checkpoint ID。运行中、等待审批、终态收尾中或已登记压缩时返回 `409`。
-2. 在锁外调用摘要模型。登记期间，同会话发送及重复压缩返回 `409`，其他会话照常运行。聊天页按会话维护「压缩中」提示、按钮和草稿。
-3. 重新持锁复核空闲状态和源快照 ID，用压缩后的消息列表保存后继快照，保留上一 Run 的结算标记且无待执行任务。所有退出路径清理登记。超时或保存失败后可以重试。 [会话锁](../../../packages/harness/shikigen/runtime/runs.py#L91) · [快照写入](../../../packages/harness/shikigen/checkpoint/finalization.py#L58)
-
-保存成功返回 `200 compacted` 和压缩前后的估算量。无快照、无安全切点或请求未缩小时返回 `200 unchanged` 及原因。手动操作通过 HTTP 返回结果和本次用量，独立于 Run 及其事件。切换会话后，反馈仍归属发起会话。
+1. 手输 `/compact [instructions]` 或由「压缩上下文」按钮代发 `/compact`。正式聊天和智能体测试分别沿用[会话发送接口](../../../app/routes/run.py#L111)和[测试发送接口](../../../app/routes/agent_tests.py#L51)，创建 Run 并保存用户命令。按钮保留输入框草稿。
+2. [Agent Loop](../../../packages/harness/shikigen/core/loop.py) 解析聊天命令，将其放入 `AgentRunContext.command`，向图传入空消息列表。`abefore_agent()` 直接用已有历史切分、生成和校验摘要。手动跳过阈值，容量未知时采用保守预算和时限。指引只影响本次摘要。普通对话和工具返回继续由 `abefore_model()` 判断自动压缩。
+3. 成功或无需压缩时都返回 `jump_to: "end"`，只有采用新摘要时才更新消息。失败、取消按现有异常路径收尾。手动命令不触发对话模型或工具。手动压缩成功后，若没有新对话，前端拦截重复命令。后端不去重，每次接收命令都创建 Run 并按当前上下文正常处理。
+4. 复用原有会话互斥、SSE、取消、用量及 checkpoint 结算。最终根快照使用命令 Run 的结算标记。命令不进入任何图快照。校验只允许这条命令缺失，成功时核对摘要 ID。业务历史保留命令原文。详细的异常处理与验收见[第五票设计](thread-manual-compaction-design.md)。
 
 ## 开发顺序与验收
 
@@ -80,9 +80,9 @@ flowchart TD
 | --- | --- | --- |
 | 01 主 Agent 自动压缩长会话 | 可直接开始 | 旧轮次压缩、异步保存、运行事件查询与展示、聊天过滤、失败回退和用量统计贯通。 |
 | 02 同一轮长工具链压缩后继续执行 | 主 Agent 自动压缩 | 同轮压缩、连续摘要、工具配对、结算校验、同配置审批恢复、取消和重启通过。用真实 DeepSeek 思考模式验证中文和大工具结果。 |
-| 03 在智能体编辑页控制自动压缩 | 主 Agent 自动压缩 | 验证新旧配置默认值、保存重读、动态装配和关闭后复用已保存摘要。 |
+| 03 在智能体编辑页控制自动压缩 | 主 Agent 自动压缩 | 验证新旧配置默认值、保存重读、自动开关和关闭后复用已保存摘要。 |
 | 04 固定子智能体独立压缩并恢复委派 | 长工具链、智能体设置 | [验证小窗口先触发、并行委派隔离和审批恢复](subagent-auto-compaction-design.md)。子图不写压缩事件，用量计入所属 Run。 |
-| 05 在聊天页手动压缩空闲会话 | 长工具链 | 验证锁内登记和复核、同会话冲突、跨会话并行、失败重试、手动压缩后立即发送和草稿保留。 |
+| 05 在聊天页手动压缩空闲会话 | 长工具链 | 验证命令 Run、提前结束、指引隔离、命令不进入图快照、前端拦截重复压缩、接口连续提交、取消恢复、重启续发和按钮保留草稿。 |
 
 本地 PRD 和五张开发票在 `.scratch/context-compaction/`。优先通过 HTTP、SSE、文件型 SQLite 和可记录请求的模型替身验收，再做相关前端协议和 DOM 测试。Runtime 与持久化改动按[仓库验证约定](../../../AGENTS.md)进行高风险验证。
 

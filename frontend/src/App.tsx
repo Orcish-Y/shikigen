@@ -409,6 +409,7 @@ function Workspace({ session, conversations, agentsWorkspace, exitGuard }: {
             </div>
             <Conversation
               ref={timeline}
+              compactionView={conversations.compactionView}
               readingPositions={conversations.readingPositions}
               factsReady={conversations.readingFactsReady}
               visible={conversations.visible}
@@ -435,6 +436,7 @@ function Workspace({ session, conversations, agentsWorkspace, exitGuard }: {
               }}
             />
             <Composer
+              onCompact={conversations.compactContext}
               backendReady={backendReady}
               canSend={conversations.canSend}
               sending={conversations.sending}

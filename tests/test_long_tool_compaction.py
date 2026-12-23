@@ -284,6 +284,42 @@ class LongToolCompactionTests(AgentApiFixture):
         parse_sse_frames(response.text)[-1]["data"]["status"], "completed"
       )
 
+  async def test_manual_compaction_keeps_ten_complete_groups_and_verifies_summary_id(
+    self,
+  ):
+    self.model.profile = {"max_input_tokens": 50000}
+    self.model.responses[16:18] = [
+      AIMessage(content="done"),
+      AIMessage(content="PRIVATE SUMMARY"),
+    ]
+    async with self.client(model=self.model) as client:
+      frames = await self.start_chain(client)
+      self.assertEqual(frames[-1]["data"]["status"], "completed")
+      response = await client.post(self.path + "/stream", json={"message": "/compact"})
+      self.assertNotIn("PRIVATE SUMMARY", response.text)
+      self.assertEqual(
+        parse_sse_frames(response.text)[-1]["data"]["status"], "completed"
+      )
+      history = (await client.get(self.path + "/messages")).json()["data"]
+      self.assertEqual(len(history), 35)
+      self.assertEqual(history[-1]["content"]["content"], "/compact")
+    async with make_checkpointer(self.config) as reader:
+      snapshot = await read_checkpoint(reader, self.thread_id)
+      assert snapshot
+      messages = snapshot.checkpoint["channel_values"]["messages"]
+      self.assertEqual(len(messages), 23)
+      self.assertTrue(is_summary_message(messages[0]))
+      self.assertEqual(messages[1].text, "检查文件")
+      self.assertEqual(
+        [m.id for m in messages[2:-1:2]], [f"ai-{i}" for i in range(7, 17)]
+      )
+      self.assertEqual(messages[-1].text, "done")
+      messages[0].id = "unrelated-summary"
+      await save_damaged_snapshot(reader, snapshot, messages)
+    async with self.client(model=self.model) as client:
+      response = await client.post(self.path + "/stream", json={"message": "继续"})
+      self.assertEqual(response.status_code, 409)
+
   async def test_compact_after_16_tools_and_continue_after_restart(self):
     async with self.client(model=self.model) as client:
       frames = await self.start_chain(client)
